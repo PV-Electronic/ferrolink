@@ -130,6 +130,19 @@ async fn main() -> anyhow::Result<()> {
         .context("tcp")?;
     tcp.set_nodelay(true)?;
     let client_addr: SocketAddr = tcp.local_addr()?;
+    // S8_RAW=1: no filter at all (only valid against a server at crypt_level=none); proves that
+    // a failure is not caused by the filter.
+    if var("S8_RAW").is_some() {
+        let mut connector = ClientConnector::new(config()?, client_addr)
+            .with_static_channel(DrdynvcClient::new().with_dynamic_channel(DisplayControlClient::new(|_| Ok(Vec::new()))));
+        let mut framed = TokioFramed::new(tcp);
+        let should_upgrade = ironrdp_tokio::connect_begin(&mut framed, &mut connector).await.context("x224")?;
+        let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
+        let outcome = ironrdp_tokio::connect_finalize(upgraded, connector, &mut framed, &mut NoNetwork, host.as_str().into(), Vec::new(), None)
+            .await.context("connect")?;
+        let ConnectionOutcome::Connected(result) = outcome else { anyhow::bail!("redirected") };
+        return run(result, framed, None, seconds, flood).await;
+    }
     let wrapped = s8_rdpsec::stream::wrap(tcp, methods);
     let state = wrapped.state.clone();
     let pump = wrapped.pump;
@@ -160,7 +173,7 @@ async fn main() -> anyhow::Result<()> {
         let ConnectionOutcome::Connected(result) = outcome else {
             anyhow::bail!("redirected");
         };
-        run(result, framed, state.clone(), seconds, flood).await?;
+        run(result, framed, Some(state.clone()), seconds, flood).await?;
         let info = state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.info();
         println!(
             "security: method {:#04x}, level {}, x509 {}, packets sent {}, received {}",
@@ -177,10 +190,10 @@ async fn main() -> anyhow::Result<()> {
     result
 }
 
-async fn run(
+async fn run<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + Sync>(
     result: ironrdp_connector::ConnectionResult,
-    mut framed: TokioFramed<tokio::io::DuplexStream>,
-    state: std::sync::Arc<std::sync::Mutex<s8_rdpsec::filter::LegacySecurity>>,
+    mut framed: TokioFramed<S>,
+    state: Option<std::sync::Arc<std::sync::Mutex<s8_rdpsec::filter::LegacySecurity>>>,
     seconds: u64,
     flood: u32,
 ) -> anyhow::Result<()> {
@@ -305,8 +318,11 @@ async fn run(
             }
         }
         if ticks >= seconds * 10 {
-            let info = state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.info();
-            println!("graphics updates {updates}, mouse moves {moves}, received {}", info.received);
+            let received = match &state {
+                Some(state) => state.lock().map_err(|_| anyhow::anyhow!("poisoned"))?.info().received,
+                None => 0,
+            };
+            println!("graphics updates {updates}, mouse moves {moves}, received {received}");
             return Ok(());
         }
     }

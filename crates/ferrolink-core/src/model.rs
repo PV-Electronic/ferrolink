@@ -124,6 +124,9 @@ pub struct ConnectionSettings {
     pub ssh_port: Option<u16>,
     /// SSH user name (1.0).
     pub ssh_username: Option<String>,
+    /// Allow Standard RDP Security (RC4) for servers that offer nothing else. `None` inherits;
+    /// the default is off. Never set by an import or a `.rdp` file without the user's say.
+    pub legacy_security: Option<bool>,
 }
 
 /// Fully resolved values used to start a session.
@@ -161,6 +164,9 @@ pub struct ResolvedSettings {
     pub ssh_port: u16,
     /// SSH user name (1.0).
     pub ssh_username: Option<String>,
+    /// Standard RDP Security (RC4) is allowed for this connection (still needs the user's
+    /// confirmation per connect). Default false.
+    pub legacy_security: bool,
 }
 
 impl ResolvedSettings {
@@ -183,6 +189,7 @@ impl ResolvedSettings {
             audio: false,
             ssh_port: 22,
             ssh_username: None,
+            legacy_security: false,
         }
     }
 }
@@ -356,6 +363,7 @@ pub fn resolve(
         audio: first_some(c, |s| &s.audio).unwrap_or(defaults.audio),
         ssh_port: first_some(c, |s| &s.ssh_port).unwrap_or(defaults.ssh_port),
         ssh_username: first_some(c, |s| &s.ssh_username).or_else(|| defaults.ssh_username.clone()),
+        legacy_security: first_some(c, |s| &s.legacy_security).unwrap_or(defaults.legacy_security),
     }
 }
 
@@ -503,6 +511,26 @@ mod tests {
         let r = resolve(&conn, &[], &[], &d);
         assert_eq!(r.port, 4000);
         assert_eq!(r.username.as_deref(), Some("default-user"));
+    }
+
+    #[test]
+    fn legacy_security_is_off_by_default_and_inherits() {
+        assert!(!ResolvedSettings::microsoft_rdp_direct().legacy_security);
+        assert_eq!(ConnectionSettings::default().legacy_security, None);
+        let mut conn = Connection::new("host.example");
+        assert!(!resolve(&conn, &[], &[], &defaults()).legacy_security);
+        let p = profile(
+            "p",
+            ConnectionSettings {
+                legacy_security: Some(true),
+                ..Default::default()
+            },
+        );
+        conn.profile = Some(p.id);
+        assert!(resolve(&conn, &[], std::slice::from_ref(&p), &defaults()).legacy_security);
+        // an explicit off on the connection beats the profile
+        conn.settings.legacy_security = Some(false);
+        assert!(!resolve(&conn, &[], &[p], &defaults()).legacy_security);
     }
 
     #[test]

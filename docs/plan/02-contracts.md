@@ -61,6 +61,11 @@ pub struct ConnectionSettings {
     pub audio: Option<bool>,                         // 1.0
     pub ssh_port: Option<u16>,                       // 1.0
     pub ssh_username: Option<String>,                // 1.0
+    /// T-035: allow Standard RDP Security (RC4) for servers that offer nothing else. `None` inherits;
+    /// the preset is off. Not mapped to or from `.rdp` files (T-013): a file must not be able to lower
+    /// the security of a connection. `negotiate security layer:i:0` stays in `extra_rdp`; an importer
+    /// may show it as a hint.
+    pub legacy_security: Option<bool>,
 }
 
 /// Fully resolved values used to start a session.
@@ -82,6 +87,9 @@ pub struct ResolvedSettings {
     pub audio: bool,
     pub ssh_port: u16,
     pub ssh_username: Option<String>,
+    /// T-035: Standard RDP Security is allowed for this connection (the user must still confirm
+    /// the warning at every connect). Preset: false.
+    pub legacy_security: bool,
 }
 
 impl ResolvedSettings {
@@ -431,6 +439,33 @@ pub fn server_public_key(cert_der: &[u8]) -> Result<Vec<u8>, TransportError>;
 pub fn map_handshake_error(err: &std::io::Error, policy: PqPolicy) -> TransportError;
 ```
 
+### C7b `ferrolink-transport::rdpsec` (T-035, implemented; file `crates/ferrolink-transport/src/rdpsec/`)
+
+Standard RDP Security (RC4) as a filter between the socket and IronRDP. Weak by design: see the module
+docs. Used only when `SessionConfig::legacy_security` is true.
+
+```rust
+/// Asks a throwaway socket what the server supports: sends an X.224 request offering TLS and CredSSP
+/// (no cookie, no user name) and classifies the Connection Confirm. Never sends credentials.
+pub async fn probe<S: AsyncRead + AsyncWrite + Unpin>(socket: &mut S) -> Result<ServerChoice, Error>;
+pub enum ServerChoice { External(u32), StandardOnly, Refused(u32) }
+pub fn classify_confirm(frame: &[u8]) -> Result<ServerChoice, Error>;
+/// Starts the security layer on a NEW socket. IronRDP gets `Wrapped::stream`; its Config must have
+/// enable_tls=false, enable_credssp=false, enable_standard_rdp_security=true, autologon=true.
+pub fn wrap<S: AsyncRead + AsyncWrite + Send + 'static>(socket: S, options: Options) -> Wrapped;
+pub struct Wrapped { pub stream: DuplexStream, pub handle: LegacyHandle, pub pump: JoinHandle<Result<(), Error>> }
+impl LegacyHandle { pub fn info(&self) -> Info; pub fn failure(&self) -> Option<Error>; }
+pub struct Options { pub methods: u32, pub allow_no_encryption: bool, pub strip_cookie: bool } // Default: 40|56|128, false, true
+pub struct Info { pub method: u32, pub level: u32, pub x509: bool, pub sent: u32, pub received: u32 } // key_bits()
+pub enum Error { Malformed(&'static str), Unsupported(&'static str), Certificate(&'static str),
+                 Mac { packet: u32 }, Unencrypted, NoEncryption, Truncated, Random, Io(std::io::ErrorKind) }
+```
+
+Flow for T-020 (never silent): connect normally; if the server's answer is `ServerChoice::StandardOnly`
+(`probe`, or IronRDP's "server only supports Standard RDP Security" / "server selected STANDARD_RDP_SECURITY")
+and `SessionConfig::legacy_security` is false, end with `DisconnectReason::LegacySecurityRequired`;
+if true, open a new socket and use `wrap`.
+
 ## C8 `ferrolink-session::api` (file `crates/ferrolink-session/src/api.rs`)
 
 ```rust
@@ -461,10 +496,13 @@ pub enum SessionCommand {
     Disconnect,
 }
 #[derive(Debug, Clone, PartialEq)]
-pub struct SecurityInfo { pub tls: TlsInfo, pub nla: bool, pub auth: String } // auth: "NTLM" | "Kerberos"
+pub struct SecurityInfo { pub tls: TlsInfo, pub nla: bool, pub auth: String, // auth: "NTLM" | "Kerberos"
+                          /// T-035: Some = session runs on Standard RDP Security (tls default, nla false); the UI shows it as not secure.
+                          pub legacy: Option<ferrolink_transport::rdpsec::Info> }
 #[derive(Debug, Clone, PartialEq)]
 pub enum DisconnectReason { User, Logoff, ServerClosed(String), Network(String), AuthFailed(String),
-                            CertRejected, PqRequired, Protocol(String) }
+                            CertRejected, PqRequired, Protocol(String),
+                            LegacySecurityRequired /* T-035: server offers only Standard RDP Security and legacy_security was false */ }
 pub enum SessionEvent {
     Stage(&'static str),                 // "dns", "tcp", "tls", "nla", "licensing", "capabilities"
     /// Sent after the TLS handshake when CertCheck == Untrusted; the session waits (no timeout
@@ -495,6 +533,9 @@ pub struct SessionConfig {
     pub keyboard_layout: u32,            // Windows KLID, e.g. 0x0409 en-US, 0x0407 de-DE
     pub wake_ui: Arc<dyn Fn() + Send + Sync>, // called after every event push
     pub require_nla: bool,               // the app always sets true; false only for the xrdp test
+    /// T-035: allow Standard RDP Security. The app sets it only when settings.legacy_security is on AND the
+    /// user confirmed the warning for this connect. Never a silent fallback.
+    pub legacy_security: bool,
 }
 pub struct SessionHandle {
     pub commands: tokio::sync::mpsc::UnboundedSender<SessionCommand>,

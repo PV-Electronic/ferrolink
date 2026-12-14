@@ -1,0 +1,25 @@
+# cargo-fuzz target for the Standard RDP Security frame parser. Its own workspace; not part of
+# the product build. libfuzzer-sys is not in the root [workspace.dependencies] because it is
+# only used here (requested in docs/handoff/T-035.md).
+[workspace]
+
+[package]
+name = "ferrolink-transport-fuzz"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+ferrolink-transport = { path = ".." }
+
+[[bin]]
+name = "frames"
+path = "fuzz_targets/frames.rs"
+test = false
+doc = false
+bench = false
