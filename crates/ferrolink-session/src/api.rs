@@ -1,0 +1,276 @@
+//! Owned by T-020 (bodies only): the session contract (C8).
+
+use std::fmt;
+use std::sync::Arc;
+
+use ferrolink_core::model::{CertPin, ResolvedSettings};
+use ferrolink_secrets::Credentials;
+use ferrolink_transport::{PresentedCert, TlsInfo, TrustDecision};
+
+/// A rectangle in remote pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect {
+    /// Left edge.
+    pub x: u16,
+    /// Top edge.
+    pub y: u16,
+    /// Width.
+    pub w: u16,
+    /// Height.
+    pub h: u16,
+}
+
+/// RGBA8, row-major, width*height*4 bytes. Shared with the UI; UI copies dirty rects to the GPU.
+pub struct Framebuffer {
+    /// Width in px.
+    pub width: u16,
+    /// Height in px.
+    pub height: u16,
+    /// Pixel data.
+    pub pixels: Vec<u8>,
+}
+
+/// Mouse buttons.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseButton {
+    /// Primary button.
+    Left,
+    /// Secondary button.
+    Right,
+    /// Wheel button.
+    Middle,
+    /// First side button.
+    X1,
+    /// Second side button.
+    X2,
+}
+
+/// Local input forwarded to the server.
+///
+/// `Debug` prints the variant name only, so that a log can never rebuild typed text.
+#[derive(Clone, PartialEq)]
+pub enum InputEvent {
+    /// Scancode key event.
+    Key {
+        scancode: u16,
+        extended: bool,
+        down: bool,
+    },
+    /// Unicode key event.
+    Unicode { ch: char, down: bool },
+    /// Pointer movement.
+    MouseMove { x: u16, y: u16 },
+    /// Button press or release.
+    MouseButton {
+        button: MouseButton,
+        down: bool,
+        x: u16,
+        y: u16,
+    },
+    /// In WHEEL_DELTA units (120 per notch).
+    Wheel { delta_x: i16, delta_y: i16 },
+    /// Sent on focus loss.
+    ReleaseAllKeys,
+    /// Pause/Break: it needs the E1 prefix, which `Key` cannot express.
+    Pause,
+}
+
+impl fmt::Debug for InputEvent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Key { .. } => "Key",
+            Self::Unicode { .. } => "Unicode",
+            Self::MouseMove { .. } => "MouseMove",
+            Self::MouseButton { .. } => "MouseButton",
+            Self::Wheel { .. } => "Wheel",
+            Self::ReleaseAllKeys => "ReleaseAllKeys",
+            Self::Pause => "Pause",
+        })
+    }
+}
+
+/// Commands from the UI to the session task.
+pub enum SessionCommand {
+    /// Input events in order.
+    Input(Vec<InputEvent>),
+    /// New remote size and scale.
+    Resize {
+        width: u16,
+        height: u16,
+        scale_percent: u16,
+    },
+    /// Send Ctrl+Alt+Del.
+    SendCtrlAltDel,
+    /// The local clipboard changed.
+    ClipboardLocalText(String),
+    /// Turns clipboard redirection on or off.
+    SetClipboardEnabled(bool),
+    /// Answer to `SessionEvent::TrustRequired`.
+    CertDecision(TrustDecision),
+    /// End the session.
+    Disconnect,
+}
+
+/// Security properties of an established session.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SecurityInfo {
+    /// TLS parameters.
+    pub tls: TlsInfo,
+    /// Whether NLA was used.
+    pub nla: bool,
+    /// "NTLM" or "Kerberos".
+    pub auth: String,
+}
+
+/// Why a session ended.
+#[derive(Debug, Clone, PartialEq)]
+pub enum DisconnectReason {
+    /// The user asked for it.
+    User,
+    /// The remote user logged off.
+    Logoff,
+    /// The server closed the session.
+    ServerClosed(String),
+    /// Network failure.
+    Network(String),
+    /// Authentication failed.
+    AuthFailed(String),
+    /// The certificate was rejected.
+    CertRejected,
+    /// Post-quantum policy could not be met.
+    PqRequired,
+    /// Protocol error.
+    Protocol(String),
+}
+
+/// Events from the session task to the UI.
+pub enum SessionEvent {
+    /// "dns", "tcp", "tls", "nla", "licensing", "capabilities".
+    Stage(&'static str),
+    /// Sent after the TLS handshake when `CertCheck == Untrusted`; the session waits (no timeout
+    /// on our side) for `SessionCommand::CertDecision` before starting CredSSP.
+    /// Sent for an untrusted certificate, and whenever a pin exists and the certificate differs from it, even if the system trusts it (owner decision 2026-12-14).
+    TrustRequired {
+        cert: PresentedCert,
+        old_pin: Option<CertPin>,
+    },
+    /// The active stage started.
+    Connected {
+        security: SecurityInfo,
+        width: u16,
+        height: u16,
+    },
+    /// Read the pixels from `SessionHandle::framebuffer`.
+    FrameUpdated { dirty: Vec<Rect> },
+    /// The remote desktop size changed.
+    Resized { width: u16, height: u16 },
+    /// The server supports display control; until then the UI uses smart sizing.
+    ResizeAvailable,
+    /// New remote pointer image.
+    PointerShape {
+        width: u16,
+        height: u16,
+        hotspot: (u16, u16),
+        rgba: Vec<u8>,
+    },
+    /// Hide the pointer.
+    PointerHidden,
+    /// Use the local default pointer.
+    PointerDefault,
+    /// Text copied on the server.
+    RemoteClipboardText(String),
+    /// Measured round-trip time.
+    Rtt(std::time::Duration),
+    /// A new pin was accepted; the caller stores it.
+    CertificatePinned(CertPin),
+    /// The session ended.
+    Disconnected(DisconnectReason),
+}
+
+/// Everything needed to start a session.
+pub struct SessionConfig {
+    /// Server host.
+    pub host: String,
+    /// Server port.
+    pub port: u16,
+    /// Resolved settings.
+    pub settings: ResolvedSettings,
+    /// Logon credentials.
+    pub credentials: Credentials,
+    /// Pinned certificate.
+    pub cert_pin: Option<CertPin>,
+    /// Local hostname truncated to 15 chars.
+    pub client_name: String,
+    /// Physical px.
+    pub initial_size: (u16, u16),
+    /// Desktop scale factor.
+    pub scale_percent: u16,
+    /// Windows KLID, e.g. 0x0409 en-US, 0x0407 de-DE.
+    pub keyboard_layout: u32,
+    /// Called after every event push.
+    pub wake_ui: Arc<dyn Fn() + Send + Sync>,
+    /// Refuse a server without NLA. The app always sets `true`; only the xrdp test sets `false`.
+    pub require_nla: bool,
+}
+
+/// The UI's side of a running session.
+pub struct SessionHandle {
+    /// Commands to the session.
+    pub commands: tokio::sync::mpsc::UnboundedSender<SessionCommand>,
+    /// Events from the session.
+    pub events: crossbeam_channel::Receiver<SessionEvent>,
+    /// Current remote image.
+    pub framebuffer: Arc<parking_lot::Mutex<Framebuffer>>,
+}
+
+/// Spawns the session task on `rt`. Never blocks.
+pub fn spawn_session(_cfg: SessionConfig, _rt: &tokio::runtime::Handle) -> SessionHandle {
+    todo!()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn input_event_debug_shows_variant_name_only() {
+        let button = InputEvent::MouseButton {
+            button: MouseButton::Left,
+            down: true,
+            x: 4711,
+            y: 4712,
+        };
+        let cases = [
+            (
+                InputEvent::Key {
+                    scancode: 4711,
+                    extended: true,
+                    down: true,
+                },
+                "Key",
+            ),
+            (
+                InputEvent::Unicode {
+                    ch: 'q',
+                    down: true,
+                },
+                "Unicode",
+            ),
+            (InputEvent::MouseMove { x: 4711, y: 4712 }, "MouseMove"),
+            (button, "MouseButton"),
+            (
+                InputEvent::Wheel {
+                    delta_x: 4711,
+                    delta_y: 4712,
+                },
+                "Wheel",
+            ),
+            (InputEvent::ReleaseAllKeys, "ReleaseAllKeys"),
+            (InputEvent::Pause, "Pause"),
+        ];
+        for (event, name) in cases {
+            assert_eq!(format!("{event:?}"), name);
+            assert_eq!(format!("{event:#?}"), name);
+        }
+    }
+}

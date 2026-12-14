@@ -1,0 +1,11 @@
+# Throwaway spike for task S1. Its own workspace: the root Cargo.toml excludes `spikes`.
+[workspace]
+resolver = "2"
+members = ["client"]
+# `testserver` is its own workspace: ironrdp-server 0.13 pins an older `picky` than connector 0.12.
+exclude = ["testserver"]
+
+[workspace.package]
+edition = "2021"
+license = "MIT"
+publish = false

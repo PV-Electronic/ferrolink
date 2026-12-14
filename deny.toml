@@ -1,0 +1,64 @@
+# cargo-deny configuration. FerroLink itself is MIT only; the allow list below is about
+# dependencies. Do not add ignores or licences without the project owner's agreement.
+
+[graph]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "aarch64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "x86_64-apple-darwin",
+    "aarch64-apple-darwin",
+]
+all-features = false
+
+[advisories]
+version = 2
+# Approved by the project owner on 2026-12-14. Re-check on every version change of
+# ironrdp* or chrono: remove the entry, run `cargo deny check`, and keep it only if it
+# still applies. Keep .cargo/audit.toml in step with this list.
+ignore = [
+    { id = "RUSTSEC-2023-0071", reason = "no fix usable while ironrdp pins rsa 0.10.0-rc.18" },
+    { id = "RUSTSEC-2026-0543", reason = "chrono is used by contract C1; unmaintained, no known vulnerability" },
+]
+# "unmaintained" advisories fail the build only for direct dependencies of the workspace.
+unmaintained = "workspace"
+
+[licenses]
+version = 2
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+unused-allowed-license = "allow"
+# Allow list and exceptions approved by the project owner on 2026-12-14.
+# Narrow per-crate exceptions for dependencies the plan requires. They show as
+# "not encountered" warnings until a workspace member uses the dependency.
+exceptions = [
+    # directories -> dirs-sys -> option-ext
+    { crate = "option-ext", allow = ["MPL-2.0"] },
+    # arboard on Windows
+    { crate = "clipboard-win", allow = ["BSL-1.0"] },
+    { crate = "error-code", allow = ["BSL-1.0"] },
+    # fonts embedded by egui's default_fonts feature
+    { crate = "epaint_default_fonts", allow = ["OFL-1.1", "Ubuntu-font-1.0"] },
+]
+
+[licenses.private]
+ignore = false
+
+[bans]
+multiple-versions = "allow"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]

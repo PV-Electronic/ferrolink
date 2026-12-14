@@ -1,0 +1,147 @@
+[workspace]
+resolver = "2"
+members = ["crates/*", "apps/*"]
+exclude = ["spikes"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "MIT"
+authors = ["P. Groner", "with support from Claude Code"]
+rust-version = "1.95"
+publish = false
+
+# Many entries below wait for later tasks; cargo would warn about each of them.
+[workspace.lints.cargo]
+unused_workspace_dependencies = "allow"
+
+# Every dependency the plan uses is declared here. Crates reference them with `workspace = true`.
+# Unused entries are not resolved by cargo, so add a crate here only after checking that it resolves.
+[workspace.dependencies]
+# Internal crates
+ferrolink-core = { path = "crates/ferrolink-core" }
+ferrolink-cli = { path = "crates/ferrolink-cli" }
+ferrolink-secrets = { path = "crates/ferrolink-secrets" }
+ferrolink-transport = { path = "crates/ferrolink-transport" }
+ferrolink-session = { path = "crates/ferrolink-session" }
+ferrolink-ui = { path = "crates/ferrolink-ui" }
+
+# Core and infrastructure
+anyhow = "1.0"
+thiserror = "2.0"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
+tracing-appender = "0.2"
+# Only for the T-026 log filter test: emit `log` records and bridge them.
+log = "0.4"
+tracing-log = "0.2"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+toml = "1.2"
+uuid = { version = "1.29", features = ["v4", "serde"] }
+# Version change? Re-check the advisory ignores in deny.toml and .cargo/audit.toml.
+chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
+directories = "6.0"
+secrecy = { version = "0.10", features = ["serde"] }
+zeroize = "1.9"
+sha2 = "0.11"
+hex = "0.4"
+base64 = "0.23"
+parking_lot = "0.13"
+crossbeam-channel = "0.5"
+gethostname = "1.1"
+sys-locale = "0.3"
+
+# Security and network
+# keyring stays on 3.x: 4.x has different features. Without a platform feature it silently
+# uses a mock store. crypto-rust encrypts secrets on their way over D-Bus (Linux only).
+keyring = { version = "3.6", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12", "logging"] }
+rustls-platform-verifier = "0.7"
+x509-parser = "0.18"
+tokio = { version = "1.54", features = ["rt-multi-thread", "net", "time", "sync", "macros", "io-util"] }
+# IronRDP: the individual crates, not the `ironrdp` meta crate (0.17 still pins connector 0.10);
+# see docs/notes/S1.md question 1. Move them together.
+# Version change? Re-check the advisory ignores in deny.toml and .cargo/audit.toml.
+ironrdp-cliprdr = "0.9"
+ironrdp-connector = "0.12"
+ironrdp-core = "0.3"
+ironrdp-displaycontrol = "0.11"
+ironrdp-dvc = "0.10"
+ironrdp-graphics = "0.11"
+ironrdp-input = "0.9"
+ironrdp-pdu = "0.11"
+ironrdp-rdpdr = "0.9"
+ironrdp-rdpsnd = "0.11"
+ironrdp-session = "0.14"
+ironrdp-svc = "0.10"
+ironrdp-tokio = "0.12"
+
+# UI. egui, eframe, egui-winit and egui-wgpu move together; winit and wgpu follow them.
+# monochrome_emoji_fonts: the icon glyphs must be built in; the winit session window has no OS font fallback.
+egui = { version = "0.38", features = ["monochrome_emoji_fonts"] }
+eframe = { version = "0.38", default-features = false, features = [
+    "accesskit",
+    "clipboard",
+    "default_fonts",
+    "links",
+    "system_fonts",
+    "wayland",
+    "wgpu",
+    "x11",
+] }
+egui-winit = "0.38"
+egui-wgpu = "0.38"
+winit = "0.30.13"
+wgpu = "30"
+pollster = "1.0"
+arboard = "3.7"
+rfd = "0.18"
+
+# macOS: "open documents" event for double-clicked .rdp files (spike S1, question 11)
+objc2 = "0.6"
+objc2-foundation = { version = "0.3", default-features = false, features = [
+    "std",
+    "NSAppleEventDescriptor",
+    "NSAppleEventManager",
+    "NSArray",
+    "NSNotification",
+    "NSString",
+    "NSURL",
+    "objc2-core-services",
+] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication"] }
+
+# 1.0 (declared now, used later)
+# Does NOT resolve together with ironrdp-connector 0.12 (picky pins pre-release crypto crates
+# exactly); check that it resolves before adding it to a crate. Older russh releases have advisories.
+russh = "0.66"
+quick-xml = "0.42"
+argon2 = "0.6"
+chacha20poly1305 = "0.11"
+# mRemoteNG import (V-013): AES-GCM with PBKDF2-HMAC-SHA1
+# 0.10 dates from a pre-release pin in ironrdp 0.17 that is gone; C-1 may move to 0.11.
+aes-gcm = "0.10"
+pbkdf2 = "0.13"
+sha1 = "0.11"
+cpal = "0.18"
+alacritty_terminal = "0.26"
+fluent-bundle = "0.16"
+unic-langid = "0.9"
+windows = { version = "0.101", features = [
+    "Win32_Foundation",
+    "Win32_System_LibraryLoader",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+axoupdater = "0.10"
+criterion = "0.8"
+
+# Development and tests
+tempfile = "3.27"
+proptest = "1.12"
+assert_cmd = "2.2"
+predicates = "3.1"
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
+plist = "1.10"

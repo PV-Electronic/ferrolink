@@ -1,0 +1,21 @@
+[package]
+name = "s1-testserver"
+version = "0.0.0"
+edition = "2021"
+license = "MIT"
+publish = false
+
+# Own workspace and lock file: ironrdp-server 0.13 uses the connector 0.10 generation.
+[workspace]
+
+[dependencies]
+ironrdp-server = { version = "0.13", features = ["helper"] }
+ironrdp-displaycontrol = "0.8"
+tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
+rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
+async-trait = "0.1"
+anyhow = "1"
+bytes = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }

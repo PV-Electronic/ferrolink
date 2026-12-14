@@ -1,0 +1,613 @@
+# 02 — Contracts (frozen public API)
+
+These types and signatures are the boundaries between parallel tasks. T-001 implements them as compiling code with `todo!()` bodies. After T-001 merges they are frozen: changes need a contract-change task (see 01-workflow.md).
+
+Conventions: all public enums are `#[non_exhaustive]` only where noted; all model types derive `Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize` unless they hold secrets. Time is `chrono::DateTime<chrono::Utc>`.
+
+## C1 `ferrolink-core::model` (file `crates/ferrolink-core/src/model.rs`)
+
+```rust
+pub type ConnectionId = uuid::Uuid;
+pub type ProfileId = uuid::Uuid;
+pub type FolderId = uuid::Uuid; // used from 1.0
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum DisplayMode {
+    FitWindow,
+    Fullscreen,
+    Fixed { width: u16, height: u16 },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ColorDepth { Bpp16, Bpp32 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipboardMode { Off, Text, TextAndFiles }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PqPolicy { Off, Prefer, Require }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum Gateway {
+    Direct, // no gateway or proxy (named Direct so it never reads like Option::None)
+    RdGateway { host: String, port: u16, use_target_credentials: bool },
+    Socks5 { host: String, port: u16, username: Option<String> },
+    HttpConnect { host: String, port: u16, username: Option<String> },
+    SshJump { host: String, port: u16, username: String },
+}
+
+/// Every field optional: `None` means "inherit".
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectionSettings {
+    pub port: Option<u16>,
+    pub username: Option<String>,
+    pub domain: Option<String>,
+    pub admin_session: Option<bool>,
+    pub display: Option<DisplayMode>,
+    pub color_depth: Option<ColorDepth>,
+    pub remote_scale_percent: Option<u16>, // 100..=200, step 25; None at Defaults level = "follow local"
+    pub smart_sizing: Option<bool>,
+    pub clipboard: Option<ClipboardMode>,
+    pub prompt_for_credentials: Option<bool>,
+    pub gateway: Option<Gateway>,
+    pub pq_policy: Option<PqPolicy>,
+    pub redirect_folder: Option<std::path::PathBuf>, // 1.0
+    pub audio: Option<bool>,                         // 1.0
+    pub ssh_port: Option<u16>,                       // 1.0
+    pub ssh_username: Option<String>,                // 1.0
+}
+
+/// Fully resolved values used to start a session.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ResolvedSettings {
+    pub port: u16,
+    pub username: Option<String>,
+    pub domain: Option<String>,
+    pub admin_session: bool,
+    pub display: DisplayMode,
+    pub color_depth: ColorDepth,
+    pub remote_scale_percent: Option<u16>, // None = follow local scale
+    pub smart_sizing: bool,
+    pub clipboard: ClipboardMode,
+    pub prompt_for_credentials: bool,
+    pub gateway: Gateway,
+    pub pq_policy: PqPolicy,
+    pub redirect_folder: Option<std::path::PathBuf>,
+    pub audio: bool,
+    pub ssh_port: u16,
+    pub ssh_username: Option<String>,
+}
+
+impl ResolvedSettings {
+    /// The "Microsoft RDP direct" preset (decision D6).
+    pub fn microsoft_rdp_direct() -> Self;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CertPin {
+    pub sha256_hex: String, // lowercase hex, 64 chars, of the leaf certificate DER
+    pub subject: String,
+    pub first_seen: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Profile {
+    pub id: ProfileId,
+    pub name: String,
+    pub settings: ConnectionSettings,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Folder { // 1.0
+    pub id: FolderId,
+    pub name: String,
+    pub parent: Option<FolderId>,
+    pub settings: ConnectionSettings,
+    pub profile: Option<ProfileId>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Connection {
+    pub id: ConnectionId,
+    pub name: String,
+    pub host: String,              // FQDN, IPv4 or IPv6 (no brackets, no port)
+    pub favorite: bool,
+    #[serde(default)]
+    pub folder: Option<FolderId>,  // 1.0
+    #[serde(default)]
+    pub profile: Option<ProfileId>,
+    #[serde(default)]
+    pub tags: Vec<String>,         // 1.0
+    #[serde(default)]
+    pub settings: ConnectionSettings,
+    #[serde(default)]
+    pub cert_pin: Option<CertPin>,
+    /// Unknown .rdp keys kept for round-trip export, key = "name:type", value = raw value.
+    #[serde(default)]
+    pub extra_rdp: std::collections::BTreeMap<String, String>,
+}
+
+impl Connection {
+    /// New connection with a fresh UUID, name = short host name (text before the first '.', unless host is an IP).
+    pub fn new(host: &str) -> Self;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectResult { Connected, AuthFailed, NetworkError, CertRejected, Cancelled }
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct RecentEntry {
+    pub connection_id: Option<ConnectionId>,
+    pub host: String,
+    pub port: u16,
+    pub at: DateTime<Utc>,
+    pub result: ConnectResult,
+}
+
+/// Resolution order, first `Some` wins:
+/// connection.settings → connection's profile → for each folder from nearest to root:
+/// (folder.settings, then folder's profile) → defaults.
+/// The same order is used to look up credentials (C-1, C6 additions).
+pub fn resolve(
+    conn: &Connection,
+    folders: &[Folder],
+    profiles: &[Profile],
+    defaults: &ResolvedSettings,
+) -> ResolvedSettings;
+```
+
+## C2 `ferrolink-core::store` (file `crates/ferrolink-core/src/store/mod.rs`)
+
+```rust
+#[derive(Debug, Clone)]
+pub struct StorePaths {
+    pub dir: PathBuf,
+    pub connections: PathBuf, // dir/connections.toml
+    pub settings: PathBuf,    // dir/settings.toml
+    pub state: PathBuf,       // dir/state.toml
+    pub lock: PathBuf,        // dir/ferrolink.lock
+}
+impl StorePaths {
+    pub fn default_for_user() -> Result<Self, StoreError>; // directories::ProjectDirs("dev","FerroLink","FerroLink")
+    pub fn in_dir(dir: &Path) -> Self;
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Theme { #[default] System, Light, Dark }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyboardGrab { #[default] FullscreenOnly, Always, Never }
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OpenSessionsIn { #[default] Window, Tab } // Tab is 1.0
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ConnectionsFile {
+    pub schema_version: u32,           // MVP = 1
+    pub defaults: Option<ConnectionSettings>, // overrides on top of microsoft_rdp_direct()
+    pub profiles: Vec<Profile>,
+    pub folders: Vec<Folder>,
+    pub connections: Vec<Connection>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct AppSettings {
+    pub theme: Theme,
+    pub keyboard_grab: KeyboardGrab,
+    pub log_level: String,            // empty = "info"
+    pub open_sessions_in: OpenSessionsIn,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StateFile {
+    pub recents: Vec<RecentEntry>,          // newest first, max 50
+    pub favorites_order: Vec<ConnectionId>,
+    pub never_save_hosts: Vec<String>,      // lowercase host names
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum StoreError {
+    #[error("io error at {path}: {source}")] Io { path: PathBuf, source: std::io::Error },
+    #[error("parse error in {path}: {message}")] Parse { path: PathBuf, message: String },
+    #[error("unsupported schema version {0}")] Schema(u32),
+    #[error("no config directory for this user")] NoConfigDir,
+    #[error("connection not found: {0}")] NotFound(ConnectionId),
+}
+
+pub struct Store { /* private */ }
+
+impl Store {
+    pub fn open(paths: StorePaths) -> Result<Self, StoreError>;          // creates dir/files if missing
+    pub fn open_read_only(paths: StorePaths) -> Result<Self, StoreError>; // for /public mode: writes become no-ops
+    pub fn paths(&self) -> &StorePaths;
+    pub fn connections(&self) -> &[Connection];
+    pub fn profiles(&self) -> &[Profile];
+    pub fn folders(&self) -> &[Folder];
+    pub fn get(&self, id: ConnectionId) -> Option<&Connection>;
+    pub fn find(&self, query: &str) -> Vec<&Connection>;      // case-insensitive match on name or host, best first
+    pub fn find_exact(&self, name_or_host: &str) -> Option<&Connection>;
+    pub fn defaults(&self) -> ResolvedSettings;               // preset + file overrides
+    pub fn resolve(&self, conn: &Connection) -> ResolvedSettings;
+    pub fn settings(&self) -> &AppSettings;
+    pub fn state(&self) -> &StateFile;
+
+    // Every mutating call: lock → re-read file from disk → apply → write temp → fsync → rename → unlock,
+    // then refresh the in-memory copy. Safe across processes.
+    pub fn upsert_connection(&mut self, conn: Connection) -> Result<(), StoreError>;
+    pub fn delete_connection(&mut self, id: ConnectionId) -> Result<Connection, StoreError>;
+    pub fn set_default_overrides(&mut self, overrides: ConnectionSettings) -> Result<(), StoreError>;
+    pub fn upsert_profile(&mut self, profile: Profile) -> Result<(), StoreError>;
+    pub fn set_app_settings(&mut self, s: AppSettings) -> Result<(), StoreError>;
+    pub fn record_recent(&mut self, entry: RecentEntry) -> Result<(), StoreError>;
+    pub fn set_favorites_order(&mut self, order: Vec<ConnectionId>) -> Result<(), StoreError>;
+    pub fn add_never_save_host(&mut self, host: &str) -> Result<(), StoreError>;
+    pub fn set_cert_pin(&mut self, id: ConnectionId, pin: Option<CertPin>) -> Result<(), StoreError>;
+
+    /// Re-reads files whose mtime or size changed since the last read. Returns true if anything changed.
+    pub fn reload_if_changed(&mut self) -> Result<bool, StoreError>;
+}
+```
+
+## C3 `ferrolink-core::rdpfile` (file `crates/ferrolink-core/src/rdpfile.rs`)
+
+```rust
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct RdpFile {
+    /// Ordered entries as found: (name, type char 's'|'i'|'b', raw value).
+    pub entries: Vec<(String, char, String)>,
+    /// Lines that could not be parsed are skipped and described here (never a hard error).
+    pub warnings: Vec<String>,
+}
+#[derive(Debug, thiserror::Error)]
+pub enum RdpFileError {
+    #[error("io error: {0}")] Io(#[from] std::io::Error),
+    #[error("invalid line {line}: {text}")] InvalidLine { line: usize, text: String },
+    #[error("missing full address")] NoAddress,
+}
+impl RdpFile {
+    pub fn parse(bytes: &[u8]) -> Result<Self, RdpFileError>;   // UTF-16LE (with or without BOM) or UTF-8
+    pub fn read(path: &Path) -> Result<Self, RdpFileError>;
+    pub fn to_utf16le_bytes(&self) -> Vec<u8>;                   // BOM + CRLF, as mstsc writes
+    pub fn write(&self, path: &Path) -> Result<(), RdpFileError>;
+    pub fn get(&self, name: &str) -> Option<&str>;               // case-insensitive name
+    pub fn set(&mut self, name: &str, ty: char, value: &str);
+}
+pub struct ImportedRdp { pub connection: Connection, pub warnings: Vec<String> }
+pub fn to_connection(file: &RdpFile) -> Result<ImportedRdp, RdpFileError>;
+pub fn from_connection(conn: &Connection, resolved: &ResolvedSettings) -> RdpFile;
+```
+
+## C4 `ferrolink-core::display` (file `crates/ferrolink-core/src/display.rs`)
+
+```rust
+pub const PRESETS: [(u16, u16); 5] = [(1920,1080),(1600,900),(1366,768),(1280,720),(1024,576)];
+pub const TITLE_BAR: u32 = 32;
+pub const MARGIN: u32 = 32;
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct WorkArea { pub width: u32, pub height: u32, pub scale: f32 } // logical px + OS scale factor
+// Units: `initial_client_size` works in LOGICAL px. `remote_size` converts logical → physical.
+// `fit_rect` and `client_to_remote` take the client size and points in PHYSICAL px
+// (winit's `inner_size()` and `CursorMoved` positions are physical).
+pub fn initial_client_size(area: WorkArea) -> (u16, u16);           // logical px
+pub fn remote_size(client_logical: (u32, u32), scale: f32) -> (u16, u16); // physical px, width even, clamp 200..=8192
+pub fn default_remote_scale(local_scale: f32) -> u16;               // nearest of 100,125,150,175,200
+pub fn next_scale(current: u16, up: bool) -> u16;                   // step 25, clamp 100..=200
+/// Smart sizing: rectangle (x, y, w, h) in client px where the remote image is drawn, aspect kept, centred.
+pub fn fit_rect(remote: (u16, u16), client: (u32, u32)) -> (f32, f32, f32, f32);
+/// Map a client-px point back to remote px (for mouse input). None if outside the image.
+pub fn client_to_remote(p: (f32, f32), remote: (u16, u16), client: (u32, u32), smart: bool) -> Option<(u16, u16)>;
+```
+
+## C5 `ferrolink-cli::api` (file `crates/ferrolink-cli/src/api.rs`)
+
+```rust
+#[derive(Debug, Clone, PartialEq)]
+pub enum LaunchMode {
+    Launcher,
+    Connect(ConnectArgs),
+    Edit(PathBuf),
+    ListMonitors,
+    Help(String),   // full help text to print
+    Version,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub enum ConnectTarget {
+    Host { host: String, port: Option<u16> },
+    RdpFile(PathBuf),
+    RdpFileWithHost { file: PathBuf, host: String, port: Option<u16> },
+    Saved(String),           // --open <name or host of a saved connection>
+    SessionId(uuid::Uuid),   // --session <uuid>, used by the launcher for child processes
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct ConnectArgs {
+    pub target: ConnectTarget,
+    pub overrides: ConnectionSettings, // admin, display, prompt, username, domain …
+    pub public_mode: bool,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct LaunchRequest {
+    pub mode: LaunchMode,
+    pub config_dir: Option<PathBuf>,   // --config <dir>
+    pub log_level: Option<String>,
+    pub warnings: Vec<String>,         // printed to stderr and logged, e.g. "/multimon not supported yet"
+}
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum CliError {
+    #[error("unknown option {0}")] Unknown(String),
+    #[error("option {option} is not supported: {reason}")] Unsupported { option: String, reason: String },
+    #[error("invalid value for {option}: {reason}")] Invalid { option: String, reason: String },
+}
+impl CliError { pub fn exit_code(&self) -> i32; } // Unknown/Invalid → 2, Unsupported → 5
+pub fn parse<I, S>(args: I) -> Result<LaunchRequest, CliError>
+where I: IntoIterator<Item = S>, S: Into<std::ffi::OsString>; // args WITHOUT the program name
+pub fn help_text() -> String;
+```
+
+## C6 `ferrolink-secrets::api` (file `crates/ferrolink-secrets/src/api.rs`)
+
+```rust
+#[derive(Clone)]
+pub struct Credentials {
+    pub username: String,
+    pub domain: Option<String>,
+    pub password: secrecy::SecretString,
+}
+// Debug implemented manually: password printed as "<redacted>".
+impl Credentials {
+    /// Accepts "DOMAIN\\user", "user@domain" or "user" (+ separate domain).
+    pub fn from_input(user_input: &str, domain: Option<&str>, password: secrecy::SecretString) -> Self;
+}
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub enum SecretKey { Connection(ConnectionId), Profile(ProfileId), Gateway(ConnectionId), Ssh(ConnectionId) }
+impl SecretKey { pub fn to_account(&self) -> String; } // "conn:<uuid>", "profile:<uuid>", "gw:<uuid>", "ssh:<uuid>"
+#[derive(Debug, thiserror::Error)]
+pub enum SecretError {
+    #[error("secret store unavailable: {0}")] Unavailable(String),
+    #[error("secret store error: {0}")] Backend(String),
+}
+pub trait SecretStore: Send + Sync {
+    fn get(&self, key: &SecretKey) -> Result<Option<Credentials>, SecretError>;
+    fn set(&self, key: &SecretKey, creds: &Credentials) -> Result<(), SecretError>;
+    fn delete(&self, key: &SecretKey) -> Result<(), SecretError>; // Ok if missing
+}
+pub struct KeyringStore;    // service "dev.ferrolink"; stored value = JSON {username, domain, password}
+pub struct MemoryStore { /* private */ } // for tests and /public mode; built with MemoryStore::default()
+pub fn default_store() -> Box<dyn SecretStore>; // KeyringStore, or MemoryStore with a logged warning if unavailable
+```
+
+## C7 `ferrolink-transport::api` (file `crates/ferrolink-transport/src/api.rs`)
+
+```rust
+#[derive(Debug, Clone)]
+pub struct PresentedCert { pub der: Vec<u8>, pub sha256_hex: String, pub subject: String, pub issuer: String,
+                           pub not_after: String, pub chain_valid: bool }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TrustDecision { TrustOnce, TrustAndPin, Reject }
+/// What the verifier saw. The verifier never blocks on the user: it accepts the handshake and
+/// records the check; the session asks the user AFTER the TLS handshake and BEFORE CredSSP sends
+/// anything, and closes the connection on Reject.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CertCheck { ChainValid, PinMatched, Untrusted }
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct TlsInfo { pub version: String, pub cipher_suite: String, pub kx_group: String, pub pq_hybrid: bool }
+#[derive(Debug, thiserror::Error)]
+pub enum TransportError {
+    #[error("dns lookup failed for {0}")] Dns(String),
+    #[error("connect timeout to {0}")] Timeout(String),
+    #[error("connection refused by {0}")] Refused(String),
+    #[error("io: {0}")] Io(#[from] std::io::Error),
+    #[error("tls: {0}")] Tls(String),
+    #[error("certificate rejected")] CertRejected,
+    #[error("post-quantum key exchange required but not negotiated")] PqRequired,
+}
+pub async fn connect_tcp(host: &str, port: u16, timeout: Duration) -> Result<tokio::net::TcpStream, TransportError>;
+pub fn tls_client_config(pin: Option<CertPin>, policy: PqPolicy)
+    -> Result<(Arc<rustls::ClientConfig>, Arc<PinState>), TransportError>;
+/// Records the presented certificate and the check result during the handshake.
+pub struct PinState { /* parking_lot::Mutex<Option<(PresentedCert, CertCheck)>> */ }
+impl PinState { pub fn outcome(&self) -> Option<(PresentedCert, CertCheck)>; }
+pub fn tls_info(conn: &rustls::ClientConnection) -> TlsInfo;
+/// SubjectPublicKey bytes of the leaf certificate, as CredSSP binds to them: the content of the
+/// `subjectPublicKey` BIT STRING, not the whole SubjectPublicKeyInfo.
+pub fn server_public_key(cert_der: &[u8]) -> Result<Vec<u8>, TransportError>;
+/// Maps a failed handshake to a TransportError; with PqPolicy::Require a "no shared group"
+/// failure becomes `PqRequired`.
+pub fn map_handshake_error(err: &std::io::Error, policy: PqPolicy) -> TransportError;
+```
+
+## C8 `ferrolink-session::api` (file `crates/ferrolink-session/src/api.rs`)
+
+```rust
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Rect { pub x: u16, pub y: u16, pub w: u16, pub h: u16 }
+/// RGBA8, row-major, width*height*4 bytes. Shared with the UI; UI copies dirty rects to the GPU.
+pub struct Framebuffer { pub width: u16, pub height: u16, pub pixels: Vec<u8> }
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MouseButton { Left, Right, Middle, X1, X2 }
+// `Debug` is hand-written and prints the variant name only: the payload is typed input.
+#[derive(Clone, PartialEq)]
+pub enum InputEvent {
+    Key { scancode: u16, extended: bool, down: bool },
+    Unicode { ch: char, down: bool },
+    MouseMove { x: u16, y: u16 },
+    MouseButton { button: MouseButton, down: bool, x: u16, y: u16 },
+    Wheel { delta_x: i16, delta_y: i16 }, // in WHEEL_DELTA units (120 per notch)
+    ReleaseAllKeys,                        // on focus loss
+    Pause,                                 // Pause/Break: needs the E1 prefix, `Key` cannot express it
+}
+pub enum SessionCommand {
+    Input(Vec<InputEvent>),
+    Resize { width: u16, height: u16, scale_percent: u16 },
+    SendCtrlAltDel,
+    ClipboardLocalText(String),          // local clipboard changed
+    SetClipboardEnabled(bool),
+    CertDecision(TrustDecision),         // answer to SessionEvent::TrustRequired
+    Disconnect,
+}
+#[derive(Debug, Clone, PartialEq)]
+pub struct SecurityInfo { pub tls: TlsInfo, pub nla: bool, pub auth: String } // auth: "NTLM" | "Kerberos"
+#[derive(Debug, Clone, PartialEq)]
+pub enum DisconnectReason { User, Logoff, ServerClosed(String), Network(String), AuthFailed(String),
+                            CertRejected, PqRequired, Protocol(String) }
+pub enum SessionEvent {
+    Stage(&'static str),                 // "dns", "tcp", "tls", "nla", "licensing", "capabilities"
+    /// Sent after the TLS handshake when CertCheck == Untrusted; the session waits (no timeout
+    /// on our side) for SessionCommand::CertDecision before starting CredSSP.
+    // Sent for an untrusted certificate, and whenever a pin exists and the certificate differs from it, even if the system trusts it (owner decision 2026-12-14).
+    TrustRequired { cert: PresentedCert, old_pin: Option<CertPin> },
+    Connected { security: SecurityInfo, width: u16, height: u16 },
+    FrameUpdated { dirty: Vec<Rect> },   // read pixels from SessionHandle::framebuffer
+    Resized { width: u16, height: u16 },
+    ResizeAvailable,                     // server supports display control; before it: smart sizing
+    PointerShape { width: u16, height: u16, hotspot: (u16, u16), rgba: Vec<u8> },
+    PointerHidden,
+    PointerDefault,
+    RemoteClipboardText(String),
+    Rtt(std::time::Duration),
+    CertificatePinned(CertPin),           // a new pin was accepted; caller stores it
+    Disconnected(DisconnectReason),
+}
+pub struct SessionConfig {
+    pub host: String,
+    pub port: u16,
+    pub settings: ResolvedSettings,
+    pub credentials: Credentials,
+    pub cert_pin: Option<CertPin>,
+    pub client_name: String,             // local hostname truncated to 15 chars
+    pub initial_size: (u16, u16),        // physical px
+    pub scale_percent: u16,
+    pub keyboard_layout: u32,            // Windows KLID, e.g. 0x0409 en-US, 0x0407 de-DE
+    pub wake_ui: Arc<dyn Fn() + Send + Sync>, // called after every event push
+    pub require_nla: bool,               // the app always sets true; false only for the xrdp test
+}
+pub struct SessionHandle {
+    pub commands: tokio::sync::mpsc::UnboundedSender<SessionCommand>,
+    pub events: crossbeam_channel::Receiver<SessionEvent>,
+    pub framebuffer: Arc<parking_lot::Mutex<Framebuffer>>,
+}
+/// Spawns the session task on `rt`. Never blocks.
+pub fn spawn_session(cfg: SessionConfig, rt: &tokio::runtime::Handle) -> SessionHandle;
+```
+
+**Never log secrets.** No type that can hold typed keys, clipboard text or credentials derives or
+prints `Debug` with its payload. This also covers foreign types: never format IronRDP `Config`,
+`Credentials`, `FastPathInputEvent` or `ClipboardMessage`.
+
+### C8b Session internal hook layout (from spike S1; stubs written by C-0)
+
+IronRDP registers static channels (clipboard) and dynamic channels (display control) when the
+connector is built, and server-driven reactivation happens inside the active-stage loop. So the
+loop owner (T-020) must call every feature from fixed hook points, and later tasks fill bodies only:
+
+| Module | Hooks | Body filled by |
+|---|---|---|
+| `channels.rs` | `register_all`: one line per feature | T-020 (lines); later tasks add a line only via C-n |
+| `input.rs` | `InputState` | T-021 |
+| `clipboard.rs` | `ClipEvent`, `ClipAction`, `backend`, `ClipboardState` | T-021 |
+| `resize.rs` | `Resizer` | T-021 |
+| `engine.rs` | `fn handle_command(..)` dispatches every `SessionCommand` variant to the hooks above | T-020 (complete dispatch) |
+
+```rust
+// channels.rs
+pub(crate) fn register_all(
+    cfg: &SessionConfig,
+    builder: ironrdp_connector::ClientConnector,
+    clipboard: Option<Box<dyn CliprdrBackend>>, // ironrdp_cliprdr::backend::CliprdrBackend
+) -> ironrdp_connector::ClientConnector;
+
+// input.rs (FastPathInputEvent = ironrdp_pdu::input::fast_path::FastPathInputEvent)
+#[derive(Default)]
+pub(crate) struct InputState(/* ironrdp_input::Database */);
+impl InputState {
+    pub(crate) fn encode(&mut self, events: Vec<InputEvent>) -> Vec<FastPathInputEvent>;
+    pub(crate) fn ctrl_alt_del(&mut self) -> Vec<FastPathInputEvent>;
+    pub(crate) fn release_all(&mut self) -> Vec<FastPathInputEvent>;
+}
+
+// clipboard.rs (ClipboardMessage, FormatDataRequest from ironrdp_cliprdr). No `Debug` on any.
+pub(crate) enum ClipEvent {
+    Channel(ClipboardMessage),
+    ServerWantsText(FormatDataRequest),
+    RemoteText(String),
+}
+/// What the engine must do with a `ClipEvent`.
+pub(crate) enum ClipAction { Nothing, Send(ClipboardMessage), Emit(String) }
+pub(crate) fn backend(
+    cfg: &SessionConfig,
+    events: tokio::sync::mpsc::UnboundedSender<ClipEvent>,
+) -> Option<Box<dyn CliprdrBackend>>;
+/// `Default`: enabled, no local text.
+pub(crate) struct ClipboardState { /* enabled: bool, local: Option<String> */ }
+impl ClipboardState {
+    pub(crate) fn on_local_text(&mut self, text: String) -> Option<ClipboardMessage>;
+    pub(crate) fn set_enabled(&mut self, enabled: bool);
+    pub(crate) fn on_event(&mut self, event: ClipEvent) -> ClipAction;
+}
+
+// resize.rs
+#[derive(Default)]
+pub(crate) struct Resizer { /* T-021 */ }
+impl Resizer {
+    pub(crate) fn request(&mut self, width: u16, height: u16, scale_percent: u16,
+                          now: tokio::time::Instant);
+    /// Some((width, height, scale_percent)) = send now. Call only while display control is ready.
+    pub(crate) fn poll(&mut self, now: tokio::time::Instant) -> Option<(u16, u16, u16)>;
+    pub(crate) fn applied(&mut self, width: u16, height: u16);
+}
+```
+
+The backend cannot call the clipboard channel itself, so it queues `ClipEvent`s and `engine.rs`
+(T-020) must:
+
+- keep the `ClipEvent` receiver in its `select!`: pass each event to `ClipboardState::on_event`,
+  then send through `get_svc_processor_mut::<CliprdrClient>()` +
+  `process_svc_processor_messages`, or emit `RemoteClipboardText`;
+- send what `ClipboardState::on_local_text` returns the same way;
+- call `Resizer::poll` on a 100 ms tick while display control is ready, and pass the result to
+  `ActiveStage::encode_resize`;
+- call `Resizer::applied` after connect and after each reactivation;
+- emit `SessionEvent::ResizeAvailable` once, when `display_control_ready()` is first `Some(true)`;
+- call `CliprdrClient::drive_timeouts` every 5 s.
+
+The stubs have log-only bodies (T-020 keeps them that way; they log the hook name only, never
+arguments or results). Each stub module carries `#![expect(dead_code)]`: T-020 removes it from `channels.rs` and
+`resize.rs` when it adds the call sites, T-021 from `input.rs` and `clipboard.rs` when it fills the bodies. 1.0 hook points (`auth.rs`, `gateway.rs`, `clipboard_files.rs`, `drive/`,
+`audio.rs`) are created the same way by C-1.
+
+## C9 `ferrolink-ui` entry points (file `crates/ferrolink-ui/src/api.rs`)
+
+```rust
+pub struct LauncherDeps { pub store: Store, pub secrets: Arc<dyn SecretStore>, pub exe: PathBuf }
+pub fn run_launcher(deps: LauncherDeps) -> anyhow::Result<()>;          // eframe app, blocks until closed
+pub struct SessionWindowDeps {
+    pub store: Store, pub secrets: Arc<dyn SecretStore>,
+    pub connection: Connection, pub settings: ResolvedSettings,
+    pub public_mode: bool, pub start_fullscreen: bool,
+}
+/// Runs a winit event loop with one session window; returns the process exit code (see 00-overview §4).
+pub fn run_session_window(deps: SessionWindowDeps) -> anyhow::Result<i32>;
+pub fn run_edit_dialog(store: Store, rdp_path: PathBuf) -> anyhow::Result<()>; // /edit
+pub fn list_monitors() -> anyhow::Result<Vec<MonitorInfo>>;            // /l
+// module `os_integration` (macOS "open documents"; T-027 fills `platform/macos.rs`)
+/// Call on the main thread before `run_app` / `run_native`; `wake` runs when files arrived.
+/// Does nothing off macOS.
+pub fn install_open_handler(wake: impl Fn() + Send + Sync + 'static);
+/// Returns and clears the files received so far. Never blocks; files arrive only while the
+/// event loop runs. Always empty off macOS.
+pub fn take_opened_files() -> Vec<PathBuf>;
+#[derive(Debug, Clone)] pub struct MonitorInfo { pub id: u32, pub name: String, pub x: i32, pub y: i32,
+                                                 pub width: u32, pub height: u32, pub scale: f32, pub primary: bool }
+```

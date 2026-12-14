@@ -1,0 +1,56 @@
+[package]
+name = "ferrolink-ui"
+description = "egui screens and widgets."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+ferrolink-core.workspace = true
+ferrolink-secrets.workspace = true
+ferrolink-session.workspace = true
+ferrolink-transport.workspace = true
+anyhow.workspace = true
+arboard.workspace = true
+chrono.workspace = true
+crossbeam-channel.workspace = true
+eframe.workspace = true
+egui.workspace = true
+egui-wgpu.workspace = true
+egui-winit.workspace = true
+fluent-bundle.workspace = true
+gethostname.workspace = true
+parking_lot.workspace = true
+pollster.workspace = true
+rfd.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sys-locale.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+unic-langid.workspace = true
+uuid.workspace = true
+wgpu.workspace = true
+winit.workspace = true
+zeroize.workspace = true
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows.workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+plist.workspace = true
+tempfile.workspace = true

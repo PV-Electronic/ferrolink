@@ -1,0 +1,19 @@
+//! egui screens and widgets.
+
+#![deny(unsafe_code)]
+
+pub mod api;
+#[doc(hidden)]
+pub mod dialogs;
+mod launcher;
+mod monitors;
+pub mod os_integration;
+mod platform;
+#[doc(hidden)]
+pub mod session;
+#[doc(hidden)]
+pub mod theme;
+#[doc(hidden)]
+pub mod widgets;
+
+pub use api::*;

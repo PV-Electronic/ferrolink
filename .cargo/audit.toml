@@ -1,0 +1,6 @@
+# Same advisories as deny.toml, approved by the project owner on 2026-12-14.
+# Re-check on every version change of ironrdp*.
+[advisories]
+ignore = [
+    "RUSTSEC-2023-0071", # no fix usable while ironrdp pins rsa 0.10.0-rc.18
+]

@@ -1,0 +1,74 @@
+# STATUS — written by the coordinator only
+
+Status values: todo · in-progress · review · changes · merged · blocked
+
+## MVP
+
+| Id | Title | Wave | Model | Depends | Status | Branch | Notes |
+|---|---|---|---|---|---|---|---|
+| T-000 | Workspace scaffold | M0 | spike (Sonnet) | — | merged | task/T-000-scaffold | licence exceptions approved by owner; CI run is the open manual item |
+| T-001 | Contracts as code | M0 | spike (Sonnet) | T-000 | merged | task/T-001-contracts | |
+| S1 | Spike: IronRDP in winit/egui | M1a | spike (Sonnet) | T-000 | merged | task/S1-ironrdp | passed on review 4; Windows, GUI and Finder checks are open manual items |
+| T-010 | Core model and resolve | M1a | Haiku | T-001 | merged | task/T-010-model | follow-up: stronger tests for folder order, field wiring, depth limit, host case |
+| T-011 | Store: files, locking, reload | M1b | Haiku | T-001 T-010 T-012 | todo | | |
+| T-012 | Store state: recents, favorites | M1a | Haiku | T-001 | merged | task/T-012-store-state | |
+| T-013 | .rdp parse/write/mapping | M1b | Haiku | T-001 T-010 | todo | | |
+| T-014 | CLI mstsc + GNU parser | M1a | Haiku | T-001 | todo | | |
+| T-015 | Secrets: keyring + memory | M1a | Haiku | T-001 | todo | | |
+| T-016 | Transport: TCP, TLS, pinning | M2 | spike (Sonnet) | T-001 S1 C-0 | merged | task/T-016-transport | follow-up: tests for wrong host name, PeerIncompatible mapping, TLS 1.3-only under Require; owner decided 2026-12-14: warn when a pinned certificate changes, even if trusted |
+| T-017 | UI theme and widgets | M1a | Haiku | T-001 | merged | task/T-017-ui-theme | manual: run the gallery on macOS and Linux |
+| T-034 | UI platform conventions | M1b | spike (Sonnet) | T-017 | merged | task/T-034-ui-platform | manual: look on Windows and Linux, VoiceOver and Narrator |
+| T-018 | Display math | M1a | Haiku | T-001 | todo | | |
+| T-019 | Keyboard scancode table | M1b | Haiku | T-001 S1 | todo | | |
+| T-020 | Session: connect + active stage | M2 | spike (Sonnet) | T-001 T-016 S1 C-0 | todo | | |
+| T-022 | Session window shell | M2 | spike (Sonnet) | T-001 T-018 T-019 S1 C-0 T-034 | todo | | |
+| T-024 | Launcher (easy mode) | M2 | Haiku | T-001 T-010 T-011 T-012 T-017 T-025 C-0 T-034 | todo | | |
+| T-025 | Connection form + defaults | M2 | Haiku | T-001 T-010 T-017 S1 T-034 | todo | | |
+| T-026 | Binary: dispatch, logging, exit codes | M2 | Haiku | T-001 T-010 T-011 T-013 T-014 T-015 C-0 | todo | | |
+| T-021 | Session: input, clipboard, resize | M3 | spike (Sonnet) | T-020 | todo | | |
+| T-023 | Session overlay pieces | M3 | Haiku | T-017 T-022 T-034 | todo | | |
+| T-027 | .rdp file association | M3 | Haiku | T-026 | todo | | |
+| T-028 | /edit and /l | M3 | Haiku | T-013 T-025 | todo | | |
+| T-029 | Session controller wiring | M4 | spike (Sonnet) | T-015 T-019 T-020 T-021 T-022 T-023 T-026 | todo | | |
+| T-030 | Integration tests + lab guide | M4 | Haiku | T-020 T-021 | todo | | |
+| T-031 | Secret-leak test | M4 | Haiku | T-026 T-029 | todo | | |
+| T-032 | Unsigned release builds | M4 | Haiku | T-026 T-027 | todo | | |
+| C-0 | Contract changes from S1 (only if S1 asks) | M1b | spike (Sonnet) | S1 | merged | task/C-0-contracts | crate switch and second unsafe module approved by PO |
+| T-033 | MVP acceptance run | M4 | spike (Sonnet) | all MVP | todo | | |
+
+## 1.0
+
+| Id | Title | Wave | Model | Depends | Status | Branch | Notes |
+|---|---|---|---|---|---|---|---|
+| C-1 | 1.0 contract extension | V0 | spike (Sonnet) | T-033 S2 S3 S6 S7 | todo | | |
+| S2 | Spike: clipboard files, drive | V0 | spike (Sonnet) | T-033 | todo | | |
+| S3 | Spike: PQ TLS vs Windows | V0 | spike (Sonnet) | T-033 | todo | | |
+| S4 | Spike: high-res performance | V0 | spike (Sonnet) | T-033 | todo | | |
+| S6 | Spike: Kerberos, KDC proxy, RD Gateway | V0 | spike (Sonnet) | T-033 | todo | | |
+| S7 | Spike: tabs and keyboard grab | V0 | spike (Sonnet) | T-033 | todo | | |
+| V-010 | Store: folders, tags, bulk, v2 | V1 | Haiku | C-1 | todo | | |
+| V-011 | Credential profile chain | V1 | Haiku | C-1 | todo | | |
+| V-012 | Encrypted vault | V1 | spike (Sonnet) | C-1 | todo | | |
+| V-013 | Import mRemoteNG | V1 | spike (Sonnet) | C-1 | todo | | |
+| V-014 | Import RDCMan + .rdp batch | V1 | Haiku | C-1 | todo | | |
+| V-015 | .rdp gateway keys + export | V1 | Haiku | C-1 | todo | | |
+| V-016 | SOCKS5 + HTTP CONNECT | V1 | Haiku | C-1 | todo | | |
+| V-017 | SSH jump host | V1 | Haiku | C-1 | todo | | |
+| V-018 | RD Gateway + proxy wiring | V1 | spike (Sonnet) | C-1 S6 V-016 V-017 | todo | | |
+| V-019 | Kerberos + KDC proxy | V1 | spike (Sonnet) | C-1 S6 V-018 | todo | | |
+| V-020 | Clipboard files | V1 | spike (Sonnet) | C-1 S2 | todo | | |
+| V-021 | Drive redirection | V1 | Haiku or Sonnet per S2 | C-1 S2 | todo | | |
+| V-022 | Audio output | V1 | Haiku | C-1 | todo | | |
+| V-023 | PQ policy enforcement | V1 | Haiku | C-1 S3 | todo | | |
+| V-024 | Terminal engine | V1 | Haiku | C-1 V-017 | todo | | |
+| V-025 | Keyboard grab per OS | V1 | spike (Sonnet) | C-1 S7 | todo | | |
+| V-030 | Manager mode | V2 | Haiku | V-010 V-011 T-024 T-025 | todo | | |
+| V-031 | Tabbed workspace | V2 | Haiku | S7 V-025 T-029 | todo | | |
+| V-032 | Form: 1.0 fields | V2 | Haiku | V-010 V-016 V-017 V-018 | todo | | |
+| V-033 | Terminal UI | V2 | Haiku | V-024 V-030 | todo | | |
+| V-034 | Import wizard UI | V2 | Haiku | V-013 V-014 | todo | | |
+| V-036 | CLI 1.0 | V2 | Haiku | C-1 V-018 | todo | | |
+| V-040 | Signed installers + auto-update | V3 | Haiku | T-032 | todo | | |
+| V-041 | Scale and performance tests | V3 | Haiku | V-010 V-030 | todo | | |
+| V-035 | German + accessibility | V3 | Haiku | all V2 | todo | | runs alone |
+| V-042 | 1.0 acceptance run | V3 | spike (Sonnet) | all 1.0 | todo | | |
