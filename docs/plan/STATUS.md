@@ -9,7 +9,8 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | T-000 | Workspace scaffold | M0 | spike (Sonnet) | — | merged | task/T-000-scaffold | licence exceptions approved by owner; CI run is the open manual item |
 | T-001 | Contracts as code | M0 | spike (Sonnet) | T-000 | merged | task/T-001-contracts | |
 | S1 | Spike: IronRDP in winit/egui | M1a | spike (Sonnet) | T-000 | merged | task/S1-ironrdp | passed on review 4; Windows, GUI and Finder checks are open manual items |
-| S8 | Spike: Standard RDP Security (legacy servers) | M2 | spike (Sonnet) | S1 | in-progress | task/S8-legacy-security | owner requirement 2026-12-14 |
+| S8 | Spike: Standard RDP Security (legacy servers) | M2 | spike (Sonnet) | S1 | blocked | task/S8-legacy-security | stopped by owner; partial: RC4 filter works on xrdp 128/40-bit, Windows untested, one crash under load unexplained |
+| T-035 | Legacy servers: Standard RDP Security | M2 | spike (Sonnet) | S8 C-0 | in-progress | task/T-035-legacy-security | owner requirement 2026-12-14 |
 | T-010 | Core model and resolve | M1a | Haiku | T-001 | merged | task/T-010-model | follow-up: stronger tests for folder order, field wiring, depth limit, host case |
 | T-011 | Store: files, locking, reload | M1b | Haiku | T-001 T-010 T-012 | todo | | |
 | T-012 | Store state: recents, favorites | M1a | Haiku | T-001 | merged | task/T-012-store-state | |
@@ -21,13 +22,13 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | T-034 | UI platform conventions | M1b | spike (Sonnet) | T-017 | merged | task/T-034-ui-platform | manual: look on Windows and Linux, VoiceOver and Narrator |
 | T-018 | Display math | M1a | Haiku | T-001 | todo | | |
 | T-019 | Keyboard scancode table | M1b | Haiku | T-001 S1 | todo | | |
-| T-020 | Session: connect + active stage | M2 | spike (Sonnet) | T-001 T-016 S1 C-0 | todo | | |
+| T-020 | Session: connect + active stage | M2 | spike (Sonnet) | T-001 T-016 S1 C-0 T-035 | todo | | |
 | T-022 | Session window shell | M2 | spike (Sonnet) | T-001 T-018 T-019 S1 C-0 T-034 | todo | | |
 | T-024 | Launcher (easy mode) | M2 | Haiku | T-001 T-010 T-011 T-012 T-017 T-025 C-0 T-034 | todo | | |
-| T-025 | Connection form + defaults | M2 | Haiku | T-001 T-010 T-017 S1 T-034 | todo | | |
+| T-025 | Connection form + defaults | M2 | Haiku | T-001 T-010 T-017 S1 T-034 T-035 | todo | | |
 | T-026 | Binary: dispatch, logging, exit codes | M2 | Haiku | T-001 T-010 T-011 T-013 T-014 T-015 C-0 | todo | | |
 | T-021 | Session: input, clipboard, resize | M3 | spike (Sonnet) | T-020 | todo | | |
-| T-023 | Session overlay pieces | M3 | Haiku | T-017 T-022 T-034 | todo | | |
+| T-023 | Session overlay pieces | M3 | Haiku | T-017 T-022 T-034 T-035 | todo | | |
 | T-027 | .rdp file association | M3 | Haiku | T-026 | todo | | |
 | T-028 | /edit and /l | M3 | Haiku | T-013 T-025 | todo | | |
 | T-029 | Session controller wiring | M4 | spike (Sonnet) | T-015 T-019 T-020 T-021 T-022 T-023 T-026 | todo | | |
