@@ -38,11 +38,11 @@ pub enum TrustDecision {
 /// anything, and closes the connection on Reject.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CertCheck {
-    /// The platform accepts the chain.
+    /// The platform accepts the chain and no pin is set.
     ChainValid,
     /// The certificate matches the pin.
     PinMatched,
-    /// Neither: the user must decide.
+    /// The platform does not accept it, or it differs from the pin: the user must decide.
     Untrusted,
 }
 

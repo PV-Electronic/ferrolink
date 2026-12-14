@@ -62,9 +62,11 @@ pub fn inline_bar(ui: &mut Ui, kind: BarKind, text: &str, buttons: &[&str]) -> O
             // Left to right, so that Tab and screen readers follow what is seen.
             ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
                 let gap = ui.spacing().item_spacing.x;
+                // egui makes every button at least `interact_size.x` wide.
+                let min_button = ui.spacing().interact_size.x;
                 let taken: f32 = buttons
                     .iter()
-                    .map(|label| button_width(ui, label, 0.0) + gap)
+                    .map(|label| button_width(ui, label, min_button) + gap)
                     .sum();
                 let space = egui::vec2((row.x - taken).max(0.0), row.y);
                 ui.allocate_ui_with_layout(space, Layout::left_to_right(Align::Center), |ui| {
@@ -148,6 +150,16 @@ mod tests {
             (middle(message) - middle(retry)).abs() < 2.0,
             "buttons are not centred on the wrapped text"
         );
+    }
+
+    #[test]
+    fn inline_bar_short_button_stays_inside() {
+        let nodes = run(450.0, |ui| {
+            inline_bar(ui, BarKind::Warning, "Check the server.", &["OK"]);
+        });
+        let ok = node_rect(&nodes, "OK");
+        assert!(ok.x1 <= 450.0, "button runs past the edge: {ok:?}");
+        assert!(ok.x1 > 420.0, "button not at the right: {ok:?}");
     }
 
     #[test]

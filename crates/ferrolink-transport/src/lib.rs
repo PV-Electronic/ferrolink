@@ -11,6 +11,9 @@
 //!    [`TrustDecision::Reject`];
 //! 3. continue only on [`CertCheck::ChainValid`], [`CertCheck::PinMatched`] or the user's consent.
 //!
+//! A pin always decides: a certificate that differs from the pin is `Untrusted` even when the
+//! system trusts it; [`PresentedCert::chain_valid`] then tells the dialog that it does.
+//!
 //! Each call of [`tls_client_config`] serves **one** handshake: build a new one for every
 //! connection (including a reconnect). A second handshake with the same config fails.
 

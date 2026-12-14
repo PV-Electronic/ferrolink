@@ -400,6 +400,9 @@ pub enum TrustDecision { TrustOnce, TrustAndPin, Reject }
 /// records the check; the session asks the user AFTER the TLS handshake and BEFORE CredSSP sends
 /// anything, and closes the connection on Reject.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// ChainValid: platform accepts the chain and no pin is set. PinMatched: equals the pin (compared as
+/// lowercase hex without ":" separators). Untrusted: neither, or differs from the pin even if the
+/// platform accepts it (owner decision 2026-12-14); `PresentedCert::chain_valid` still says whether it does.
 pub enum CertCheck { ChainValid, PinMatched, Untrusted }
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct TlsInfo { pub version: String, pub cipher_suite: String, pub kx_group: String, pub pq_hybrid: bool }
