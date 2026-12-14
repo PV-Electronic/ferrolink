@@ -12,11 +12,11 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | S8 | Spike: Standard RDP Security (legacy servers) | M2 | spike (Sonnet) | S1 | blocked | task/S8-legacy-security | stopped by owner; partial: RC4 filter works on xrdp 128/40-bit, Windows untested, one crash under load unexplained |
 | T-035 | Legacy servers: Standard RDP Security | M2 | spike (Sonnet) | S8 C-0 | merged | task/T-035-legacy-security | review PASS (7 minor, follow-ups in T-020/T-023/T-030); Windows server untested |
 | T-010 | Core model and resolve | M1a | Haiku | T-001 | merged | task/T-010-model | follow-up: stronger tests for folder order, field wiring, depth limit, host case |
-| T-011 | Store: files, locking, reload | M1b | Haiku | T-001 T-010 T-012 | todo | | |
+| T-011 | Store: files, locking, reload | M1b | Haiku | T-001 T-010 T-012 | in-progress | task/T-011-store | |
 | T-012 | Store state: recents, favorites | M1a | Haiku | T-001 | merged | task/T-012-store-state | |
-| T-013 | .rdp parse/write/mapping | M1b | Haiku | T-001 T-010 | todo | | |
-| T-014 | CLI mstsc + GNU parser | M1a | Haiku | T-001 | todo | | |
-| T-015 | Secrets: keyring + memory | M1a | Haiku | T-001 | todo | | |
+| T-013 | .rdp parse/write/mapping | M1b | Haiku | T-001 T-010 | in-progress | task/T-013-rdpfile | |
+| T-014 | CLI mstsc + GNU parser | M1a | Haiku | T-001 | in-progress | task/T-014-cli | |
+| T-015 | Secrets: keyring + memory | M1a | Haiku | T-001 | in-progress | task/T-015-secrets | |
 | T-016 | Transport: TCP, TLS, pinning | M2 | spike (Sonnet) | T-001 S1 C-0 | merged | task/T-016-transport | follow-up: tests for wrong host name, PeerIncompatible mapping, TLS 1.3-only under Require; owner decided 2026-12-14: warn when a pinned certificate changes, even if trusted |
 | T-017 | UI theme and widgets | M1a | Haiku | T-001 | merged | task/T-017-ui-theme | manual: run the gallery on macOS and Linux |
 | T-034 | UI platform conventions | M1b | spike (Sonnet) | T-017 | merged | task/T-034-ui-platform | manual: look on Windows and Linux, VoiceOver and Narrator |
@@ -25,7 +25,7 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | T-020 | Session: connect + active stage | M2 | spike (Sonnet) | T-001 T-016 S1 C-0 T-035 | todo | | |
 | T-022 | Session window shell | M2 | spike (Sonnet) | T-001 T-018 T-019 S1 C-0 T-034 | todo | | |
 | T-024 | Launcher (easy mode) | M2 | Haiku | T-001 T-010 T-011 T-012 T-017 T-025 C-0 T-034 | todo | | |
-| T-025 | Connection form + defaults | M2 | Haiku | T-001 T-010 T-017 S1 T-034 T-035 | todo | | |
+| T-025 | Connection form + defaults | M2 | Haiku | T-001 T-010 T-017 S1 T-034 T-035 | in-progress | task/T-025-connection-form | |
 | T-026 | Binary: dispatch, logging, exit codes | M2 | Haiku | T-001 T-010 T-011 T-013 T-014 T-015 C-0 | todo | | |
 | T-021 | Session: input, clipboard, resize | M3 | spike (Sonnet) | T-020 | todo | | |
 | T-023 | Session overlay pieces | M3 | Haiku | T-017 T-022 T-034 T-035 | todo | | |
