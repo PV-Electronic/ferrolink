@@ -118,6 +118,23 @@ Done-when items that need a lab server, a GUI on another OS, user files, GitHub 
 
 ---
 
+## T-035 Legacy servers: Standard RDP Security (RC4)
+
+- Wave M2 · Model: ferrolink-spike (Sonnet) · Depends: S8 (partial, continued here), C-0
+- Why: owner requirement (2026-12-14): connect to servers that offer only Standard RDP Security, without changing them.
+- Owns: `crates/ferrolink-transport/src/rdpsec/**`, `crates/ferrolink-transport/src/lib.rs` (module line), `crates/ferrolink-transport/Cargo.toml`, `crates/ferrolink-transport/fuzz/**`, `crates/ferrolink-transport/tests/rdpsec_*.rs`, the contract additions below in `docs/plan/02-contracts.md`, `model.rs` and `api.rs` (types and stubs only), `spikes/s8/**`, `docs/notes/S8.md`
+- Reads: docs/notes/S8.md, docs/notes/S1.md (logging rules), docs/help/server-without-tls.md
+- Steps:
+  1. Finish S8: re-run flood plus resize at `crypt_level=high` and find the cause of the crash; fix it if it is ours. Complete the notes.
+  2. Move the filter into `ferrolink-transport::rdpsec` (implemented from MS-RDPBCGR; no code copied from other projects). Hostile input never panics: no `unwrap`, `expect`, unchecked indexing or arithmetic overflow; bounded buffers. Add a fuzz target for the frame parser.
+  3. Contracts (state each in 02-contracts.md): `ConnectionSettings::legacy_security: Option<bool>` (default false; `.rdp` mapping noted for T-013), `SessionConfig::legacy_security: bool`, and a `DisconnectReason`/error for "server only supports Standard RDP Security" that the UI can answer.
+  4. Never log keys, random values, decrypted payloads, credentials or typed input. Keys are zeroed on drop.
+  5. Tests: key derivation, MAC, RC4 at 40/56/128 bit, key update after 4096 packets, both directions, slow-path and fast-path, proprietary and X.509 certificates, refusal of FIPS and of mismatched offers, malformed frames rejected without panic; xrdp container test (ignored by default) at none/low/medium/high.
+- Leave for other tasks (state in the hand-off): T-020 retries the X.224 request with `PROTOCOL_RDP` only when `legacy_security` is on and the server answered "only supports Standard RDP Security"; T-023 warning dialog before credentials are sent; T-025 the per-connection switch; T-030 xrdp test in CI.
+- Done when: steps 1-5 done; fmt, clippy, test, `cargo deny check` and `cargo audit` pass; Windows server marked as an open manual check.
+
+---
+
 ## T-010 Core model and settings resolution
 
 - Wave M1 · Model: ferrolink-implementer · Depends: T-001
@@ -344,6 +361,7 @@ Done-when items that need a lab server, a GUI on another OS, user files, GitHub 
 - Tests: `framebuffer_copy_region_rgba` (unit test of the copy helper with a synthetic image), `dirty_rect_coalescing`, `disconnect_command_ends_task` (use a local TCP listener that accepts and then closes → expect `Disconnected(Network|ServerClosed)`), `tcp_refused_emits_network_disconnect`, `untrusted_cert_waits_for_decision` (local rustls server with a self-signed cert: expect `TrustRequired`, send `Reject`, expect `Disconnected(CertRejected)` and that no CredSSP bytes were received), and `connect_xrdp` marked `#[ignore = "needs lab server"]`.
 - Done when: tests pass. Manual: connects to the lab server and shows frames (steps in hand-off).
 - **Pinned certificates (owner decision 2026-12-14):** if `cert_pin` is set and the presented certificate differs from it, send `TrustRequired` with `old_pin` and wait, even when the system trusts the certificate (compare the fingerprint yourself; the verifier reports it as `ChainValid`). Nothing with a password, hash or token is sent before the answer. Tests: trusted but different certificate asks; matching pin does not; `Reject` aborts.
+- **Legacy servers (T-035):** when `legacy_security` is on and the server answers "only supports Standard RDP Security", reconnect with `PROTOCOL_RDP` through `ferrolink_transport::rdpsec`; otherwise fail with the new error. Never fall back silently.
 
 ## T-022 Session window shell (winit + wgpu + egui overlay)
 
@@ -401,6 +419,7 @@ Done-when items that need a lab server, a GUI on another OS, user files, GitHub 
 - Done when: all form logic (validation, inheritance, name auto-fill) lives in pure functions covered by the tests above; the UI code only calls them. Do not modify the gallery example from T-017. A manual check happens through the launcher after T-024 merges.
 - **Also (from reviews):** Icons only from the T-017 list.
 - **Platform conventions:** follow docs/design/ui-guidelines.md and use the T-034 widgets.
+- **Legacy servers (T-035):** per-connection switch "Allow old, insecure RDP security" under Advanced, off by default, with a one-line explanation.
 
 ## T-026 Binary: mode dispatch, logging, exit codes
 
@@ -452,6 +471,7 @@ Done-when items that need a lab server, a GUI on another OS, user files, GitHub 
 - **Also (from reviews):** The certificate subject and issuer come unfiltered from the server: strip control, newline and bidirectional-override characters before showing them, with a test. Icons only from the T-017 list.
 - **Platform conventions:** follow docs/design/ui-guidelines.md and use the T-034 widgets.
 - **Pinned certificates (owner decision 2026-12-14):** the "certificate changed" dialog also appears for a system-trusted certificate; say there whether the system trusts the new one (`cert.chain_valid`). Default stays Cancel.
+- **Legacy servers (T-035):** warning before any credential is sent on a legacy connection: the server cannot be verified and the password may be read on the network; buttons "Connect anyway" (destructive style, not default) and "Cancel"; link to docs/help/server-without-tls.md.
 
 ## T-027 OS integration: .rdp file association
 
