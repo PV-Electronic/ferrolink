@@ -260,11 +260,7 @@ impl Connection {
     /// unless host is an IP).
     pub fn new(host: &str) -> Self {
         let host = host.trim().to_string();
-        let name = if host.parse::<std::net::IpAddr>().is_ok() {
-            host.clone()
-        } else {
-            host.split('.').next().unwrap_or(&host).to_string()
-        };
+        let name = short_name(&host).to_string();
         Self {
             id: uuid::Uuid::new_v4(),
             name,
@@ -277,6 +273,23 @@ impl Connection {
             cert_pin: None,
             extra_rdp: std::collections::BTreeMap::new(),
         }
+    }
+}
+
+/// The text before the first '.', unless that would hide what the user typed: IP addresses
+/// (also with a port or in brackets) and names whose first label is empty stay whole.
+fn short_name(host: &str) -> &str {
+    let without_port = match host.rsplit_once(':') {
+        Some((addr, port)) if !addr.contains(':') && port.parse::<u16>().is_ok() => addr,
+        _ => host,
+    };
+    let bare = without_port.trim_start_matches('[').trim_end_matches(']');
+    if bare.parse::<std::net::IpAddr>().is_ok() || host.parse::<std::net::SocketAddr>().is_ok() {
+        return host;
+    }
+    match without_port.split('.').next() {
+        Some(first) if !first.is_empty() => first,
+        _ => host,
     }
 }
 
@@ -463,6 +476,21 @@ mod tests {
         let d = Connection::new("2001:db8::1");
         assert_eq!(d.name, "2001:db8::1");
         assert_eq!(d.host, "2001:db8::1");
+    }
+
+    #[test]
+    fn new_name_for_ports_brackets_and_odd_hosts() {
+        for (host, name) in [
+            ("10.0.0.5:3389", "10.0.0.5:3389"),
+            ("[fe80::1]:3389", "[fe80::1]:3389"),
+            ("[2001:db8::1]", "[2001:db8::1]"),
+            ("srv01.example.com:3390", "srv01"),
+            ("srv01:3390", "srv01"),
+            (".example", ".example"),
+            ("", ""),
+        ] {
+            assert_eq!(Connection::new(host).name, name, "{host}");
+        }
     }
 
     #[test]

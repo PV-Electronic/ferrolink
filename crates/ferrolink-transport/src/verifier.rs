@@ -33,14 +33,24 @@ pub(crate) struct PinVerifier {
     pub(crate) state: Arc<PinState>,
 }
 
+/// A pin as lowercase hex without separators, so that "AB:CD…" from a certificate viewer
+/// matches the lowercase hex the verifier computes.
+fn normalize_pin(pin: &str) -> String {
+    pin.chars()
+        .filter(|c| !matches!(c, ':' | ' ' | '-'))
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
 impl PinVerifier {
+    /// A pin always decides: a certificate that differs from it is `Untrusted` even when the
+    /// platform trusts it (owner decision 2026-12-14), so the user is warned about the change.
     fn check(&self, chain_valid: bool, sha256_hex: &str) -> CertCheck {
-        if chain_valid {
-            CertCheck::ChainValid
-        } else if self.pin_sha256_hex.as_deref() == Some(sha256_hex) {
-            CertCheck::PinMatched
-        } else {
-            CertCheck::Untrusted
+        match self.pin_sha256_hex.as_deref().map(normalize_pin) {
+            Some(pin) if pin == sha256_hex => CertCheck::PinMatched,
+            Some(_) => CertCheck::Untrusted,
+            None if chain_valid => CertCheck::ChainValid,
+            None => CertCheck::Untrusted,
         }
     }
 
@@ -299,6 +309,69 @@ mod tests {
             );
             assert!(state.outcome().is_none());
         }
+    }
+
+    /// A verifier whose platform check trusts `ca`, with an optional pin.
+    fn ca_verifier(
+        ca: CertificateDer<'static>,
+        pin: Option<String>,
+    ) -> (Arc<rustls::ClientConfig>, Arc<PinState>) {
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let mut roots = RootCertStore::empty();
+        roots.add(ca).unwrap();
+        let platform =
+            WebPkiServerVerifier::builder_with_provider(Arc::new(roots), Arc::clone(&provider))
+                .build()
+                .unwrap();
+        let state = Arc::new(PinState::default());
+        let verifier = PinVerifier {
+            platform,
+            provider: Arc::clone(&provider),
+            pin_sha256_hex: pin,
+            state: Arc::clone(&state),
+        };
+        let config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(verifier))
+            .with_no_client_auth();
+        (Arc::new(config), state)
+    }
+
+    #[tokio::test]
+    async fn verifier_changed_pin_is_untrusted_even_if_system_trusts_it() {
+        let (ca, cert) = TestCert::ca_signed("localhost");
+        let old = TestCert::self_signed("localhost");
+        let (config, state) = ca_verifier(ca, Some(sha256(&old)));
+        handshake(config, server_config(&cert, Server::default()))
+            .await
+            .unwrap();
+        let (seen, check) = state.outcome().unwrap();
+        assert_eq!(check, CertCheck::Untrusted);
+        assert!(
+            seen.chain_valid,
+            "the dialog must be able to say the system trusts it"
+        );
+    }
+
+    #[tokio::test]
+    async fn verifier_matching_pin_wins_over_chain() {
+        let (ca, cert) = TestCert::ca_signed("localhost");
+        let (config, state) = ca_verifier(ca, Some(sha256(&cert)));
+        handshake(config, server_config(&cert, Server::default()))
+            .await
+            .unwrap();
+        assert_eq!(state.outcome().unwrap().1, CertCheck::PinMatched);
+    }
+
+    #[tokio::test]
+    async fn verifier_pin_in_viewer_format_matches() {
+        let cert = TestCert::self_signed("rdp.test");
+        let hex = sha256(&cert).to_ascii_uppercase();
+        let bytes: Vec<&str> = (0..hex.len()).step_by(2).map(|i| &hex[i..i + 2]).collect();
+        let (_, check) = outcome(&cert, pin(&bytes.join(":"))).await;
+        assert_eq!(check, CertCheck::PinMatched);
     }
 
     #[tokio::test]
