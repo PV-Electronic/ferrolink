@@ -1,5 +1,6 @@
 //! Owned by T-014 (bodies only): the command-line contract (C5).
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use ferrolink_core::model::ConnectionSettings;
@@ -83,20 +84,24 @@ pub enum CliError {
 impl CliError {
     /// Unknown/Invalid → 2, Unsupported → 5.
     pub fn exit_code(&self) -> i32 {
-        todo!()
+        match self {
+            CliError::Unsupported { .. } => 5,
+            CliError::Unknown(_) | CliError::Invalid { .. } => 2,
+        }
     }
 }
 
 /// Parses the arguments WITHOUT the program name.
-pub fn parse<I, S>(_args: I) -> Result<LaunchRequest, CliError>
+pub fn parse<I, S>(args: I) -> Result<LaunchRequest, CliError>
 where
     I: IntoIterator<Item = S>,
-    S: Into<std::ffi::OsString>,
+    S: Into<OsString>,
 {
-    todo!()
+    let args: Vec<OsString> = args.into_iter().map(Into::into).collect();
+    crate::resolve::run(&args)
 }
 
 /// The full help text.
 pub fn help_text() -> String {
-    todo!()
+    crate::help::help_text()
 }
