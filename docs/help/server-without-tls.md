@@ -1,0 +1,32 @@
+# "Server only supports Standard RDP Security"
+
+This server offers only the old RDP encryption. It cannot prove its identity to your computer, and
+the encryption is weak: anyone between you and the server may be able to read your password and
+everything you do. Use it only on a network you trust, and prefer changing the server.
+
+FerroLink cannot connect to such a server yet. Support is being investigated; when it exists it will
+be off by default, allowed per connection, and shown with a warning.
+
+## Fix the server (recommended)
+
+Keep console or other access to the server in case Remote Desktop stops working.
+
+Windows, in PowerShell as administrator:
+
+```powershell
+Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name SecurityLayer -Value 2
+```
+
+```powershell
+Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 1
+```
+
+New connections normally pick up the change; if not, restart the Remote Desktop service or the server
+at a convenient time.
+
+If Group Policy overrides the values: *Computer Configuration → Administrative Templates → Windows
+Components → Remote Desktop Services → Remote Desktop Session Host → Security*:
+"Require use of specific security layer for remote (RDP) connections" = **SSL**, and "Require user
+authentication for remote connections by using Network Level Authentication" = **Enabled**.
+
+xrdp: in `/etc/xrdp/xrdp.ini` set `security_layer=tls`.

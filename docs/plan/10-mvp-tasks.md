@@ -107,6 +107,17 @@ Done-when items that need a lab server, a GUI on another OS, user files, GitHub 
 
 ---
 
+## S8 Spike: servers that only offer Standard RDP Security
+
+- Wave M2 · Model: ferrolink-spike (Sonnet) · Depends: S1
+- Owns: `spikes/s8/**`, `docs/notes/S8.md`
+- Why: the owner requires FerroLink to connect to such servers without changing them (2026-12-14). `ironrdp-connector` 0.12 supports only ENCRYPTION_LEVEL_NONE.
+- Goal: find out whether and how the RC4 variant (MS-RDPBCGR 5.3, 5.4) can be added, prove it against xrdp with `security_layer=rdp`, and estimate the product work.
+- Rules: implement from Microsoft's open specification; do not copy code under a licence other than MIT-compatible, and record any source in THIRD-PARTY-NOTICES. Off unless explicitly enabled; the user must confirm a warning before credentials are sent.
+- Done when: notes answer yes/no with evidence, the integration path (upstream, fork or wrapper), the effort, the risks and the contract changes.
+
+---
+
 ## T-010 Core model and settings resolution
 
 - Wave M1 · Model: ferrolink-implementer · Depends: T-001
