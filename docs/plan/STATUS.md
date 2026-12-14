@@ -16,7 +16,7 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | T-012 | Store state: recents, favorites | M1a | Haiku | T-001 | merged | task/T-012-store-state | |
 | T-013 | .rdp parse/write/mapping | M1b | Haiku | T-001 T-010 | in-progress | task/T-013-rdpfile | |
 | T-014 | CLI mstsc + GNU parser | M1a | Haiku | T-001 | in-progress | task/T-014-cli | |
-| T-015 | Secrets: keyring + memory | M1a | Haiku | T-001 | in-progress | task/T-015-secrets | |
+| T-015 | Secrets: keyring + memory | M1a | Haiku | T-001 | merged | task/T-015-secrets | review PASS (3 minor); manual: `cargo test -p ferrolink-secrets -- --ignored keyring_roundtrip` not yet run |
 | T-016 | Transport: TCP, TLS, pinning | M2 | spike (Sonnet) | T-001 S1 C-0 | merged | task/T-016-transport | follow-up: tests for wrong host name, PeerIncompatible mapping, TLS 1.3-only under Require; owner decided 2026-12-14: warn when a pinned certificate changes, even if trusted |
 | T-017 | UI theme and widgets | M1a | Haiku | T-001 | merged | task/T-017-ui-theme | manual: run the gallery on macOS and Linux |
 | T-034 | UI platform conventions | M1b | spike (Sonnet) | T-017 | merged | task/T-034-ui-platform | manual: look on Windows and Linux, VoiceOver and Narrator |
