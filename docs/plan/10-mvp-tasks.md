@@ -362,6 +362,7 @@ Done-when items that need a lab server, a GUI on another OS, user files, GitHub 
 - Done when: tests pass. Manual: connects to the lab server and shows frames (steps in hand-off).
 - **Pinned certificates (owner decision 2026-12-14):** if `cert_pin` is set and the presented certificate differs from it, send `TrustRequired` with `old_pin` and wait, even when the system trusts the certificate (compare the fingerprint yourself; the verifier reports it as `ChainValid`). Nothing with a password, hash or token is sent before the answer. Tests: trusted but different certificate asks; matching pin does not; `Reject` aborts.
 - **Legacy servers (T-035):** when `legacy_security` is on and the server answers "only supports Standard RDP Security", reconnect with `PROTOCOL_RDP` through `ferrolink_transport::rdpsec`; otherwise fail with the new error. Never fall back silently.
+- **From the T-035 review:** a network attacker can forge every "Standard RDP Security only" answer: never remember a host as legacy, never retry automatically, and require the T-023 confirmation on every connect. First fix `rdpsec` so that `handle.failure()` is set before the pipe closes (stream.rs, review finding 1). Gate the fuzz harness, `server_role` and the fixed test randoms behind `cfg(test)` or a feature (finding 4).
 
 ## T-022 Session window shell (winit + wgpu + egui overlay)
 
@@ -472,6 +473,7 @@ Done-when items that need a lab server, a GUI on another OS, user files, GitHub 
 - **Platform conventions:** follow docs/design/ui-guidelines.md and use the T-034 widgets.
 - **Pinned certificates (owner decision 2026-12-14):** the "certificate changed" dialog also appears for a system-trusted certificate; say there whether the system trusts the new one (`cert.chain_valid`). Default stays Cancel.
 - **Legacy servers (T-035):** warning before any credential is sent on a legacy connection: the server cannot be verified and the password may be read on the network; buttons "Connect anyway" (destructive style, not default) and "Cancel"; link to docs/help/server-without-tls.md.
+- **From the T-035 review:** the legacy warning appears on every connect, never "remember my choice".
 
 ## T-027 OS integration: .rdp file association
 
@@ -529,6 +531,7 @@ Done-when items that need a lab server, a GUI on another OS, user files, GitHub 
   2. `tests/xrdp.rs`: connect with test credentials from env vars, wait for `Connected` and at least one `FrameUpdated` within 20 s, type a key, resize to 1024×576, disconnect, expect `Disconnected(User)`.
   3. `docs/testing/lab.md`: the manual matrix — client OS (macOS, Windows, Linux X11, Linux Wayland) × server (2016, 2019, 2022, 2025, Windows 11) × checks (connect, NLA, admin session, 32/16-bit, keyboard US/DE, clipboard, resize, scale, full screen, cert change warning). A table to fill in, with how to prepare each server (enable RDP, NLA, self-signed cert swap with PowerShell).
 - Done when: `cargo test -p ferrolink-session --test xrdp -- --ignored` passes locally against the container (command in hand-off). Manual: the workflow passes on GitHub Actions.
+- **From the T-035 review:** run `spikes/s8/xrdp/run-tests.sh none low medium high`; add a nightly job for the fuzz target in `crates/ferrolink-transport/fuzz` (needs `libfuzzer-sys`, owner decision).
 
 ## T-031 Secret-leak test
 
