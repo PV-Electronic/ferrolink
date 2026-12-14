@@ -9,7 +9,7 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | T-000 | Workspace scaffold | M0 | spike (Sonnet) | — | merged | task/T-000-scaffold | licence exceptions approved by owner; CI run is the open manual item |
 | T-001 | Contracts as code | M0 | spike (Sonnet) | T-000 | merged | task/T-001-contracts | |
 | S1 | Spike: IronRDP in winit/egui | M1a | spike (Sonnet) | T-000 | merged | task/S1-ironrdp | passed on review 4; Windows, GUI and Finder checks are open manual items |
-| S8 | Spike: Standard RDP Security (legacy servers) | M2 | spike (Sonnet) | S1 | in-progress | task/S8-legacy-security | owner requirement 2026-12-14 |
+| S8 | Spike: Standard RDP Security (legacy servers) | M2 | spike (Sonnet) | S1 | blocked | task/S8-legacy-security | stopped by owner; partial: RC4 filter works on xrdp 128/40-bit, Windows untested, one crash under load unexplained |
 | T-010 | Core model and resolve | M1a | Haiku | T-001 | merged | task/T-010-model | follow-up: stronger tests for folder order, field wiring, depth limit, host case |
 | T-011 | Store: files, locking, reload | M1b | Haiku | T-001 T-010 T-012 | todo | | |
 | T-012 | Store state: recents, favorites | M1a | Haiku | T-001 | merged | task/T-012-store-state | |
