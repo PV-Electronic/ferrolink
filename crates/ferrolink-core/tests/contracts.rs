@@ -33,6 +33,7 @@ fn settings() -> ConnectionSettings {
         audio: Some(false),
         ssh_port: Some(22),
         ssh_username: Some("admin".into()),
+        legacy_security: Some(false),
     }
 }
 
@@ -54,6 +55,7 @@ fn resolved() -> ResolvedSettings {
         audio: false,
         ssh_port: 22,
         ssh_username: None,
+        legacy_security: false,
     }
 }
 

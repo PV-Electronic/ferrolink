@@ -120,6 +120,9 @@ pub struct SecurityInfo {
     pub nla: bool,
     /// "NTLM" or "Kerberos".
     pub auth: String,
+    /// `Some` when the session runs on Standard RDP Security (RC4) instead of TLS: then `tls`
+    /// is `TlsInfo::default()` and `nla` is false. The UI must show the session as not secure.
+    pub legacy: Option<ferrolink_transport::rdpsec::Info>,
 }
 
 /// Why a session ended.
@@ -141,6 +144,10 @@ pub enum DisconnectReason {
     PqRequired,
     /// Protocol error.
     Protocol(String),
+    /// The server only supports Standard RDP Security and `SessionConfig::legacy_security` was
+    /// false. Nothing was sent but the X.224 request. The UI may offer the warning dialog and,
+    /// after confirmation, connect again with `legacy_security: true`.
+    LegacySecurityRequired,
 }
 
 /// Events from the session task to the UI.
@@ -211,6 +218,10 @@ pub struct SessionConfig {
     pub wake_ui: Arc<dyn Fn() + Send + Sync>,
     /// Refuse a server without NLA. The app always sets `true`; only the xrdp test sets `false`.
     pub require_nla: bool,
+    /// Allow Standard RDP Security (RC4) when the server offers nothing else. The app sets it
+    /// only when `settings.legacy_security` is on AND the user confirmed the warning for this
+    /// connect. Default false; a session never falls back to it silently.
+    pub legacy_security: bool,
 }
 
 /// The UI's side of a running session.
