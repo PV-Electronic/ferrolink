@@ -1,0 +1,113 @@
+name: Integration
+
+# Default tests on three OSes (no secrets), and the xrdp lab test on Linux.
+# The xrdp job makes its own throwaway credentials per run; it uses no repository secrets.
+# See docs/testing/lab.md.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  default-tests:
+    name: default tests (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Keep this package list identical to docs/ONBOARDING.md (Linux) and ci.yml.
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config cmake git \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libdbus-1-dev \
+            libasound2-dev \
+            mesa-vulkan-drivers
+
+      - name: Install NASM
+        if: runner.os == 'Windows'
+        uses: ilammy/setup-nasm@v1
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      # Ignored tests (needs lab server) are skipped here on purpose.
+      - name: Test
+        run: cargo test --locked --workspace
+
+  xrdp:
+    name: xrdp lab test (ubuntu)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Linux packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config cmake git \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libdbus-1-dev \
+            libasound2-dev \
+            mesa-vulkan-drivers
+
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Create throwaway credentials for this run
+        run: |
+          user=rdptest
+          pass="t$(openssl rand -hex 16)"
+          echo "::add-mask::$pass"
+          {
+            echo "FERROLINK_XRDP_USER=$user"
+            echo "FERROLINK_XRDP_PASSWORD=$pass"
+            echo "FERROLINK_XRDP_HOST=127.0.0.1"
+            echo "FERROLINK_XRDP_PORT=13389"
+            echo "XRDP_USER=$user"
+            echo "XRDP_PASSWORD=$pass"
+          } >> "$GITHUB_ENV"
+
+      # Runs as a job step, not as a service: the container is stopped in the last step.
+      - name: Start xrdp container
+        run: |
+          docker build -q -t ferrolink-s1-xrdp -f spikes/s1/xrdp/Containerfile spikes/s1/xrdp
+          docker run -d --name xrdp-lab -e XRDP_USER -e XRDP_PASSWORD \
+            -p 127.0.0.1:13389:3389 ferrolink-s1-xrdp
+
+      - name: Wait for xrdp
+        run: |
+          for i in $(seq 1 60); do
+            if (echo > /dev/tcp/127.0.0.1/13389) 2>/dev/null; then
+              echo "xrdp is listening"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs xrdp-lab || true
+          echo "xrdp did not start"
+          exit 1
+
+      - name: Run xrdp lab test
+        run: cargo test --locked -p ferrolink-session --test xrdp -- --ignored
+
+      - name: Stop xrdp container
+        if: always()
+        run: docker rm -f xrdp-lab || true
