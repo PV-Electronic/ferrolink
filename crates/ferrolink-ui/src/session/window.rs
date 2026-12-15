@@ -82,6 +82,14 @@ struct Pending {
     smart_sizing: Option<bool>,
     toggle_fullscreen: bool,
     close: bool,
+    title: Option<String>,
+}
+
+impl Pending {
+    /// Queues a new title. A later request replaces an earlier one that was not applied yet.
+    fn queue_title(&mut self, title: String) {
+        self.title = Some(title);
+    }
 }
 
 /// A handle other threads use to steer the window. Cheap to clone.
@@ -139,6 +147,11 @@ impl WindowControl {
     /// Enters or leaves borderless full screen.
     pub fn toggle_fullscreen(&self) {
         self.post(|p| p.toggle_fullscreen = true);
+    }
+
+    /// Sets the window title. Applied on the event loop thread (`Title`).
+    pub fn set_title(&self, title: String) {
+        self.post(|p| p.queue_title(title));
     }
 
     /// Closes the window and ends the event loop.
@@ -448,6 +461,13 @@ impl SessionWindow {
             self.mapper.set_smart(smart);
             self.options.smart_sizing = smart;
         }
+        if let Some(title) = pending.title {
+            // Kept in the options too, so a title set before the window exists is used at creation.
+            self.options.title = title.clone();
+            if let Some(gfx) = &self.gfx {
+                gfx.window.set_title(&title);
+            }
+        }
         let Some(gfx) = &self.gfx else { return };
         if pending.toggle_fullscreen {
             Self::toggle_fullscreen(gfx);
@@ -727,6 +747,19 @@ mod tests {
         let cmd_ctrl = ModifiersState::CONTROL | ModifiersState::SUPER;
         assert!(is_fullscreen_shortcut(KeyCode::KeyF, cmd_ctrl, true));
         assert!(!is_fullscreen_shortcut(KeyCode::KeyF, cmd_ctrl, false));
+    }
+
+    #[test]
+    fn set_title_is_queued_for_the_loop_thread() {
+        let mut pending = Pending::default();
+        assert_eq!(pending.title, None);
+        pending.queue_title("Disconnected \u{2014} lab".to_owned());
+        assert_eq!(pending.title.as_deref(), Some("Disconnected \u{2014} lab"));
+        // A later request replaces the one not applied yet; other requests stay untouched.
+        pending.queue_title("lab \u{2014} FerroLink".to_owned());
+        assert_eq!(pending.title.as_deref(), Some("lab \u{2014} FerroLink"));
+        assert!(pending.cursor.is_none());
+        assert!(!pending.close);
     }
 
     #[test]
