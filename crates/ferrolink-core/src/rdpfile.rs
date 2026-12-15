@@ -93,11 +93,11 @@ impl RdpFile {
     pub fn to_utf16le_bytes(&self) -> Vec<u8> {
         let mut text = String::from('\u{FEFF}');
         for (name, ty, value) in &self.entries {
-            text.push_str(name);
+            text.push_str(&one_line(name));
             text.push(':');
             text.push(*ty);
             text.push(':');
-            text.push_str(value);
+            text.push_str(&one_line(value));
             text.push_str("\r\n");
         }
         text.encode_utf16().flat_map(u16::to_le_bytes).collect()
@@ -145,11 +145,11 @@ pub struct ImportedRdp {
 /// Maps a .rdp file to a connection.
 pub fn to_connection(file: &RdpFile) -> Result<ImportedRdp, RdpFileError> {
     let mut warnings = file.warnings.clone();
-    let (host, address_port) = full_address(file)?;
-    let port = address_port.or_else(|| {
-        file.get("server port")
-            .and_then(|p| p.trim().parse::<u16>().ok())
-    });
+    let (host, address_port_text) = full_address(file)?;
+    let port = match port_value(address_port_text, "full address port", &mut warnings) {
+        Some(port) => Some(port),
+        None => port_value(file.get("server port"), "server port", &mut warnings),
+    };
     let (username, domain) = identity(file);
     let settings = ConnectionSettings {
         port,
@@ -254,6 +254,26 @@ fn parse_line(line: &str) -> Result<(String, char, String), &'static str> {
     Ok((name.to_string(), ty, value.to_string()))
 }
 
+/// Replaces CR and LF with a space, so that no name or value can start a new entry on export.
+fn one_line(text: &str) -> String {
+    text.chars()
+        .map(|c| if c == '\r' || c == '\n' { ' ' } else { c })
+        .collect()
+}
+
+/// Parses a port. Absent text gives None silently; a value that is not a port in 1..=65535
+/// gives None with a fixed warning (the raw value is never echoed).
+fn port_value(text: Option<&str>, what: &str, warnings: &mut Vec<String>) -> Option<u16> {
+    let text = text?;
+    match text.trim().parse::<u16>() {
+        Ok(port) if port != 0 => Some(port),
+        _ => {
+            warnings.push(format!("{what} ignored: not a valid port"));
+            None
+        }
+    }
+}
+
 fn is_mapped(name: &str) -> bool {
     MAPPED_KEYS
         .iter()
@@ -274,15 +294,12 @@ fn flag(file: &RdpFile, name: &str) -> Option<bool> {
     file.get(name).map(|v| v.trim() == "1")
 }
 
-/// Splits `host`, `host:port`, `[v6]:port` or a bare IPv6 address. The port is `None`
-/// when it is absent or not a number.
-fn split_host_port(value: &str) -> (String, Option<u16>) {
+/// Splits `host`, `host:port`, `[v6]:port` or a bare IPv6 address. The port is returned as
+/// raw text (None when absent); the caller parses it with `port_value`.
+fn split_host_port(value: &str) -> (String, Option<&str>) {
     if let Some(rest) = value.strip_prefix('[') {
         return match rest.split_once(']') {
-            Some((host, after)) => {
-                let port = after.strip_prefix(':').and_then(|p| p.parse().ok());
-                (host.to_string(), port)
-            }
+            Some((host, after)) => (host.to_string(), after.strip_prefix(':')),
             None => (value.to_string(), None),
         };
     }
@@ -290,13 +307,13 @@ fn split_host_port(value: &str) -> (String, Option<u16>) {
         return (value.to_string(), None);
     }
     match value.split_once(':') {
-        Some((host, port)) => (host.to_string(), port.parse().ok()),
+        Some((host, port)) => (host.to_string(), Some(port)),
         None => (value.to_string(), None),
     }
 }
 
-/// Host and optional port of `full address`; the file must name a host.
-fn full_address(file: &RdpFile) -> Result<(String, Option<u16>), RdpFileError> {
+/// Host and raw port text of `full address`; the file must name a host.
+fn full_address(file: &RdpFile) -> Result<(String, Option<&str>), RdpFileError> {
     let value = non_empty(file.get("full address")).ok_or(RdpFileError::NoAddress)?;
     let (host, port) = split_host_port(value);
     if host.is_empty() {
@@ -365,7 +382,11 @@ fn color_depth(file: &RdpFile, warnings: &mut Vec<String>) -> Option<ColorDepth>
         "15" | "16" => Some(ColorDepth::Bpp16),
         "24" | "32" => Some(ColorDepth::Bpp32),
         other => {
-            warnings.push(format!("session bpp {other} not supported, using 32"));
+            // Echo the value only when it is a number; any other text stays out of warnings.
+            match other.parse::<u32>() {
+                Ok(bits) => warnings.push(format!("session bpp {bits} not supported, using 32")),
+                Err(_) => warnings.push("session bpp not supported, using 32".to_string()),
+            }
             Some(ColorDepth::Bpp32)
         }
     }
@@ -404,12 +425,13 @@ fn gateway(file: &RdpFile, warnings: &mut Vec<String>) -> Option<Gateway> {
         warnings.push("RD Gateway ignored: usage method not supported".to_string());
         return None;
     }
-    let (host, port) = split_host_port(value);
+    let (host, port_text) = split_host_port(value);
     if host.is_empty() {
         warnings.push("RD Gateway ignored: no host".to_string());
         return None;
     }
     warnings.push(GATEWAY_WARNING.to_string());
+    let port = port_value(port_text, "RD Gateway port", warnings);
     Some(Gateway::RdGateway {
         host,
         port: port.unwrap_or(DEFAULT_GATEWAY_PORT),
@@ -877,6 +899,77 @@ mod tests {
         assert_eq!(file.get("desktopwidth"), Some("1280"));
         assert_eq!(file.get("administrative session"), Some("1"));
         assert_eq!(file.get("negotiate security layer"), Some("1"));
+    }
+
+    #[test]
+    fn write_strips_line_breaks_from_values() {
+        let mut conn = Connection::new("srv01.corp.local");
+        conn.extra_rdp
+            .insert("alternate shell:s".into(), "cmd\r\nusername:s:evil".into());
+        conn.extra_rdp
+            .insert("a\r\nusername:s:evil:s".into(), "x".into());
+        let resolved = ResolvedSettings {
+            username: Some("admin\r\nusername:s:evil".into()),
+            ..ResolvedSettings::microsoft_rdp_direct()
+        };
+        let bytes = from_connection(&conn, &resolved).to_utf16le_bytes();
+        let back = parsed(&bytes);
+        assert!(
+            back.warnings.is_empty(),
+            "no injected line: {:?}",
+            back.warnings
+        );
+        let usernames = back
+            .entries
+            .iter()
+            .filter(|(name, _, _)| name.eq_ignore_ascii_case("username"))
+            .count();
+        assert_eq!(usernames, 1, "only the real username entry");
+        assert_eq!(back.get("alternate shell"), Some("cmd  username:s:evil"));
+        let text = String::from_utf16_lossy(
+            &bytes[2..]
+                .chunks(2)
+                .filter(|pair| pair.len() == 2)
+                .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+                .collect::<Vec<u16>>(),
+        );
+        assert!(!text.contains("\r\nusername:s:evil"));
+    }
+
+    #[test]
+    fn bad_line_warning_does_not_echo_value() {
+        let file = parsed(b"full address:s:a\npassword 51:x:SECRETVALUE\nfoo:SECRETVALUE\n");
+        assert_eq!(file.warnings.len(), 2);
+        assert!(file.warnings.iter().all(|w| !w.contains("SECRETVALUE")));
+        let result = to_connection(&file).expect("address");
+        assert!(result.warnings.iter().all(|w| !w.contains("SECRETVALUE")));
+    }
+
+    #[test]
+    fn port_zero_and_bad_port_warn() {
+        let zero = imported("full address:s:srv01:0\n");
+        assert_eq!(zero.connection.settings.port, None);
+        assert!(has_warning(&zero.warnings, "full address port ignored"));
+        let bad = imported("full address:s:srv01:SECRETPORT\n");
+        assert_eq!(bad.connection.settings.port, None);
+        assert!(has_warning(&bad.warnings, "full address port ignored"));
+        assert!(!bad.warnings.iter().any(|w| w.contains("SECRETPORT")));
+        let fallback = imported("full address:s:srv01:0\nserver port:i:3390\n");
+        assert_eq!(fallback.connection.settings.port, Some(3390));
+        let server_zero = imported("full address:s:srv01\nserver port:i:0\n");
+        assert_eq!(server_zero.connection.settings.port, None);
+        assert!(has_warning(&server_zero.warnings, "server port ignored"));
+    }
+
+    #[test]
+    fn session_bpp_warning_does_not_echo_text() {
+        let text = imported("full address:s:a\nsession bpp:s:SECRETBPP\n");
+        assert_eq!(
+            text.connection.settings.color_depth,
+            Some(ColorDepth::Bpp32)
+        );
+        assert!(has_warning(&text.warnings, "session bpp not supported"));
+        assert!(!text.warnings.iter().any(|w| w.contains("SECRETBPP")));
     }
 
     proptest! {
