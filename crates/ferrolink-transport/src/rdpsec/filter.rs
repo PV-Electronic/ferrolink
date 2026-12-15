@@ -489,10 +489,12 @@ fn strip_cookie(frame: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
+#[cfg(any(test, feature = "fuzzing"))]
 mod fuzz;
 #[cfg(test)]
 mod tests;
 
+#[cfg(any(test, feature = "fuzzing"))]
 pub(in crate::rdpsec) use fuzz::fuzz;
 
 /// An MCS Send Data Indication from the server, framed for the wire. `None` if it cannot be

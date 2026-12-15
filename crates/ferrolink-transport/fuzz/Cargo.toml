@@ -15,7 +15,7 @@ cargo-fuzz = true
 
 [dependencies]
 libfuzzer-sys = "0.4"
-ferrolink-transport = { path = ".." }
+ferrolink-transport = { path = "..", features = ["fuzzing"] }
 
 [[bin]]
 name = "frames"
