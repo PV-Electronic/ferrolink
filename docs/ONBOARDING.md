@@ -124,7 +124,7 @@ cargo run -p ferrolink -- /?              # help
 cargo run -p ferrolink-ui --example gallery   # widget gallery
 ```
 
-Config lives beside the program (`config/` next to the executable, so `target/debug/config` with `cargo run`). Development builds write logs to `logs/` beside the program. Release builds write logs to the system log folder (`%ProgramData%\FerroLink\logs` on Windows, `~/Library/Logs/FerroLink` on macOS). While developing, pass `--config ./.devconfig` so you never touch that config; logs then go to `.devconfig/logs`. `.devconfig/` is git-ignored.
+Config lives beside the program (`config/` next to the executable, so `target/debug/config` with `cargo run`). Release builds write logs to the system log folder (`%ProgramData%\FerroLink\logs` on Windows, `~/Library/Logs/FerroLink` on macOS). Development builds, and any run with `/debug` (or `--debug`), also write `logs/` beside the program and log at debug level with state, function and error detail. While developing, pass `--config ./.devconfig` so you never touch that config; logs then go to `.devconfig/logs`. `.devconfig/` is git-ignored.
 
 ## 5. How work is organised
 

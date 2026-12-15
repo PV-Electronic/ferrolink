@@ -55,13 +55,13 @@ FerroLink/              ← folder with the ferrolink executable
 └── config/             ← config directory (default; `--config <dir>` replaces it)
 ```
 
-Log files go to the operating system's log folder in production builds (release, no `--config`), and beside the program in development builds:
+Log files go to the operating system's log folder in production builds (release, no `--config`). A second copy goes beside the program in development builds (debug) and with `/debug` (or `--debug`), together with debug detail:
 
-| Platform | Production (release) | Development (debug) or `--config <dir>` |
-|---|---|---|
-| Windows | `%ProgramData%\FerroLink\logs` | `logs\` beside the program, or `<dir>\logs` |
-| macOS | `~/Library/Logs/FerroLink/` | `logs/` beside the program, or `<dir>/logs` |
-| Linux | `logs/` beside the program | same |
+| Platform | Production (release) | Development (debug build) or `/debug` | `--config <dir>` |
+|---|---|---|---|
+| Windows | `%ProgramData%\FerroLink\logs` | plus `logs\` beside the program | `<dir>\logs` |
+| macOS | `~/Library/Logs/FerroLink/` | plus `logs/` beside the program | `<dir>/logs` |
+| Linux | `logs/` beside the program | `logs/` beside the program | `<dir>/logs` |
 
 | File | Content | Writer rule |
 |---|---|---|

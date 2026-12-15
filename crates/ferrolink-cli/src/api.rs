@@ -63,6 +63,8 @@ pub struct LaunchRequest {
     pub config_dir: Option<PathBuf>,
     /// `--log-level`.
     pub log_level: Option<String>,
+    /// `/debug` or `--debug`: debug level, and a log file beside the program as well.
+    pub debug: bool,
     /// Printed to stderr and logged, e.g. "/multimon not supported yet".
     pub warnings: Vec<String>,
 }

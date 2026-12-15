@@ -18,6 +18,7 @@ pub(crate) fn lookup(name: &str) -> Option<Opt> {
         "open" => Opt::Open,
         "session" => Opt::Session,
         "log-level" => Opt::LogLevel,
+        "debug" => Opt::DebugLog,
         _ => return None,
     })
 }

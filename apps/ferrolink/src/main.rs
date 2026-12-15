@@ -36,10 +36,11 @@ fn run() -> i32 {
         Ok(request) => request,
         Err(err) => {
             let _log = logging::start(
-                &logging::logs_dirs(None),
+                &logging::logs_dirs(None, false),
                 None,
                 env_level.as_deref(),
                 "",
+                false,
                 false,
             );
             logging::report(Level::ERROR, &err.to_string());
@@ -68,14 +69,32 @@ fn run() -> i32 {
         .as_ref()
         .map(|store| store.settings().log_level.clone())
         .unwrap_or_default();
-    let logs = logging::logs_dirs(request.config_dir.as_deref());
+    let logs = logging::logs_dirs(request.config_dir.as_deref(), request.debug);
     let _log = logging::start(
         &logs,
         request.log_level.as_deref(),
         env_level.as_deref(),
         &settings_level,
         public_mode,
+        request.debug || cfg!(debug_assertions),
     );
+    tracing::debug!(
+        version = env!("CARGO_PKG_VERSION"),
+        mode = mode_name(&request.mode),
+        debug = request.debug,
+        public = public_mode,
+        config = ?request.config_dir,
+        logs = ?logs,
+        "startup"
+    );
+    if let Ok(store) = &store {
+        tracing::debug!(
+            dir = %store.paths().dir.display(),
+            connections = store.connections().len(),
+            read_only = public_mode,
+            "store opened"
+        );
+    }
     for warning in &request.warnings {
         logging::report(Level::WARN, warning);
     }
@@ -87,6 +106,18 @@ fn run() -> i32 {
         }
     };
     dispatch::run(request.mode, store)
+}
+
+/// The name of a mode, for the debug log.
+fn mode_name(mode: &LaunchMode) -> &'static str {
+    match mode {
+        LaunchMode::Launcher => "launcher",
+        LaunchMode::Connect(_) => "connect",
+        LaunchMode::Edit(_) => "edit",
+        LaunchMode::ListMonitors => "list-monitors",
+        LaunchMode::Help(_) => "help",
+        LaunchMode::Version => "version",
+    }
 }
 
 /// Opens the store read-only in `/public` mode and read-write otherwise.

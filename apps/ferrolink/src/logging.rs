@@ -45,19 +45,17 @@ pub fn level_for(cli: Option<&str>, env: Option<&str>, settings: &str) -> String
         .to_owned()
 }
 
-/// The folder for log files.
+/// The folders for log files.
 ///
-/// - `--config <dir>`: `<dir>/logs` (tests and development).
-/// - Development build (debug): `logs` beside the program.
+/// - `--config <dir>`: `<dir>/logs` only (tests and development).
 /// - Production build (release), no `--config`: the operating system's log folder for
 ///   applications: `%ProgramData%\FerroLink\logs` on Windows, `~/Library/Logs/FerroLink` on macOS.
 ///   Other systems keep `logs` beside the program.
+/// - Development build (debug) or `/debug`: `logs` beside the program. With `/debug` in a release
+///   build the system folder is written too, so the same record is in both places.
 ///
-/// `None` when no folder can be named.
-///
-/// Production builds write to both the operating system folder and `logs` beside the program, so
-/// the log is easy to find next to the app. The same record goes to every folder listed.
-pub fn logs_dirs(config_dir: Option<&Path>) -> Vec<PathBuf> {
+/// The same record goes to every folder listed. `None` entries are left out.
+pub fn logs_dirs(config_dir: Option<&Path>, debug: bool) -> Vec<PathBuf> {
     if let Some(dir) = config_dir {
         return vec![dir.join("logs")];
     }
@@ -65,7 +63,9 @@ pub fn logs_dirs(config_dir: Option<&Path>) -> Vec<PathBuf> {
     if !cfg!(debug_assertions) {
         dirs.extend(production_logs_dir());
     }
-    dirs.extend(beside_program());
+    if cfg!(debug_assertions) || debug {
+        dirs.extend(beside_program());
+    }
     dirs.dedup();
     dirs
 }
@@ -97,7 +97,8 @@ fn production_logs_dir() -> Option<PathBuf> {
 }
 
 /// Starts logging for this process. `settings` is the level from the settings file, used when
-/// neither the command line nor `FERROLINK_LOG` names one. In `public` mode nothing is written to
+/// neither the command line nor `FERROLINK_LOG` names one. With `debug` the default level is
+/// `debug` instead of the settings level. In `public` mode nothing is written to
 /// disk: no log directory, no pruning and no file; records go to stderr only. A log directory that
 /// cannot be used is reported and logging continues on stderr only.
 pub fn start(
@@ -106,7 +107,9 @@ pub fn start(
     env: Option<&str>,
     settings: &str,
     public: bool,
+    debug: bool,
 ) -> LogGuard {
+    let settings = if debug { "debug" } else { settings };
     let level = level_for(cli, env, settings);
     if public {
         init(&level, Vec::new(), true);
@@ -362,13 +365,13 @@ mod tests {
     #[test]
     fn config_override_puts_logs_in_the_config_folder() {
         let dir = Path::new("/somewhere/else");
-        assert_eq!(logs_dirs(Some(dir)), vec![dir.join("logs")]);
+        assert_eq!(logs_dirs(Some(dir), false), vec![dir.join("logs")]);
     }
 
     #[test]
     fn development_builds_keep_logs_beside_the_program() {
         if cfg!(debug_assertions) {
-            let dirs = logs_dirs(None);
+            let dirs = logs_dirs(None, true);
             assert_eq!(
                 dirs.last().map(|dir| dir.as_path()),
                 beside_program().as_deref()

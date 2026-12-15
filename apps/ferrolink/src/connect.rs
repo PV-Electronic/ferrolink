@@ -65,6 +65,17 @@ pub fn resolve_target(
     }
 }
 
+/// A short name of the kind of target, for the debug log.
+fn target_kind(target: &ConnectTarget) -> &'static str {
+    match target {
+        ConnectTarget::Host { .. } => "host",
+        ConnectTarget::RdpFile(_) => "rdp-file",
+        ConnectTarget::RdpFileWithHost { .. } => "rdp-file-with-host",
+        ConnectTarget::Saved(_) => "saved-name",
+        ConnectTarget::SessionId(_) => "session-id",
+    }
+}
+
 /// Copies every override that is set on top of `settings`; unset fields keep their value.
 pub fn apply_overrides(settings: &mut ConnectionSettings, overrides: &ConnectionSettings) {
     macro_rules! take_set {
@@ -104,6 +115,14 @@ pub fn connection_for(
 ) -> Result<(Connection, Vec<String>), Failure> {
     let (mut conn, warnings) = resolve_target(store, &args.target)?;
     apply_overrides(&mut conn.settings, &args.overrides);
+    tracing::debug!(
+        target = target_kind(&args.target),
+        host = %conn.host,
+        port = ?conn.settings.port,
+        public = args.public_mode,
+        warnings = warnings.len(),
+        "connect target resolved"
+    );
     Ok((conn, warnings))
 }
 
