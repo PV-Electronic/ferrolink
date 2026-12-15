@@ -1,1 +1,942 @@
-//! Owned by T-025: connection form.
+//! Connection form: the dialog that creates or edits one connection.
+//!
+//! The rules (host parsing, name auto-fill, inheritance from the defaults) are pure functions
+//! at the top of this file and are tested there. The widgets only call them. The field rows
+//! are shared with the defaults page.
+
+use std::net::Ipv6Addr;
+
+use egui::{
+    Align, Button, CollapsingHeader, ComboBox, Context, DragValue, Grid, Id, Key, Layout, Modal,
+    Modifiers, TextEdit, Ui,
+};
+use ferrolink_core::display::PRESETS;
+use ferrolink_core::model::{
+    resolve, ClipboardMode, ColorDepth, Connection, ConnectionId, ConnectionSettings, DisplayMode,
+    Gateway, PqPolicy, ResolvedSettings,
+};
+
+use crate::theme::{metrics, Platform};
+use crate::widgets::{
+    inline_bar, muted_label, primary_button, section_header, star_toggle, BarKind,
+};
+
+/// Shows the 16-bit colour option. Off until the Windows lab checks of spike S1 pass.
+pub const SHOW_16BIT: bool = false;
+
+/// Width of the dialog in points.
+const DIALOG_WIDTH: f32 = 480.0;
+/// Width of the text fields in points.
+const FIELD_WIDTH: f32 = 260.0;
+
+// ---------------------------------------------------------------------------------------------
+// Host text: validation and the port split-off.
+// ---------------------------------------------------------------------------------------------
+
+/// Text of the Host field, split into host and optional port.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HostInput {
+    /// Host name or IP address, without brackets or port.
+    pub host: String,
+    /// Port written after the host, if any.
+    pub port: Option<u16>,
+}
+
+/// Checks the text of the Host field and splits off a port.
+///
+/// Accepts a host name, an IPv4 address, a bare IPv6 address, and an IPv6 address in brackets
+/// with an optional `:port`. Returns a message for the user when the text is not valid.
+pub fn parse_host(input: &str) -> Result<HostInput, String> {
+    let text = input.trim();
+    if text.is_empty() {
+        return Err("enter a host name or IP address".to_owned());
+    }
+    if text.chars().any(char::is_whitespace) {
+        return Err("host must not contain spaces".to_owned());
+    }
+    if let Some(rest) = text.strip_prefix('[') {
+        return parse_bracketed(rest);
+    }
+    if text.parse::<Ipv6Addr>().is_ok() {
+        return Ok(HostInput {
+            host: text.to_owned(),
+            port: None,
+        });
+    }
+    let (host, port) = match text.rsplit_once(':') {
+        Some((host, port)) => (host, Some(parse_port(port)?)),
+        None => (text, None),
+    };
+    check_name(host)?;
+    Ok(HostInput {
+        host: host.to_owned(),
+        port,
+    })
+}
+
+/// Parses the text after the opening bracket of an IPv6 address, such as `fe80::1]:3390`.
+fn parse_bracketed(rest: &str) -> Result<HostInput, String> {
+    let Some((addr, tail)) = rest.split_once(']') else {
+        return Err("ipv6 address needs a closing bracket".to_owned());
+    };
+    if addr.parse::<Ipv6Addr>().is_err() {
+        return Err("not a valid ipv6 address".to_owned());
+    }
+    let port = match tail.strip_prefix(':') {
+        Some(port) => Some(parse_port(port)?),
+        None if tail.is_empty() => None,
+        None => return Err("unexpected text after ipv6 address".to_owned()),
+    };
+    Ok(HostInput {
+        host: addr.to_owned(),
+        port,
+    })
+}
+
+fn parse_port(text: &str) -> Result<u16, String> {
+    match text.parse::<u16>() {
+        Ok(port) if port != 0 => Ok(port),
+        _ => Err("port must be a number from 1 to 65535".to_owned()),
+    }
+}
+
+fn check_name(host: &str) -> Result<(), String> {
+    if host.is_empty() {
+        return Err("enter a host name or IP address".to_owned());
+    }
+    let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '.' | '_');
+    if host.chars().all(allowed) {
+        Ok(())
+    } else {
+        Err("host name may only use letters, digits, '-', '.' and '_'".to_owned())
+    }
+}
+
+/// Moves the host and any port from the Host text into the connection and the port value.
+/// A port in the text replaces `port`; without one, `port` keeps its value.
+pub fn take_host(conn: &mut Connection, port: &mut u16, text: &str) -> Result<(), String> {
+    let parsed = parse_host(text)?;
+    conn.host = parsed.host;
+    if let Some(value) = parsed.port {
+        *port = value;
+    }
+    Ok(())
+}
+
+/// The name a connection gets from its host text: the short host name, as `Connection::new`
+/// picks it. Text that is not a valid host is used as it is.
+pub fn auto_name(host_text: &str) -> String {
+    let host = parse_host(host_text).map_or_else(|_| host_text.trim().to_owned(), |p| p.host);
+    Connection::new(&host).name
+}
+
+/// Keeps the name equal to the short host name until the user has edited the name.
+pub fn follow_host(conn: &mut Connection, name_edited: bool) {
+    if !name_edited {
+        conn.name = auto_name(&conn.host);
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Inheritance: a field equal to the inherited value is stored as `None`.
+// ---------------------------------------------------------------------------------------------
+
+/// A setting the form edits, one per row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Field {
+    /// RDP port.
+    Port,
+    /// User name.
+    Username,
+    /// Domain.
+    Domain,
+    /// Admin session (`/admin`).
+    AdminSession,
+    /// Window size.
+    Display,
+    /// Colour depth.
+    ColorDepth,
+    /// Remote desktop scale.
+    RemoteScale,
+    /// Smart sizing.
+    SmartSizing,
+    /// Clipboard sharing.
+    Clipboard,
+    /// Prompt for credentials on connect.
+    PromptForCredentials,
+    /// Standard RDP Security (T-035).
+    LegacySecurity,
+}
+
+/// Whether the effective value of `field` differs from the inherited one.
+pub fn is_overridden(eff: &ResolvedSettings, inherited: &ResolvedSettings, field: Field) -> bool {
+    match field {
+        Field::Port => eff.port != inherited.port,
+        Field::Username => eff.username != inherited.username,
+        Field::Domain => eff.domain != inherited.domain,
+        Field::AdminSession => eff.admin_session != inherited.admin_session,
+        Field::Display => eff.display != inherited.display,
+        Field::ColorDepth => eff.color_depth != inherited.color_depth,
+        Field::RemoteScale => eff.remote_scale_percent != inherited.remote_scale_percent,
+        Field::SmartSizing => eff.smart_sizing != inherited.smart_sizing,
+        Field::Clipboard => eff.clipboard != inherited.clipboard,
+        Field::PromptForCredentials => {
+            eff.prompt_for_credentials != inherited.prompt_for_credentials
+        }
+        Field::LegacySecurity => eff.legacy_security != inherited.legacy_security,
+    }
+}
+
+/// Sets `field` back to the inherited value. The next `store_overrides` stores `None` for it.
+pub fn reset_field(eff: &mut ResolvedSettings, inherited: &ResolvedSettings, field: Field) {
+    match field {
+        Field::Port => eff.port = inherited.port,
+        Field::Username => eff.username.clone_from(&inherited.username),
+        Field::Domain => eff.domain.clone_from(&inherited.domain),
+        Field::AdminSession => eff.admin_session = inherited.admin_session,
+        Field::Display => eff.display = inherited.display,
+        Field::ColorDepth => eff.color_depth = inherited.color_depth,
+        Field::RemoteScale => eff.remote_scale_percent = inherited.remote_scale_percent,
+        Field::SmartSizing => eff.smart_sizing = inherited.smart_sizing,
+        Field::Clipboard => eff.clipboard = inherited.clipboard,
+        Field::PromptForCredentials => {
+            eff.prompt_for_credentials = inherited.prompt_for_credentials;
+        }
+        Field::LegacySecurity => eff.legacy_security = inherited.legacy_security,
+    }
+}
+
+/// Writes the edited values as overrides. A value equal to the inherited one becomes `None`,
+/// so the connection keeps following the defaults. Fields the form does not edit are not
+/// touched.
+pub fn store_overrides(
+    eff: &ResolvedSettings,
+    inherited: &ResolvedSettings,
+    settings: &mut ConnectionSettings,
+) {
+    settings.port = override_of(&eff.port, &inherited.port);
+    settings.username = override_of(&eff.username, &inherited.username).flatten();
+    settings.domain = override_of(&eff.domain, &inherited.domain).flatten();
+    settings.admin_session = override_of(&eff.admin_session, &inherited.admin_session);
+    settings.display = override_of(&eff.display, &inherited.display);
+    settings.color_depth = override_of(&eff.color_depth, &inherited.color_depth);
+    settings.remote_scale_percent =
+        override_of(&eff.remote_scale_percent, &inherited.remote_scale_percent).flatten();
+    settings.smart_sizing = override_of(&eff.smart_sizing, &inherited.smart_sizing);
+    settings.clipboard = override_of(&eff.clipboard, &inherited.clipboard);
+    settings.prompt_for_credentials = override_of(
+        &eff.prompt_for_credentials,
+        &inherited.prompt_for_credentials,
+    );
+    settings.legacy_security = override_of(&eff.legacy_security, &inherited.legacy_security);
+}
+
+/// `Some(value)` when it differs from the inherited value, else `None`.
+fn override_of<T: Clone + PartialEq>(value: &T, inherited: &T) -> Option<T> {
+    (value != inherited).then(|| value.clone())
+}
+
+/// The effective values of a connection with these overrides on top of `defaults`.
+pub(crate) fn resolve_settings(
+    settings: &ConnectionSettings,
+    defaults: &ResolvedSettings,
+) -> ResolvedSettings {
+    let mut conn = Connection::new("");
+    conn.settings = settings.clone();
+    resolve(&conn, &[], &[], defaults)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Labels of the choices.
+// ---------------------------------------------------------------------------------------------
+
+/// Text of a window size in the display drop-down.
+pub(crate) fn display_label(mode: DisplayMode) -> String {
+    match mode {
+        DisplayMode::FitWindow => "Fit window".to_owned(),
+        DisplayMode::Fullscreen => "Full screen".to_owned(),
+        DisplayMode::Fixed { width, height } => format!("{width}×{height}"),
+    }
+}
+
+fn color_label(depth: ColorDepth) -> &'static str {
+    match depth {
+        ColorDepth::Bpp32 => "32-bit",
+        ColorDepth::Bpp16 => "16-bit (low bandwidth)",
+    }
+}
+
+fn clipboard_label(mode: ClipboardMode) -> &'static str {
+    match mode {
+        ClipboardMode::Off => "Off",
+        ClipboardMode::Text => "Text",
+        ClipboardMode::TextAndFiles => "Text and files",
+    }
+}
+
+fn scale_label(percent: Option<u16>) -> String {
+    percent.map_or_else(|| "Follow system".to_owned(), |p| format!("{p} %"))
+}
+
+fn gateway_label(gateway: &Gateway) -> &'static str {
+    match gateway {
+        Gateway::Direct => "Direct",
+        _ => "Configured",
+    }
+}
+
+fn pq_label(policy: PqPolicy) -> &'static str {
+    match policy {
+        PqPolicy::Off => "Off",
+        PqPolicy::Prefer => "Prefer",
+        PqPolicy::Require => "Require",
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Field rows, shared with the defaults page.
+// ---------------------------------------------------------------------------------------------
+
+/// Where the inherited values come from, for the note under each field.
+#[derive(Clone, Copy)]
+pub(crate) struct Inherit<'a> {
+    /// Name shown in "inherited from …". `None` hides the notes (the defaults page).
+    pub source: Option<&'a str>,
+    /// The values a field inherits when it is not overridden.
+    pub from: &'a ResolvedSettings,
+}
+
+/// The rows of the main part of the form: user, domain, admin session, display, colour, scale.
+pub(crate) fn main_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
+    grid_row(ui, eff, inherit, Field::Username, "Username", |ui, eff| {
+        text_option(ui, &mut eff.username);
+    });
+    grid_row(ui, eff, inherit, Field::Domain, "Domain", |ui, eff| {
+        text_option(ui, &mut eff.domain);
+    });
+    grid_row(ui, eff, inherit, Field::AdminSession, "", |ui, eff| {
+        ui.checkbox(&mut eff.admin_session, "Admin session (/admin)")
+            .on_hover_text("Bypasses RDS licensing and session broker redirection");
+    });
+    grid_row(ui, eff, inherit, Field::Display, "Display", display_control);
+    grid_row(
+        ui,
+        eff,
+        inherit,
+        Field::ColorDepth,
+        "Color depth",
+        color_control,
+    );
+    grid_row(
+        ui,
+        eff,
+        inherit,
+        Field::RemoteScale,
+        "Remote scale",
+        |ui, eff| {
+            scale_control(ui, eff, inherit.from);
+        },
+    );
+    grid_row(ui, eff, inherit, Field::SmartSizing, "", |ui, eff| {
+        ui.checkbox(&mut eff.smart_sizing, "Smart sizing");
+    });
+}
+
+/// The rows under "Advanced": port, clipboard, credentials, legacy security, and the 1.0 rows.
+pub(crate) fn advanced_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
+    grid_row(ui, eff, inherit, Field::Port, "Port", |ui, eff| {
+        ui.add(DragValue::new(&mut eff.port).range(1..=65535));
+    });
+    grid_row(
+        ui,
+        eff,
+        inherit,
+        Field::Clipboard,
+        "Clipboard",
+        clipboard_control,
+    );
+    grid_row(
+        ui,
+        eff,
+        inherit,
+        Field::PromptForCredentials,
+        "",
+        |ui, eff| {
+            ui.checkbox(&mut eff.prompt_for_credentials, "Prompt for credentials");
+        },
+    );
+    grid_row(ui, eff, inherit, Field::LegacySecurity, "", |ui, eff| {
+        ui.vertical(|ui| {
+            ui.checkbox(&mut eff.legacy_security, "Allow old, insecure RDP security");
+            muted_label(
+                ui,
+                "For servers that offer nothing newer. You confirm it at every connect.",
+            );
+        });
+    });
+    later_row(ui, "Gateway", gateway_label(&eff.gateway));
+    later_row(ui, "PQ policy", pq_label(eff.pq_policy));
+}
+
+/// One row of the form: label, control, and the inherited note.
+fn grid_row(
+    ui: &mut Ui,
+    eff: &mut ResolvedSettings,
+    inherit: Inherit<'_>,
+    field: Field,
+    label: &str,
+    control: impl FnOnce(&mut Ui, &mut ResolvedSettings),
+) {
+    ui.label(label);
+    control(ui, eff);
+    if let Some(source) = inherit.source {
+        if is_overridden(eff, inherit.from, field) {
+            if ui.link("reset").clicked() {
+                reset_field(eff, inherit.from, field);
+            }
+        } else {
+            muted_label(ui, &format!("inherited from {source}"));
+        }
+    }
+    ui.end_row();
+}
+
+/// A row for a 1.0 feature: a disabled drop-down with the hint "Available in 1.0".
+fn later_row(ui: &mut Ui, label: &str, selected: &str) {
+    ui.label(label);
+    ui.add_enabled_ui(false, |ui| {
+        ComboBox::from_id_salt(label)
+            .selected_text(selected)
+            .show_ui(ui, |_| {});
+    });
+    muted_label(ui, "Available in 1.0");
+    ui.end_row();
+}
+
+/// A text field for an optional value: empty text means `None`.
+fn text_option(ui: &mut Ui, value: &mut Option<String>) {
+    let mut text = value.clone().unwrap_or_default();
+    let response = ui.add(
+        TextEdit::singleline(&mut text)
+            .desired_width(FIELD_WIDTH)
+            .hint_text("inherited"),
+    );
+    if response.changed() {
+        *value = (!text.trim().is_empty()).then_some(text);
+    }
+}
+
+fn display_control(ui: &mut Ui, eff: &mut ResolvedSettings) {
+    ComboBox::from_id_salt("display")
+        .selected_text(display_label(eff.display))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut eff.display, DisplayMode::FitWindow, "Fit window");
+            ui.selectable_value(&mut eff.display, DisplayMode::Fullscreen, "Full screen");
+            for (width, height) in PRESETS {
+                let mode = DisplayMode::Fixed { width, height };
+                ui.selectable_value(&mut eff.display, mode, display_label(mode));
+            }
+            let fixed = matches!(eff.display, DisplayMode::Fixed { .. });
+            if ui.selectable_label(fixed, "Custom W×H").clicked() && !fixed {
+                eff.display = DisplayMode::Fixed {
+                    width: 1280,
+                    height: 720,
+                };
+            }
+        });
+    if let DisplayMode::Fixed { width, height } = &mut eff.display {
+        ui.horizontal(|ui| {
+            ui.label("Width");
+            ui.add(DragValue::new(width).range(200..=8192));
+            ui.label("Height");
+            ui.add(DragValue::new(height).range(200..=8192));
+        });
+    }
+}
+
+fn color_control(ui: &mut Ui, eff: &mut ResolvedSettings) {
+    ComboBox::from_id_salt("color-depth")
+        .selected_text(color_label(eff.color_depth))
+        .show_ui(ui, |ui| {
+            let high = ColorDepth::Bpp32;
+            ui.selectable_value(&mut eff.color_depth, high, color_label(high));
+            if SHOW_16BIT {
+                let low = ColorDepth::Bpp16;
+                ui.selectable_value(&mut eff.color_depth, low, color_label(low));
+            }
+        });
+}
+
+/// Offers "Follow system" only when the inherited value is also "Follow system": a connection
+/// cannot store "follow system" on top of a fixed percentage (see the deviations note).
+fn scale_control(ui: &mut Ui, eff: &mut ResolvedSettings, inherited: &ResolvedSettings) {
+    ComboBox::from_id_salt("remote-scale")
+        .selected_text(scale_label(eff.remote_scale_percent))
+        .show_ui(ui, |ui| {
+            if inherited.remote_scale_percent.is_none() {
+                ui.selectable_value(&mut eff.remote_scale_percent, None, "Follow system");
+            }
+            for percent in (100..=200).step_by(25) {
+                let value = Some(percent);
+                ui.selectable_value(&mut eff.remote_scale_percent, value, scale_label(value));
+            }
+        });
+}
+
+fn clipboard_control(ui: &mut Ui, eff: &mut ResolvedSettings) {
+    ComboBox::from_id_salt("clipboard")
+        .selected_text(clipboard_label(eff.clipboard))
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut eff.clipboard, ClipboardMode::Off, "Off");
+            ui.selectable_value(&mut eff.clipboard, ClipboardMode::Text, "Text");
+        });
+}
+
+// ---------------------------------------------------------------------------------------------
+// Dialog buttons.
+// ---------------------------------------------------------------------------------------------
+
+/// A button of a dialog's bottom row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DialogAction {
+    /// Close without saving.
+    Cancel,
+    /// Save and close.
+    Save,
+    /// Save and start the session.
+    SaveAndConnect,
+}
+
+impl DialogAction {
+    fn label(self) -> &'static str {
+        match self {
+            Self::Cancel => "Cancel",
+            Self::Save => "Save",
+            Self::SaveAndConnect => "Save and connect",
+        }
+    }
+}
+
+/// The bottom row of a dialog, right-aligned, in the platform's order (see the UI guidelines).
+/// `actions` are given in macOS and Linux order; Windows puts them in reverse. `primary` is
+/// drawn filled. Returns the button clicked this frame.
+pub(crate) fn dialog_buttons(
+    ui: &mut Ui,
+    actions: &[DialogAction],
+    primary: DialogAction,
+) -> Option<DialogAction> {
+    let platform = Platform::current();
+    let m = metrics(platform);
+    let mut ordered = actions.to_vec();
+    if platform == Platform::Windows {
+        ordered.reverse();
+    }
+    let widths: Vec<f32> = ordered
+        .iter()
+        .map(|action| label_width(ui, action.label(), m.button_min_width))
+        .collect();
+    let gap = ui.spacing().item_spacing.x;
+    let total = widths.iter().sum::<f32>() + gap * widths.len().saturating_sub(1) as f32;
+    let row = egui::vec2(ui.available_width(), m.control_height);
+    let mut clicked = None;
+    ui.allocate_ui_with_layout(row, Layout::left_to_right(Align::Center), |ui| {
+        ui.add_space((row.x - total).max(0.0));
+        for (action, width) in ordered.into_iter().zip(widths) {
+            let response = if action == primary {
+                primary_button(ui, action.label())
+            } else {
+                ui.add(Button::new(action.label()).min_size(egui::vec2(width, 0.0)))
+            };
+            if response.clicked() {
+                clicked = Some(action);
+            }
+        }
+    });
+    clicked
+}
+
+/// Width a button with this text needs, at least `min`.
+fn label_width(ui: &Ui, text: &str, min: f32) -> f32 {
+    let galley = egui::WidgetText::from(text).into_galley(
+        ui,
+        Some(egui::TextWrapMode::Extend),
+        f32::INFINITY,
+        egui::TextStyle::Button,
+    );
+    (galley.size().x + 2.0 * ui.spacing().button_padding.x).max(min)
+}
+
+/// Whether Enter was pressed; consumes the key so that no field also handles it.
+pub(crate) fn enter_pressed(ui: &Ui) -> bool {
+    ui.ctx()
+        .input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+}
+
+// ---------------------------------------------------------------------------------------------
+// The form.
+// ---------------------------------------------------------------------------------------------
+
+/// Whether the form creates a connection or edits one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FormMode {
+    /// A new connection.
+    New,
+    /// The connection with this id.
+    Edit(ConnectionId),
+}
+
+/// What the user chose in the form.
+#[derive(Debug, Clone, PartialEq)]
+pub enum FormOutcome {
+    /// Save the connection and close.
+    Save(Connection),
+    /// Save the connection and start a session.
+    SaveAndConnect(Connection),
+    /// Close without saving.
+    Cancel,
+}
+
+/// The connection dialog. Create it with `new_with_defaults` or `edit`, then call `show` every
+/// frame until it returns an outcome.
+pub struct ConnectionForm {
+    /// Whether the dialog is showing.
+    pub open: bool,
+    draft: Connection,
+    mode: FormMode,
+    errors: Vec<String>,
+    /// Set once the user types a name; from then on the name no longer follows the host.
+    name_edited: bool,
+}
+
+impl ConnectionForm {
+    /// A form for a new connection. Every field starts inherited from the defaults.
+    pub fn new_with_defaults(_defaults: &ResolvedSettings) -> Self {
+        Self {
+            open: true,
+            draft: Connection::new(""),
+            mode: FormMode::New,
+            errors: Vec::new(),
+            name_edited: false,
+        }
+    }
+
+    /// A form that edits `conn`. The name is kept as it is.
+    pub fn edit(conn: &Connection) -> Self {
+        Self {
+            open: true,
+            draft: conn.clone(),
+            mode: FormMode::Edit(conn.id),
+            errors: Vec::new(),
+            name_edited: true,
+        }
+    }
+
+    /// Draws the dialog and returns the outcome once the user has chosen one.
+    pub fn show(&mut self, ctx: &Context, defaults: &ResolvedSettings) -> Option<FormOutcome> {
+        if !self.open {
+            return None;
+        }
+        let modal =
+            Modal::new(Id::unique("connection-form")).show(ctx, |ui| self.body(ui, defaults));
+        let closing = modal.should_close();
+        let outcome = modal
+            .inner
+            .or_else(|| closing.then_some(FormOutcome::Cancel));
+        if outcome.is_some() {
+            self.open = false;
+        }
+        outcome
+    }
+
+    fn title(&self) -> &'static str {
+        match self.mode {
+            FormMode::New => "New connection",
+            FormMode::Edit(_) => "Edit connection",
+        }
+    }
+
+    fn body(&mut self, ui: &mut Ui, defaults: &ResolvedSettings) -> Option<FormOutcome> {
+        let enter = enter_pressed(ui);
+        ui.set_width(DIALOG_WIDTH);
+        let mut eff = resolve_settings(&self.draft.settings, defaults);
+        section_header(ui, self.title());
+        self.identity(ui);
+        if !self.errors.is_empty() {
+            inline_bar(ui, BarKind::Error, &self.errors.join("; "), &[]);
+        }
+        let inherit = Inherit {
+            source: Some("Default"),
+            from: defaults,
+        };
+        let spacing = metrics(Platform::current()).item_spacing;
+        Grid::new("connection-fields")
+            .num_columns(3)
+            .spacing(spacing)
+            .show(ui, |ui| main_rows(ui, &mut eff, inherit));
+        CollapsingHeader::new("Advanced").show(ui, |ui| {
+            Grid::new("connection-advanced")
+                .num_columns(3)
+                .spacing(spacing)
+                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit));
+        });
+        store_overrides(&eff, defaults, &mut self.draft.settings);
+        let action = if enter {
+            Some(DialogAction::SaveAndConnect)
+        } else {
+            dialog_buttons(
+                ui,
+                &[
+                    DialogAction::Cancel,
+                    DialogAction::Save,
+                    DialogAction::SaveAndConnect,
+                ],
+                DialogAction::SaveAndConnect,
+            )
+        };
+        action.and_then(|action| self.submit(action, &mut eff, defaults))
+    }
+
+    /// The Host, Name and favourite rows.
+    fn identity(&mut self, ui: &mut Ui) {
+        let spacing = metrics(Platform::current()).item_spacing;
+        Grid::new("connection-identity")
+            .num_columns(3)
+            .spacing(spacing)
+            .show(ui, |ui| {
+                ui.label("Host");
+                let host = TextEdit::singleline(&mut self.draft.host)
+                    .desired_width(FIELD_WIDTH)
+                    .hint_text("host name, IP or host:port");
+                if ui.add(host).changed() {
+                    follow_host(&mut self.draft, self.name_edited);
+                }
+                star_toggle(ui, &mut self.draft.favorite);
+                ui.end_row();
+                ui.label("Name");
+                let name = TextEdit::singleline(&mut self.draft.name).desired_width(FIELD_WIDTH);
+                if ui.add(name).changed() {
+                    self.name_edited = true;
+                }
+                ui.end_row();
+            });
+    }
+
+    /// Turns a button into an outcome. Errors keep the dialog open.
+    fn submit(
+        &mut self,
+        action: DialogAction,
+        eff: &mut ResolvedSettings,
+        defaults: &ResolvedSettings,
+    ) -> Option<FormOutcome> {
+        if action == DialogAction::Cancel {
+            return Some(FormOutcome::Cancel);
+        }
+        match self.finish(eff, defaults) {
+            Ok(conn) if action == DialogAction::Save => Some(FormOutcome::Save(conn)),
+            Ok(conn) => Some(FormOutcome::SaveAndConnect(conn)),
+            Err(errors) => {
+                self.errors = errors;
+                None
+            }
+        }
+    }
+
+    /// Checks the draft, moves a port out of the host, and returns the connection to save.
+    fn finish(
+        &mut self,
+        eff: &mut ResolvedSettings,
+        defaults: &ResolvedSettings,
+    ) -> Result<Connection, Vec<String>> {
+        let text = self.draft.host.clone();
+        take_host(&mut self.draft, &mut eff.port, &text).map_err(|e| vec![e])?;
+        let name = self.draft.name.trim().to_owned();
+        self.draft.name = if name.is_empty() {
+            auto_name(&self.draft.host)
+        } else {
+            name
+        };
+        store_overrides(eff, defaults, &mut self.draft.settings);
+        self.errors.clear();
+        Ok(self.draft.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn defaults() -> ResolvedSettings {
+        ResolvedSettings::microsoft_rdp_direct()
+    }
+
+    #[test]
+    fn host_validation() {
+        let ok = |text: &str| parse_host(text).unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_eq!(ok("srv01.corp.example").host, "srv01.corp.example");
+        assert_eq!(ok("10.0.0.5").host, "10.0.0.5");
+        assert_eq!(ok("  srv01  ").host, "srv01");
+        assert_eq!(ok("fe80::1").host, "fe80::1");
+        assert_eq!(ok("[fe80::1]").host, "fe80::1");
+        assert_eq!(ok("[fe80::1]").port, None);
+
+        let bad = |text: &str| parse_host(text).err().unwrap_or_default();
+        assert!(bad("").contains("enter a host"));
+        assert!(bad("   ").contains("enter a host"));
+        assert!(bad("srv 01").contains("spaces"));
+        assert!(bad(":3389").contains("enter a host"));
+        assert!(bad("bad/name").contains("may only use"));
+        assert!(bad("srv:0").contains("port must be"));
+        assert!(bad("srv:70000").contains("port must be"));
+        assert!(bad("srv:").contains("port must be"));
+        assert!(bad("[::1").contains("closing bracket"));
+        assert!(bad("[nope]").contains("ipv6"));
+        assert!(bad("[::1]x").contains("unexpected"));
+    }
+
+    #[test]
+    fn host_with_port_moves_port() {
+        let mut conn = Connection::new("");
+        let mut port = 3389;
+        take_host(&mut conn, &mut port, "srv.example.com:3390").expect("valid host");
+        assert_eq!(conn.host, "srv.example.com");
+        assert_eq!(port, 3390);
+
+        take_host(&mut conn, &mut port, "[fe80::1]:4000").expect("valid ipv6");
+        assert_eq!(conn.host, "fe80::1");
+        assert_eq!(port, 4000);
+
+        take_host(&mut conn, &mut port, "srv.example.com").expect("valid host");
+        assert_eq!(port, 4000, "a host without a port keeps the port");
+
+        assert!(take_host(&mut conn, &mut port, "srv:x").is_err());
+        assert_eq!(port, 4000, "an invalid host changes nothing");
+    }
+
+    #[test]
+    fn equal_to_inherited_stored_as_none() {
+        let defaults = defaults();
+        let mut eff = resolve_settings(&ConnectionSettings::default(), &defaults);
+        eff.port = 3389;
+        eff.display = DisplayMode::FitWindow;
+        eff.username = Some("bob".to_owned());
+        let mut settings = ConnectionSettings::default();
+        store_overrides(&eff, &defaults, &mut settings);
+        assert_eq!(settings.port, None, "port equal to default is inherited");
+        assert_eq!(
+            settings.display, None,
+            "display equal to default is inherited"
+        );
+        assert_eq!(settings.username.as_deref(), Some("bob"));
+
+        eff.port = 3390;
+        eff.display = DisplayMode::Fullscreen;
+        store_overrides(&eff, &defaults, &mut settings);
+        assert_eq!(settings.port, Some(3390));
+        assert_eq!(settings.display, Some(DisplayMode::Fullscreen));
+    }
+
+    #[test]
+    fn reset_clears_override() {
+        let defaults = defaults();
+        let settings = ConnectionSettings {
+            username: Some("bob".to_owned()),
+            display: Some(DisplayMode::Fullscreen),
+            ..ConnectionSettings::default()
+        };
+        let mut eff = resolve_settings(&settings, &defaults);
+        assert!(is_overridden(&eff, &defaults, Field::Username));
+        reset_field(&mut eff, &defaults, Field::Username);
+        assert!(!is_overridden(&eff, &defaults, Field::Username));
+
+        let mut stored = settings.clone();
+        store_overrides(&eff, &defaults, &mut stored);
+        assert_eq!(stored.username, None, "reset stores None");
+        assert_eq!(
+            stored.display,
+            Some(DisplayMode::Fullscreen),
+            "other fields keep their override"
+        );
+    }
+
+    #[test]
+    fn name_follows_host_until_edited() {
+        let mut conn = Connection::new("");
+        conn.host = "srv01.corp.example".to_owned();
+        follow_host(&mut conn, false);
+        assert_eq!(conn.name, "srv01");
+
+        conn.host = "srv02.corp.example:3390".to_owned();
+        follow_host(&mut conn, false);
+        assert_eq!(
+            conn.name, "srv02",
+            "a port in the host does not reach the name"
+        );
+
+        conn.name = "Office".to_owned();
+        conn.host = "srv03.corp.example".to_owned();
+        follow_host(&mut conn, true);
+        assert_eq!(conn.name, "Office", "an edited name stays");
+    }
+
+    /// Runs one egui frame with `events`, calling `show` inside it.
+    fn draw(ctx: &egui::Context, events: Vec<egui::Event>, mut show: impl FnMut(&egui::Context)) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| show(ui.ctx()));
+        output.textures_delta.clear();
+    }
+
+    fn enter_key() -> egui::Event {
+        egui::Event::Key {
+            key: egui::Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn enter_with_empty_host_keeps_form_open() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = ConnectionForm::new_with_defaults(&defaults);
+        draw(&ctx, Vec::new(), |c| {
+            let _ = form.show(c, &defaults);
+        });
+        let mut outcome = None;
+        draw(&ctx, vec![enter_key()], |c| {
+            outcome = form.show(c, &defaults);
+        });
+        assert_eq!(outcome, None, "an invalid host must not save");
+        assert!(form.open, "the form stays open");
+        assert!(!form.errors.is_empty(), "the user is told why");
+    }
+
+    #[test]
+    fn enter_saves_and_connects_with_port_split_off() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = ConnectionForm::new_with_defaults(&defaults);
+        form.draft.host = "srv01.corp.example:3390".to_owned();
+        let mut outcome = None;
+        draw(&ctx, vec![enter_key()], |c| {
+            outcome = form.show(c, &defaults);
+        });
+        let Some(FormOutcome::SaveAndConnect(conn)) = outcome else {
+            panic!("expected save and connect, got {outcome:?}");
+        };
+        assert_eq!(conn.host, "srv01.corp.example");
+        assert_eq!(conn.name, "srv01");
+        assert_eq!(conn.settings.port, Some(3390), "port is an override");
+        assert!(!form.open, "the form closes after saving");
+    }
+}
