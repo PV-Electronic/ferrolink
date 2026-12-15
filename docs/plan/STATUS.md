@@ -23,12 +23,12 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | T-018 | Display math | M1a | Haiku | T-001 | merged | task/T-018-display-math | review PASS (2 minor: tie case in default_scale_rounding test, comment on casts) |
 | T-019 | Keyboard scancode table | M1b | Haiku | T-001 S1 | merged | task/T-019-keymap | review PASS (2 minor, informational); manual: ISO macOS Backquote/IntlBackslash check during T-022 |
 | T-020 | Session: connect + active stage | M2 | spike (Sonnet) | T-001 T-016 S1 C-0 T-035 | merged | task/T-020-session-engine | review PASS (minor: C8 says spawn_session uses rt, code uses a thread with its own runtime; stage events differ from C8; legacy_security overrides require_nla, not in contract text). Manual: lab Windows server with NLA, legacy path against a real server, reactivation after T-021 |
-| T-022 | Session window shell | M2 | spike (Sonnet) | T-001 T-018 T-019 S1 C-0 T-034 | review | task/T-022-session-window | hand-off needs-manual: 60 fps on three OSes, resize, full screen, HiDPI mouse mapping |
+| T-022 | Session window shell | M2 | spike (Sonnet) | T-001 T-018 T-019 S1 C-0 T-034 | merged | task/T-022-session-window | review PASS (minor: release events dropped while egui wants input can leave keys stuck; cursor reapply after toolbar; trackpad scroll speed; initial size uses monitor not work area). Manual: 60 fps on three OSes, resize, full screen, HiDPI mouse mapping. Stuck-key fix goes to T-029 |
 | T-024 | Launcher (easy mode) | M2 | Haiku | T-001 T-010 T-011 T-012 T-017 T-025 C-0 T-034 | merged | task/T-024-launcher | review PASS (4 minor: toast on reload failure, more shortcut tests, -- guard for file args, footer hints); manual: hand-off steps 1-19 |
 | T-025 | Connection form + defaults | M2 | Haiku | T-001 T-010 T-017 S1 T-034 T-035 | merged | task/T-025-connection-form | review PASS after 1 fix round; manual: hand-off steps 1-11 once T-024 opens the form; follow-up V-035: label drop-downs |
 | T-026 | Binary: dispatch, logging, exit codes | M2 | Haiku | T-001 T-010 T-011 T-013 T-014 T-015 C-0 | merged | task/T-026-binary | review PASS after 1 fix round (/public writes no log, panic exits 1, pin test); manual: hand-off steps |
-| T-021 | Session: input, clipboard, resize | M3 | spike (Sonnet) | T-020 | todo | | |
-| T-023 | Session overlay pieces | M3 | Haiku | T-017 T-022 T-034 T-035 | todo | | |
+| T-021 | Session: input, clipboard, resize | M3 | spike (Sonnet) | T-020 | in-progress | task/T-021-session-input | |
+| T-023 | Session overlay pieces | M3 | Haiku | T-017 T-022 T-034 T-035 | in-progress | task/T-023-overlay | |
 | T-027 | .rdp file association | M3 | Haiku | T-026 | todo | | |
 | T-028 | /edit and /l | M3 | Haiku | T-013 T-025 | todo | | |
 | T-029 | Session controller wiring | M4 | spike (Sonnet) | T-015 T-019 T-020 T-021 T-022 T-023 T-026 | todo | | |
