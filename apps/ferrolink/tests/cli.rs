@@ -160,3 +160,47 @@ fn public_mode_writes_no_log_file() {
         "/public must not write a log file"
     );
 }
+
+#[test]
+fn list_monitors_exits_0_or_skips_without_display() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let output = ferrolink(dir.path())
+        .arg("/l")
+        .output()
+        .expect("run ferrolink /l");
+    if output.status.code() == Some(0) {
+        let text = String::from_utf8_lossy(&output.stdout);
+        assert!(
+            text.lines().all(|line| line.contains(" at ")) || text.is_empty(),
+            "each monitor line gives its geometry: {text}"
+        );
+        return;
+    }
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    if stderr.contains("cannot list monitors") {
+        eprintln!("skipped: winit could not open an event loop here: {stderr}");
+        return;
+    }
+    panic!("/l failed unexpectedly: {stderr}");
+}
+
+#[test]
+fn parse_error_with_config_logs_in_config_folder() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    ferrolink(dir.path())
+        .arg("/no-such-option")
+        .assert()
+        .code(2)
+        .stderr(contains("ferrolink: unknown option"));
+    let files = log_files(dir.path());
+    assert_eq!(
+        files.len(),
+        1,
+        "the parse error is logged under --config: {files:?}"
+    );
+    let text = fs::read_to_string(&files[0]).expect("read log");
+    assert!(
+        text.contains("unknown option"),
+        "the log holds the parse error: {text}"
+    );
+}
