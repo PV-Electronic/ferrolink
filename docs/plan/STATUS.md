@@ -12,7 +12,7 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | S8 | Spike: Standard RDP Security (legacy servers) | M2 | spike (Sonnet) | S1 | blocked | task/S8-legacy-security | stopped by owner; partial: RC4 filter works on xrdp 128/40-bit, Windows untested, one crash under load unexplained |
 | T-035 | Legacy servers: Standard RDP Security | M2 | spike (Sonnet) | S8 C-0 | merged | task/T-035-legacy-security | review PASS (7 minor, follow-ups in T-020/T-023/T-030); Windows server untested |
 | T-010 | Core model and resolve | M1a | Haiku | T-001 | merged | task/T-010-model | follow-up: stronger tests for folder order, field wiring, depth limit, host case |
-| T-011 | Store: files, locking, reload | M1b | Haiku | T-001 T-010 T-012 | in-progress | task/T-011-store | |
+| T-011 | Store: files, locking, reload | M1b | Haiku | T-001 T-010 T-012 | merged | task/T-011-store | review PASS (4 minor); CI on Linux/Windows pending |
 | T-012 | Store state: recents, favorites | M1a | Haiku | T-001 | merged | task/T-012-store-state | |
 | T-013 | .rdp parse/write/mapping | M1b | Haiku | T-001 T-010 | in-progress | task/T-013-rdpfile | |
 | T-014 | CLI mstsc + GNU parser | M1a | Haiku | T-001 | in-progress | task/T-014-cli | |
