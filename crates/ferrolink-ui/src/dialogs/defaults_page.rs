@@ -86,13 +86,15 @@ impl DefaultsPage {
             Grid::new("defaults-advanced")
                 .num_columns(3)
                 .spacing(spacing)
-                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit));
+                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit, false));
         });
         if ui.button("Reset to Microsoft RDP direct").clicked() {
             self.settings = ConnectionSettings::default();
             eff = preset.clone();
         }
         store_overrides(&eff, &preset, &mut self.settings);
+        // The legacy switch is per connection only: a default must never turn it on.
+        self.settings.legacy_security = None;
         let action = if enter {
             Some(DialogAction::Save)
         } else {
@@ -153,5 +155,74 @@ mod tests {
         output.textures_delta.clear();
         assert_eq!(outcome, Some(DefaultsOutcome::Save(settings)));
         assert!(!page.open);
+    }
+
+    /// One egui frame with `keys` pressed and, if given, `focus` requested first.
+    fn step(
+        ctx: &egui::Context,
+        page: &mut DefaultsPage,
+        focus: Option<egui::Id>,
+        keys: &[egui::Key],
+    ) -> Option<DefaultsOutcome> {
+        if let Some(id) = focus {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+        let events = keys
+            .iter()
+            .map(|&key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .collect();
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 900.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut outcome = None;
+        let mut output = ctx.run_ui(input, |ui| outcome = page.show(ui.ctx()));
+        output.textures_delta.clear();
+        outcome
+    }
+
+    /// The id of a button drawn in an earlier frame.
+    fn button(ctx: &egui::Context, label: &str) -> egui::Id {
+        ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique(("cf-widget", label))))
+            .unwrap_or_else(|| panic!("{label} was not drawn"))
+    }
+
+    #[test]
+    fn focus_cancel_then_enter_cancels() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let mut page = DefaultsPage::new(ConnectionSettings::default());
+        step(&ctx, &mut page, None, &[]);
+        let cancel = button(&ctx, "Cancel");
+        let outcome = step(&ctx, &mut page, Some(cancel), &[egui::Key::Enter]);
+        assert_eq!(outcome, Some(DefaultsOutcome::Cancel));
+        assert!(!page.open);
+    }
+
+    #[test]
+    fn defaults_never_store_legacy_security() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        // Even a stored switch value must not survive the defaults page.
+        let stored = ConnectionSettings {
+            legacy_security: Some(true),
+            ..ConnectionSettings::default()
+        };
+        let mut page = DefaultsPage::new(stored);
+        let outcome = step(&ctx, &mut page, None, &[egui::Key::Enter]);
+        let Some(DefaultsOutcome::Save(saved)) = outcome else {
+            panic!("expected save, got {outcome:?}");
+        };
+        assert_eq!(saved.legacy_security, None);
     }
 }

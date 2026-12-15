@@ -29,6 +29,17 @@ const DIALOG_WIDTH: f32 = 480.0;
 /// Width of the text fields in points.
 const FIELD_WIDTH: f32 = 260.0;
 
+/// Widget ids of the text fields. Enter is only taken by the form while focus is on one of
+/// them (or nowhere); see `enter_pressed`.
+pub(crate) const HOST_FIELD: &str = "connection-host";
+pub(crate) const NAME_FIELD: &str = "connection-name";
+pub(crate) const USERNAME_FIELD: &str = "field-username";
+pub(crate) const DOMAIN_FIELD: &str = "field-domain";
+const TEXT_FIELDS: [&str; 4] = [HOST_FIELD, NAME_FIELD, USERNAME_FIELD, DOMAIN_FIELD];
+
+/// Label of the legacy security switch under Advanced.
+const LEGACY_SWITCH: &str = "Allow old, insecure RDP security";
+
 // ---------------------------------------------------------------------------------------------
 // Host text: validation and the port split-off.
 // ---------------------------------------------------------------------------------------------
@@ -308,12 +319,24 @@ pub(crate) struct Inherit<'a> {
 
 /// The rows of the main part of the form: user, domain, admin session, display, colour, scale.
 pub(crate) fn main_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
-    grid_row(ui, eff, inherit, Field::Username, "Username", |ui, eff| {
-        text_option(ui, &mut eff.username);
-    });
-    grid_row(ui, eff, inherit, Field::Domain, "Domain", |ui, eff| {
-        text_option(ui, &mut eff.domain);
-    });
+    text_row(
+        ui,
+        eff,
+        inherit,
+        Field::Username,
+        "Username",
+        USERNAME_FIELD,
+        |eff| &mut eff.username,
+    );
+    text_row(
+        ui,
+        eff,
+        inherit,
+        Field::Domain,
+        "Domain",
+        DOMAIN_FIELD,
+        |eff| &mut eff.domain,
+    );
     grid_row(ui, eff, inherit, Field::AdminSession, "", |ui, eff| {
         ui.checkbox(&mut eff.admin_session, "Admin session (/admin)")
             .on_hover_text("Bypasses RDS licensing and session broker redirection");
@@ -342,8 +365,15 @@ pub(crate) fn main_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inheri
     });
 }
 
-/// The rows under "Advanced": port, clipboard, credentials, legacy security, and the 1.0 rows.
-pub(crate) fn advanced_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
+/// The rows under "Advanced": port, clipboard, credentials, the 1.0 rows, and, when
+/// `with_legacy` is set, the legacy security switch. The switch is per connection only, so the
+/// defaults page does not draw it.
+pub(crate) fn advanced_rows(
+    ui: &mut Ui,
+    eff: &mut ResolvedSettings,
+    inherit: Inherit<'_>,
+    with_legacy: bool,
+) {
     grid_row(ui, eff, inherit, Field::Port, "Port", |ui, eff| {
         ui.add(DragValue::new(&mut eff.port).range(1..=65535));
     });
@@ -365,15 +395,18 @@ pub(crate) fn advanced_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: In
             ui.checkbox(&mut eff.prompt_for_credentials, "Prompt for credentials");
         },
     );
-    grid_row(ui, eff, inherit, Field::LegacySecurity, "", |ui, eff| {
-        ui.vertical(|ui| {
-            ui.checkbox(&mut eff.legacy_security, "Allow old, insecure RDP security");
-            muted_label(
-                ui,
-                "For servers that offer nothing newer. You confirm it at every connect.",
-            );
+    if with_legacy {
+        grid_row(ui, eff, inherit, Field::LegacySecurity, "", |ui, eff| {
+            ui.vertical(|ui| {
+                let switch = ui.checkbox(&mut eff.legacy_security, LEGACY_SWITCH);
+                record(ui, LEGACY_SWITCH, switch.id);
+                muted_label(
+                    ui,
+                    "For servers that offer nothing newer. You confirm it at every connect.",
+                );
+            });
         });
-    });
+    }
     later_row(ui, "Gateway", gateway_label(&eff.gateway));
     later_row(ui, "PQ policy", pq_label(eff.pq_policy));
 }
@@ -389,16 +422,38 @@ fn grid_row(
 ) {
     ui.label(label);
     control(ui, eff);
-    if let Some(source) = inherit.source {
-        if is_overridden(eff, inherit.from, field) {
-            if ui.link("reset").clicked() {
-                reset_field(eff, inherit.from, field);
-            }
-        } else {
-            muted_label(ui, &format!("inherited from {source}"));
-        }
-    }
+    note(ui, eff, inherit, field);
     ui.end_row();
+}
+
+/// A row with a text field for an optional value, linked to its visible label.
+fn text_row(
+    ui: &mut Ui,
+    eff: &mut ResolvedSettings,
+    inherit: Inherit<'_>,
+    field: Field,
+    label: &str,
+    id: &str,
+    value: impl FnOnce(&mut ResolvedSettings) -> &mut Option<String>,
+) {
+    let label_id = ui.label(label).id;
+    text_option(ui, id, label_id, value(eff));
+    note(ui, eff, inherit, field);
+    ui.end_row();
+}
+
+/// The text under a field: "inherited from …", or a "reset" link when it is overridden.
+fn note(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>, field: Field) {
+    let Some(source) = inherit.source else {
+        return;
+    };
+    if is_overridden(eff, inherit.from, field) {
+        if ui.link("reset").clicked() {
+            reset_field(eff, inherit.from, field);
+        }
+    } else {
+        muted_label(ui, &format!("inherited from {source}"));
+    }
 }
 
 /// A row for a 1.0 feature: a disabled drop-down with the hint "Available in 1.0".
@@ -413,14 +468,18 @@ fn later_row(ui: &mut Ui, label: &str, selected: &str) {
     ui.end_row();
 }
 
-/// A text field for an optional value: empty text means `None`.
-fn text_option(ui: &mut Ui, value: &mut Option<String>) {
+/// A text field for an optional value: empty text means `None`. `id` names the field for focus
+/// handling (see `enter_pressed`); `label` is the visible label it is linked to.
+fn text_option(ui: &mut Ui, id: &str, label: egui::Id, value: &mut Option<String>) {
     let mut text = value.clone().unwrap_or_default();
-    let response = ui.add(
-        TextEdit::singleline(&mut text)
-            .desired_width(FIELD_WIDTH)
-            .hint_text("inherited"),
-    );
+    let response = ui
+        .add(
+            TextEdit::singleline(&mut text)
+                .id(Id::unique(id))
+                .desired_width(FIELD_WIDTH)
+                .hint_text("inherited"),
+        )
+        .labelled_by(label);
     if response.changed() {
         *value = (!text.trim().is_empty()).then_some(text);
     }
@@ -547,6 +606,7 @@ pub(crate) fn dialog_buttons(
             } else {
                 ui.add(Button::new(action.label()).min_size(egui::vec2(width, 0.0)))
             };
+            record(ui, action.label(), response.id);
             if response.clicked() {
                 clicked = Some(action);
             }
@@ -566,10 +626,24 @@ fn label_width(ui: &Ui, text: &str, min: f32) -> f32 {
     (galley.size().x + 2.0 * ui.spacing().button_padding.x).max(min)
 }
 
-/// Whether Enter was pressed; consumes the key so that no field also handles it.
+/// Whether the form should take Enter as "Save and connect", and consume it.
+///
+/// Enter belongs to the form only when nothing is focused or a text field is. When a button,
+/// check box, drop-down or the Advanced header has focus, the key is left for that widget, so
+/// Enter on Cancel cancels.
 pub(crate) fn enter_pressed(ui: &Ui) -> bool {
+    let focused = ui.ctx().memory(|m| m.focused());
+    let typing = focused.is_none_or(|id| TEXT_FIELDS.iter().any(|name| Id::unique(*name) == id));
+    typing
+        && ui
+            .ctx()
+            .input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+}
+
+/// Remembers the widget id of a control drawn this frame, so that a test can focus it.
+pub(crate) fn record(ui: &Ui, name: &str, id: Id) {
     ui.ctx()
-        .input_mut(|i| i.consume_key(Modifiers::NONE, Key::Enter))
+        .data_mut(|d| d.insert_temp(Id::unique(("cf-widget", name)), id));
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -606,6 +680,8 @@ pub struct ConnectionForm {
     errors: Vec<String>,
     /// Set once the user types a name; from then on the name no longer follows the host.
     name_edited: bool,
+    /// Whether the Host field still has to take focus (it does on the first frame).
+    focus_host: bool,
 }
 
 impl ConnectionForm {
@@ -617,6 +693,7 @@ impl ConnectionForm {
             mode: FormMode::New,
             errors: Vec::new(),
             name_edited: false,
+            focus_host: true,
         }
     }
 
@@ -628,6 +705,7 @@ impl ConnectionForm {
             mode: FormMode::Edit(conn.id),
             errors: Vec::new(),
             name_edited: true,
+            focus_host: true,
         }
     }
 
@@ -673,12 +751,13 @@ impl ConnectionForm {
             .num_columns(3)
             .spacing(spacing)
             .show(ui, |ui| main_rows(ui, &mut eff, inherit));
-        CollapsingHeader::new("Advanced").show(ui, |ui| {
+        let advanced = CollapsingHeader::new("Advanced").show(ui, |ui| {
             Grid::new("connection-advanced")
                 .num_columns(3)
                 .spacing(spacing)
-                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit));
+                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit, true));
         });
+        record(ui, "Advanced", advanced.header_response.id);
         store_overrides(&eff, defaults, &mut self.draft.settings);
         let action = if enter {
             Some(DialogAction::SaveAndConnect)
@@ -703,18 +782,26 @@ impl ConnectionForm {
             .num_columns(3)
             .spacing(spacing)
             .show(ui, |ui| {
-                ui.label("Host");
+                let host_label = ui.label("Host").id;
                 let host = TextEdit::singleline(&mut self.draft.host)
+                    .id(Id::unique(HOST_FIELD))
                     .desired_width(FIELD_WIDTH)
                     .hint_text("host name, IP or host:port");
-                if ui.add(host).changed() {
+                let response = ui.add(host).labelled_by(host_label);
+                if self.focus_host {
+                    response.request_focus();
+                    self.focus_host = false;
+                }
+                if response.changed() {
                     follow_host(&mut self.draft, self.name_edited);
                 }
                 star_toggle(ui, &mut self.draft.favorite);
                 ui.end_row();
-                ui.label("Name");
-                let name = TextEdit::singleline(&mut self.draft.name).desired_width(FIELD_WIDTH);
-                if ui.add(name).changed() {
+                let name_label = ui.label("Name").id;
+                let name = TextEdit::singleline(&mut self.draft.name)
+                    .id(Id::unique(NAME_FIELD))
+                    .desired_width(FIELD_WIDTH);
+                if ui.add(name).labelled_by(name_label).changed() {
                     self.name_edited = true;
                 }
                 ui.end_row();
@@ -938,5 +1025,120 @@ mod tests {
         assert_eq!(conn.name, "srv01");
         assert_eq!(conn.settings.port, Some(3390), "port is an override");
         assert!(!form.open, "the form closes after saving");
+    }
+
+    /// One egui frame: requests `focus` first, then presses `keys`, and returns the outcome.
+    fn step(
+        ctx: &egui::Context,
+        form: &mut ConnectionForm,
+        defaults: &ResolvedSettings,
+        focus: Option<&str>,
+        keys: &[egui::Key],
+    ) -> Option<FormOutcome> {
+        if let Some(name) = focus {
+            let id = widget(ctx, name);
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+        let events = keys
+            .iter()
+            .map(|&key| egui::Event::Key {
+                key,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            })
+            .collect();
+        let mut outcome = None;
+        draw(ctx, events, |c| outcome = form.show(c, defaults));
+        outcome
+    }
+
+    /// The id of a control drawn in an earlier frame (buttons by label, "Advanced", or the
+    /// legacy switch by its label).
+    fn widget(ctx: &egui::Context, name: &str) -> egui::Id {
+        ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique(("cf-widget", name))))
+            .unwrap_or_else(|| panic!("{name} was not drawn"))
+    }
+
+    /// Opens a new connection for `srv01.corp.example`, opens Advanced, toggles the legacy
+    /// switch `presses` times, saves, and returns the saved connection.
+    fn save_with_legacy_presses(presses: usize) -> Connection {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = ConnectionForm::new_with_defaults(&defaults);
+        form.draft.host = "srv01.corp.example".to_owned();
+        step(&ctx, &mut form, &defaults, None, &[]);
+        step(
+            &ctx,
+            &mut form,
+            &defaults,
+            Some("Advanced"),
+            &[egui::Key::Space],
+        );
+        step(&ctx, &mut form, &defaults, None, &[]);
+        for _ in 0..presses {
+            step(
+                &ctx,
+                &mut form,
+                &defaults,
+                Some(LEGACY_SWITCH),
+                &[egui::Key::Space],
+            );
+        }
+        match step(
+            &ctx,
+            &mut form,
+            &defaults,
+            Some("Save"),
+            &[egui::Key::Enter],
+        ) {
+            Some(FormOutcome::Save(conn)) => conn,
+            other => panic!("expected save, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn new_connection_stores_no_legacy_security() {
+        let conn = save_with_legacy_presses(0);
+        assert_eq!(conn.settings.legacy_security, None);
+    }
+
+    #[test]
+    fn legacy_switch_on_stores_true_and_off_stores_none() {
+        let on = save_with_legacy_presses(1);
+        assert_eq!(on.settings.legacy_security, Some(true));
+        let off = save_with_legacy_presses(2);
+        assert_eq!(off.settings.legacy_security, None);
+    }
+
+    #[test]
+    fn focus_cancel_then_enter_cancels() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = ConnectionForm::new_with_defaults(&defaults);
+        step(&ctx, &mut form, &defaults, None, &[]);
+        let outcome = step(
+            &ctx,
+            &mut form,
+            &defaults,
+            Some("Cancel"),
+            &[egui::Key::Enter],
+        );
+        assert_eq!(outcome, Some(FormOutcome::Cancel));
+        assert!(!form.open);
+    }
+
+    #[test]
+    fn host_has_focus_when_the_form_opens() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = ConnectionForm::new_with_defaults(&defaults);
+        step(&ctx, &mut form, &defaults, None, &[]);
+        let host = egui::Id::unique(HOST_FIELD);
+        assert_eq!(ctx.memory(|m| m.focused()), Some(host));
     }
 }
