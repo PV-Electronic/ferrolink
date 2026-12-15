@@ -32,9 +32,9 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | T-027 | OS integration: .rdp file association | M3 | Haiku | T-026 | merged | task/T-027-os-integration | review PASS (minor: objc2 calls to verify on a real Mac, footer says Haiku). Manual: double-click a .rdp on macOS, Linux and Windows |
 | T-028 | /edit dialog and /l monitor list | M3 | Haiku | T-013 T-025 | merged | task/T-028-edit-monitors | review PASS. FOLLOW-UP before T-033: apps/ferrolink/src/main.rs must dispatch /edit to run_edit_dialog and /l to monitors::list. Also make spawn_process shared (pub(crate)). Manual: /edit x.rdp saves a file mstsc still opens |
 | T-029 | Session controller: wire window, session, store and secrets | M4 | spike (Sonnet) | T-015 T-019 T-020 T-021 T-022 T-023 T-026 | merged | task/T-029-controller | review PASS. FOLLOW-UP: WindowControl::set_title in window.rs (T-022 file) so the title shows Disconnected; test for pin on saved connection. Manual: lab checks in T-029 hand-off |
-| T-030 | Integration tests + lab guide | M4 | Haiku | T-020 T-021 | todo | | |
-| T-031 | Secret-leak test | M4 | Haiku | T-026 T-029 | todo | | |
-| T-032 | Unsigned release builds | M4 | Haiku | T-026 T-027 | todo | | |
+| T-030 | Integration tests + lab guide | M4 | Haiku | T-020 T-021 | in-progress | task/T-030-t-030-run | |
+| T-031 | Secret-leak test | M4 | Haiku | T-026 T-029 | in-progress | task/T-031-t-031-run | |
+| T-032 | Unsigned release builds | M4 | Haiku | T-026 T-027 | in-progress | task/T-032-t-032-run | |
 | C-0 | Contract changes from S1 (only if S1 asks) | M1b | spike (Sonnet) | S1 | merged | task/C-0-contracts | crate switch and second unsafe module approved by PO |
 | T-033 | MVP acceptance run | M4 | spike (Sonnet) | all MVP | todo | | |
 
