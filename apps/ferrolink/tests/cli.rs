@@ -141,3 +141,22 @@ fn two_instances_two_log_files() {
         "each process has its own log file"
     );
 }
+
+#[test]
+fn public_mode_writes_no_log_file() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let config = dir.path().join("config");
+    ferrolink(&config)
+        .args(["/public", "missing.rdp"])
+        .assert()
+        .code(2)
+        .stderr(contains("cannot read missing.rdp"));
+    assert!(
+        !config.join("logs").exists(),
+        "/public must not create the logs directory"
+    );
+    assert!(
+        log_files(&config).is_empty(),
+        "/public must not write a log file"
+    );
+}

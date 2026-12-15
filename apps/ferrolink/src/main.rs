@@ -15,8 +15,14 @@ use ferrolink_core::store::{Store, StorePaths};
 use tracing::Level;
 
 fn main() {
-    let code = run();
+    let code = guard_panics(run);
     std::process::exit(code);
+}
+
+/// Runs `f` and maps a panic to exit code 1 (internal error). The panic hook has already logged
+/// the location; the payload is never printed.
+fn guard_panics<F: FnOnce() -> i32 + std::panic::UnwindSafe>(f: F) -> i32 {
+    std::panic::catch_unwind(f).unwrap_or(1)
 }
 
 /// Parses the command line, runs the chosen mode and returns the process exit code.
@@ -57,6 +63,7 @@ fn run() -> i32 {
         &store,
         request.log_level.as_deref(),
         std::env::var("FERROLINK_LOG").ok().as_deref(),
+        public_mode,
     );
     for warning in &request.warnings {
         logging::report(Level::WARN, warning);
@@ -76,4 +83,15 @@ fn open_store(
         Store::open(paths)
     };
     opened.map_err(|err| format!("cannot open the store: {err}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::guard_panics;
+
+    #[test]
+    fn panic_maps_to_exit_1() {
+        assert_eq!(guard_panics(|| panic!("test panic")), 1);
+        assert_eq!(guard_panics(|| 7), 7);
+    }
 }

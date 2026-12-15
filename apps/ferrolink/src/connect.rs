@@ -190,6 +190,69 @@ mod tests {
     }
 
     #[test]
+    fn rdp_file_with_host_does_not_take_pin_of_file_host() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let rdp_path = dir.path().join("lab.rdp");
+        std::fs::write(&rdp_path, RDP).expect("write rdp");
+        let mut store =
+            Store::open(StorePaths::in_dir(&dir.path().join("config"))).expect("open store");
+        let pin = |hex: &str| CertPin {
+            sha256_hex: hex.repeat(32),
+            subject: "CN=pinned".to_owned(),
+            first_seen: Utc
+                .with_ymd_and_hms(2026, 1, 2, 3, 4, 5)
+                .single()
+                .expect("valid time"),
+        };
+
+        // Saved entry for the file's own host (rdp.example.test:3390) with a pin.
+        let mut file_host = Connection::new("rdp.example.test");
+        file_host.settings.port = Some(3390);
+        file_host.cert_pin = Some(pin("ab"));
+        store
+            .upsert_connection(file_host.clone())
+            .expect("save file host");
+
+        // Saved entry for the new host (new.example.test:3390) with a different pin.
+        let mut new_host = Connection::new("new.example.test");
+        new_host.settings.port = Some(3390);
+        new_host.cert_pin = Some(pin("cd"));
+        store
+            .upsert_connection(new_host.clone())
+            .expect("save new host");
+
+        // /v: names another host with no saved entry: the file host's id and pin must not attach.
+        let other = ConnectTarget::RdpFileWithHost {
+            file: rdp_path.clone(),
+            host: "other.example.test".to_owned(),
+            port: Some(3390),
+        };
+        let (conn, _) = resolve_target(&store, &other).expect("resolve");
+        assert_ne!(
+            conn.id, file_host.id,
+            "file host id must not be reused for another host"
+        );
+        assert!(
+            conn.cert_pin.is_none(),
+            "file host pin must not be attached to another host"
+        );
+        assert_eq!(conn.host, "other.example.test");
+
+        // /v: names the saved new host and port: its saved identity and pin are used.
+        let saved_new = ConnectTarget::RdpFileWithHost {
+            file: rdp_path,
+            host: "new.example.test".to_owned(),
+            port: Some(3390),
+        };
+        let (conn, _) = resolve_target(&store, &saved_new).expect("resolve");
+        assert_eq!(
+            conn.id, new_host.id,
+            "saved entry for the new host must be used"
+        );
+        assert_eq!(conn.cert_pin, new_host.cert_pin);
+    }
+
+    #[test]
     fn overrides_replace_only_set_fields() {
         let mut settings = ConnectionSettings {
             username: Some("saved".to_owned()),

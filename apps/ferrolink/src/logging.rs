@@ -45,10 +45,15 @@ pub fn level_for(cli: Option<&str>, env: Option<&str>, settings: &str) -> String
         .to_owned()
 }
 
-/// Starts logging for this process. Failure to open the log file is reported and logging
-/// continues on stderr only.
-pub fn start(store: &Store, cli: Option<&str>, env: Option<&str>) -> LogGuard {
+/// Starts logging for this process. In `public` mode nothing is written to disk: no log
+/// directory, no pruning and no file; records go to stderr only. Failure to open the log file is
+/// reported and logging continues on stderr only.
+pub fn start(store: &Store, cli: Option<&str>, env: Option<&str>, public: bool) -> LogGuard {
     let level = level_for(cli, env, &store.settings().log_level);
+    if public {
+        init(&level, None, true);
+        return LogGuard { _worker: None };
+    }
     let logs_dir = store.paths().dir.join("logs");
     let (writer, guard, file_error) = match prepare_log_file(&logs_dir, SystemTime::now()) {
         Ok(file) => {
