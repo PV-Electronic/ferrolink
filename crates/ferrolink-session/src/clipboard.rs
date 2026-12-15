@@ -149,9 +149,12 @@ impl ClipboardState {
             .then(|| ClipboardMessage::SendInitiateCopy(text_formats()))
     }
 
-    /// Turns redirection on or off.
-    pub(crate) fn set_enabled(&mut self, enabled: bool) {
+    /// Turns redirection on or off. `Some`: redirection was just turned on and there is local
+    /// text, so announce it to the server.
+    pub(crate) fn set_enabled(&mut self, enabled: bool) -> Option<ClipboardMessage> {
         self.enabled = enabled;
+        (enabled && self.local.is_some())
+            .then(|| ClipboardMessage::SendInitiateCopy(text_formats()))
     }
 
     /// Decides what to do with a backend event.
@@ -238,7 +241,7 @@ mod tests {
     #[test]
     fn clipboard_disabled_drops_remote_text() {
         let mut state = ClipboardState::default();
-        state.set_enabled(false);
+        assert!(state.set_enabled(false).is_none());
         assert!(state.on_local_text("a".to_owned()).is_none());
         let action = state.on_event(ClipEvent::RemoteText("b".to_owned()));
         assert!(matches!(action, ClipAction::Nothing));
@@ -254,6 +257,22 @@ mod tests {
             ClipboardFormatId::CF_UNICODETEXT,
         ));
         assert!(matches!(state.on_event(paste), ClipAction::Nothing));
+    }
+
+    #[test]
+    fn enabling_announces_local_text_and_disabling_returns_none() {
+        let mut state = ClipboardState::default();
+        // No text yet: nothing to announce.
+        assert!(state.set_enabled(true).is_none());
+        assert!(state.on_local_text("a".to_owned()).is_some());
+        assert!(state.set_enabled(false).is_none());
+        // Text copied while disabled is kept; turning redirection on announces it.
+        assert!(state.on_local_text("b".to_owned()).is_none());
+        match state.set_enabled(true) {
+            Some(ClipboardMessage::SendInitiateCopy(f)) => assert_eq!(f.len(), 1),
+            _ => panic!("expected an announcement"),
+        }
+        assert!(state.set_enabled(false).is_none());
     }
 
     #[test]
