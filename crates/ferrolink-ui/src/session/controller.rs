@@ -1,1 +1,1411 @@
 //! Owned by T-029: session state machine.
+//!
+//! The `Controller` decides what happens to a session: whether to ask for credentials, when to
+//! start the engine, how to answer certificate questions, what to persist after a connect and
+//! which exit code the process ends with. It has no egui and no winit in it: the outside world
+//! is the [`Ports`] trait (the engine, the window, the clipboard), so the whole flow runs in
+//! tests against `testing::FakeSession`.
+//!
+//! Phases: `Starting -> NeedCredentials -> Connecting -> CertPrompt -> Connected ->
+//! Disconnected` (a failed sign-in goes back to `NeedCredentials`; a server that offers only
+//! Standard RDP Security passes through `LegacyPrompt`).
+//!
+//! Secrets: the controller keeps the credentials of the current connection in memory (a
+//! `SecretString` inside `Credentials`) for the save bar and for reconnects. Nothing here logs
+//! credentials, clipboard text, key codes or IronRDP types; log lines carry variant names only.
+
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use ferrolink_core::display;
+use ferrolink_core::model::{
+    CertPin, ClipboardMode, ConnectResult, Connection, DisplayMode, RecentEntry, ResolvedSettings,
+};
+use ferrolink_core::store::Store;
+use ferrolink_secrets::{Credentials, SecretKey, SecretStore};
+use ferrolink_session::api::{
+    DisconnectReason, InputEvent, MouseButton, Rect, SecurityInfo, SessionCommand, SessionConfig,
+    SessionEvent,
+};
+use ferrolink_transport::{PresentedCert, TrustDecision};
+
+use super::keymap;
+use super::overlay::{ToolbarAction, ToolbarInfo};
+use super::save_bar::SaveChoice;
+use crate::api::SessionWindowDeps;
+
+/// How often the local clipboard is read while the window has focus.
+pub const CLIPBOARD_POLL: Duration = Duration::from_millis(500);
+/// Longest `client_name` the protocol allows, in characters.
+const CLIENT_NAME_MAX: usize = 15;
+/// Events handled per `pump` call, so a flood of frames cannot starve the window.
+const PUMP_LIMIT: usize = 1024;
+/// Shown above the prompt when stored credentials failed.
+pub const SAVED_REJECTED: &str = "Saved credentials were rejected";
+/// Shown above the prompt when typed credentials failed.
+pub const TYPED_REJECTED: &str = "Sign-in failed. Check the user name, domain and password";
+
+/// What the controller is doing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    /// Waiting for the window to report its size.
+    Starting,
+    /// The credential prompt is open.
+    NeedCredentials,
+    /// The engine is connecting.
+    Connecting,
+    /// The certificate dialog is open; the engine waits for the answer.
+    CertPrompt,
+    /// The Standard RDP Security warning is open.
+    LegacyPrompt,
+    /// The session is up.
+    Connected,
+    /// The session ended; a bar explains why, or the window is closing.
+    Disconnected,
+}
+
+/// A change the controller asks of the window, applied on the event loop thread.
+#[derive(Debug, Clone, PartialEq)]
+pub enum WindowOp {
+    /// Rectangles of the framebuffer that changed.
+    Dirty(Vec<Rect>),
+    /// The remote desktop has this size.
+    RemoteSize(u16, u16),
+    /// Remote pointer image.
+    Cursor {
+        /// Width in px.
+        width: u16,
+        /// Height in px.
+        height: u16,
+        /// Hotspot in px.
+        hotspot: (u16, u16),
+        /// RGBA pixels.
+        rgba: Vec<u8>,
+    },
+    /// Hide the local pointer.
+    HideCursor,
+    /// Show the system arrow.
+    DefaultCursor,
+    /// Smart sizing on or off.
+    SmartSizing(bool),
+    /// Toggle full screen.
+    ToggleFullscreen,
+    /// Window title. The window cannot change its title yet (see the T-029 hand-off), so the
+    /// live ports ignore this.
+    Title(String),
+    /// Draw another frame.
+    Repaint,
+    /// Close the window and end the program.
+    Close,
+}
+
+/// The controller's view of the outside world.
+pub trait Ports {
+    /// Starts a session with `config`; replaces a previous one.
+    fn start(&mut self, config: SessionConfig);
+    /// Sends a command to the running session. Ignored when there is none.
+    fn send(&mut self, command: SessionCommand);
+    /// The next event of the running session, if one is waiting.
+    fn try_event(&mut self) -> Option<SessionEvent>;
+    /// Changes the window.
+    fn window(&mut self, op: WindowOp);
+    /// A closure the session calls after each event push; wakes the window.
+    fn waker(&self) -> Arc<dyn Fn() + Send + Sync>;
+    /// The text on the local clipboard, if any.
+    fn clipboard_get(&mut self) -> Option<String>;
+    /// Puts text on the local clipboard.
+    fn clipboard_set(&mut self, text: String);
+    /// Called once when the program ends: wait briefly for the session to say goodbye.
+    fn finish(&mut self) {}
+}
+
+/// Window size and scale as the window reports them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Client {
+    logical: (u32, u32),
+    scale: f32,
+}
+
+/// Where the credentials of the connection came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CredSource {
+    /// Typed in the prompt.
+    Prompted,
+    /// Read from the secret store.
+    Stored,
+}
+
+/// An explanation shown in the bar after a session ended.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Notice {
+    /// What happened.
+    pub text: String,
+    /// Whether the "Reconnect" button is offered.
+    pub can_reconnect: bool,
+}
+
+/// Remembers which keys and mouse buttons were forwarded as pressed, so they can be released
+/// when the window stops forwarding input (an egui text field takes the keyboard, a dialog
+/// opens, the window loses focus). A release that egui swallowed would leave the key stuck on
+/// the server.
+#[derive(Debug, Default)]
+pub struct PressTracker {
+    keys: Vec<(u16, bool)>,
+    chars: Vec<char>,
+    buttons: Vec<MouseButton>,
+}
+
+impl PressTracker {
+    /// Records the presses and releases in `events`.
+    pub fn track(&mut self, events: &[InputEvent]) {
+        for event in events {
+            match event {
+                InputEvent::Key {
+                    scancode,
+                    extended,
+                    down,
+                } => toggle(&mut self.keys, (*scancode, *extended), *down),
+                InputEvent::Unicode { ch, down } => toggle(&mut self.chars, *ch, *down),
+                InputEvent::MouseButton { button, down, .. } => {
+                    toggle(&mut self.buttons, *button, *down);
+                }
+                InputEvent::ReleaseAllKeys => self.clear(),
+                _ => {}
+            }
+        }
+    }
+
+    /// Whether something is held.
+    pub fn any(&self) -> bool {
+        !(self.keys.is_empty() && self.chars.is_empty() && self.buttons.is_empty())
+    }
+
+    /// Forgets everything (the server was told to release it).
+    pub fn clear(&mut self) {
+        self.keys.clear();
+        self.chars.clear();
+        self.buttons.clear();
+    }
+}
+
+fn toggle<T: PartialEq>(held: &mut Vec<T>, item: T, down: bool) {
+    held.retain(|h| *h != item);
+    if down {
+        held.push(item);
+    }
+}
+
+/// Exit code for the way a session ended (00-overview section 4). `connected` says whether the
+/// session was up before it ended: a server that closes a running session is a normal end.
+pub fn exit_code(reason: &DisconnectReason, connected: bool) -> i32 {
+    match reason {
+        DisconnectReason::User | DisconnectReason::Logoff => 0,
+        DisconnectReason::ServerClosed(_) if connected => 0,
+        DisconnectReason::AuthFailed(_) => 3,
+        DisconnectReason::CertRejected => 6,
+        DisconnectReason::ServerClosed(_)
+        | DisconnectReason::Network(_)
+        | DisconnectReason::PqRequired
+        | DisconnectReason::Protocol(_)
+        | DisconnectReason::LegacySecurityRequired => 4,
+    }
+}
+
+/// The text of the bar shown for a reason; `None` when the window just closes.
+pub fn describe(reason: &DisconnectReason) -> Option<String> {
+    let text = match reason {
+        DisconnectReason::User | DisconnectReason::Logoff | DisconnectReason::CertRejected => {
+            return None
+        }
+        DisconnectReason::ServerClosed(_) => "The server closed the connection",
+        DisconnectReason::Network(_) => "The connection was lost or could not be made",
+        DisconnectReason::AuthFailed(_) => "Sign-in failed",
+        DisconnectReason::PqRequired => {
+            "The server does not support the post-quantum key exchange this connection requires"
+        }
+        DisconnectReason::Protocol(_) => "The server sent data FerroLink could not process",
+        DisconnectReason::LegacySecurityRequired => {
+            "This server offers only Standard RDP Security. Allow it in the connection's \
+             settings to connect"
+        }
+    };
+    Some(text.to_owned())
+}
+
+/// A variant name for logs (the payloads may hold server text).
+fn reason_name(reason: &DisconnectReason) -> &'static str {
+    match reason {
+        DisconnectReason::User => "user",
+        DisconnectReason::Logoff => "logoff",
+        DisconnectReason::ServerClosed(_) => "server_closed",
+        DisconnectReason::Network(_) => "network",
+        DisconnectReason::AuthFailed(_) => "auth_failed",
+        DisconnectReason::CertRejected => "cert_rejected",
+        DisconnectReason::PqRequired => "pq_required",
+        DisconnectReason::Protocol(_) => "protocol",
+        DisconnectReason::LegacySecurityRequired => "legacy_security_required",
+    }
+}
+
+/// The local host name cut to the 15 characters the protocol allows.
+pub fn client_name_from(host: &str) -> String {
+    let name: String = host.trim().chars().take(CLIENT_NAME_MAX).collect();
+    if name.is_empty() {
+        "FerroLink".to_owned()
+    } else {
+        name
+    }
+}
+
+/// Window title for a connection.
+pub fn window_title(name: &str, admin: bool) -> String {
+    let suffix = if admin { " (admin)" } else { "" };
+    format!("{name} \u{2014} FerroLink{suffix}")
+}
+
+fn hash_text(text: &str) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    text.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// The session controller. See the module docs.
+pub struct Controller {
+    ports: Box<dyn Ports>,
+    store: Store,
+    secrets: Arc<dyn SecretStore>,
+    connection: Connection,
+    settings: ResolvedSettings,
+    public_mode: bool,
+    start_fullscreen: bool,
+
+    phase: Phase,
+    client: Option<Client>,
+    scale_percent: u16,
+    smart: bool,
+    smart_sent: Option<bool>,
+    clipboard_on: bool,
+    resize_available: bool,
+    last_resize: Option<((u16, u16), u16)>,
+
+    creds: Option<Credentials>,
+    source: CredSource,
+    prompt_error: Option<String>,
+    prompt_prefill: (String, String),
+    prompt_serial: u32,
+    pending_trust: Option<(PresentedCert, Option<CertPin>)>,
+    pending_pin: Option<CertPin>,
+    legacy_confirmed: bool,
+    save_offer: bool,
+    notice: Option<Notice>,
+
+    stage: &'static str,
+    security: Option<SecurityInfo>,
+    rtt: Option<Duration>,
+    session_up: bool,
+    exit: i32,
+    tracker: PressTracker,
+    last_poll: Option<Instant>,
+    last_clip: Option<u64>,
+}
+
+impl Controller {
+    /// A controller for one connection. Nothing starts until the window reports its size
+    /// (`on_resize`).
+    pub fn new(deps: SessionWindowDeps, ports: Box<dyn Ports>) -> Self {
+        let SessionWindowDeps {
+            store,
+            secrets,
+            connection,
+            settings,
+            public_mode,
+            start_fullscreen,
+        } = deps;
+        let fixed = matches!(settings.display, DisplayMode::Fixed { .. });
+        Self {
+            ports,
+            store,
+            secrets,
+            smart: settings.smart_sizing || fixed,
+            smart_sent: None,
+            clipboard_on: settings.clipboard != ClipboardMode::Off,
+            connection,
+            settings,
+            public_mode,
+            start_fullscreen,
+            phase: Phase::Starting,
+            client: None,
+            scale_percent: 100,
+            resize_available: false,
+            last_resize: None,
+            creds: None,
+            source: CredSource::Prompted,
+            prompt_error: None,
+            prompt_prefill: (String::new(), String::new()),
+            prompt_serial: 0,
+            pending_trust: None,
+            pending_pin: None,
+            legacy_confirmed: false,
+            save_offer: false,
+            notice: None,
+            stage: "",
+            security: None,
+            rtt: None,
+            session_up: false,
+            exit: 0,
+            tracker: PressTracker::default(),
+            last_poll: None,
+            last_clip: None,
+        }
+    }
+
+    // ----- read access for the overlay -----
+
+    /// Current phase.
+    pub fn phase(&self) -> Phase {
+        self.phase
+    }
+
+    /// The exit code the process should end with.
+    pub fn exit_code(&self) -> i32 {
+        self.exit
+    }
+
+    /// The connection being opened.
+    pub fn connection(&self) -> &Connection {
+        &self.connection
+    }
+
+    /// The store, for tests and the hand-off checks.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    /// Window title for the current phase.
+    pub fn title(&self) -> String {
+        if self.phase == Phase::Disconnected {
+            return format!("Disconnected \u{2014} {}", self.connection.name);
+        }
+        window_title(&self.connection.name, self.settings.admin_session)
+    }
+
+    /// Error text for the credential prompt.
+    pub fn prompt_error(&self) -> Option<&str> {
+        self.prompt_error.as_deref()
+    }
+
+    /// User name and domain to pre-fill the prompt with.
+    pub fn prompt_prefill(&self) -> (&str, &str) {
+        (&self.prompt_prefill.0, &self.prompt_prefill.1)
+    }
+
+    /// Counts how often the prompt was opened; the overlay builds a fresh prompt when it changes.
+    pub fn prompt_serial(&self) -> u32 {
+        self.prompt_serial
+    }
+
+    /// The certificate the dialog is about.
+    pub fn trust_request(&self) -> Option<(&PresentedCert, Option<&CertPin>)> {
+        self.pending_trust
+            .as_ref()
+            .map(|(cert, pin)| (cert, pin.as_ref()))
+    }
+
+    /// Whether the save bar is shown.
+    pub fn save_offer(&self) -> bool {
+        self.save_offer
+    }
+
+    /// Where the credentials of this connection came from.
+    pub fn cred_source(&self) -> CredSource {
+        self.source
+    }
+
+    /// The bar explaining why the session ended.
+    pub fn notice(&self) -> Option<&Notice> {
+        self.notice.as_ref()
+    }
+
+    /// Security of the running session.
+    pub fn security(&self) -> Option<&SecurityInfo> {
+        self.security.as_ref()
+    }
+
+    /// The connection step, for the status line while connecting.
+    pub fn stage(&self) -> &'static str {
+        self.stage
+    }
+
+    /// Whether the window should draw the image scaled to fit. Until the server supports
+    /// resizing (and for a fixed size) the image is always scaled.
+    pub fn effective_smart(&self) -> bool {
+        self.smart
+            || !self.resize_available
+            || matches!(self.settings.display, DisplayMode::Fixed { .. })
+    }
+
+    /// What the toolbar shows.
+    pub fn toolbar_info(&self, fullscreen: bool) -> ToolbarInfo {
+        ToolbarInfo {
+            title: self.connection.name.clone(),
+            host: self.connection.host.clone(),
+            security: self.security.clone(),
+            rtt: self.rtt,
+            clipboard_on: self.clipboard_on,
+            fullscreen,
+            smart_sizing: self.effective_smart(),
+            scale_percent: self.scale_percent,
+        }
+    }
+
+    /// Whether clipboard text should be polled now (connected and sharing).
+    pub fn wants_clipboard_poll(&self) -> bool {
+        self.phase == Phase::Connected && self.clipboard_on
+    }
+
+    // ----- window callbacks -----
+
+    /// The window reported its client size (logical px) and scale factor.
+    pub fn on_resize(&mut self, logical: (u32, u32), scale: f32) {
+        let first = self.client.is_none();
+        self.client = Some(Client { logical, scale });
+        if first {
+            self.scale_percent = self
+                .settings
+                .remote_scale_percent
+                .unwrap_or_else(|| display::default_remote_scale(scale));
+            if self.start_fullscreen {
+                self.ports.window(WindowOp::ToggleFullscreen);
+            }
+            self.begin();
+        } else {
+            self.send_resize_if_needed();
+        }
+    }
+
+    /// Keyboard and mouse input from the window. Only a connected session takes input.
+    pub fn on_input(&mut self, events: Vec<InputEvent>) {
+        if self.phase != Phase::Connected {
+            return;
+        }
+        self.tracker.track(&events);
+        self.ports.send(SessionCommand::Input(events));
+    }
+
+    /// The window lost focus: nothing may stay pressed on the server.
+    pub fn on_focus_lost(&mut self) {
+        if self.phase == Phase::Connected {
+            self.release_all();
+        }
+    }
+
+    /// Releases every key and button the server may still think is down. Call it when the
+    /// window stops forwarding input (an egui text field has the keyboard, a dialog opened):
+    /// the release events the window drops then would leave keys stuck.
+    pub fn release_held(&mut self) {
+        if self.phase == Phase::Connected && self.tracker.any() {
+            self.release_all();
+        }
+    }
+
+    fn release_all(&mut self) {
+        self.tracker.clear();
+        self.ports
+            .send(SessionCommand::Input(vec![InputEvent::ReleaseAllKeys]));
+    }
+
+    /// The window was closed: end the session politely. The exit code stays as it is.
+    pub fn on_close(&mut self) {
+        if self.session_running() {
+            self.ports.send(SessionCommand::Disconnect);
+        }
+    }
+
+    /// The "Close" button of the session-ended bar.
+    pub fn request_close(&mut self) {
+        self.ports.window(WindowOp::Close);
+    }
+
+    /// Called as the program ends.
+    pub fn finish(&mut self) {
+        self.on_close();
+        self.ports.finish();
+    }
+
+    fn session_running(&self) -> bool {
+        matches!(
+            self.phase,
+            Phase::Connecting | Phase::CertPrompt | Phase::Connected
+        )
+    }
+
+    // ----- starting -----
+
+    fn begin(&mut self) {
+        if let Some(creds) = self.stored_credentials() {
+            self.creds = Some(creds);
+            self.source = CredSource::Stored;
+            self.connect();
+        } else {
+            self.prompt_prefill = (
+                self.settings.username.clone().unwrap_or_default(),
+                self.settings.domain.clone().unwrap_or_default(),
+            );
+            self.open_prompt(None);
+        }
+    }
+
+    fn open_prompt(&mut self, error: Option<&str>) {
+        self.creds = None;
+        self.prompt_error = error.map(str::to_owned);
+        self.prompt_serial = self.prompt_serial.wrapping_add(1);
+        self.phase = Phase::NeedCredentials;
+        self.ports.window(WindowOp::Repaint);
+    }
+
+    /// Stored credentials are used if and only if the connection does not ask for them and
+    /// this is not a public computer.
+    fn stored_credentials(&self) -> Option<Credentials> {
+        if self.settings.prompt_for_credentials || self.public_mode {
+            return None;
+        }
+        let mut keys = vec![SecretKey::Connection(self.connection.id)];
+        if let Some(profile) = self.connection.profile {
+            keys.push(SecretKey::Profile(profile));
+        }
+        for key in keys {
+            match self.secrets.get(&key) {
+                Ok(Some(found)) if !found.username.is_empty() => return Some(found),
+                Ok(_) => {}
+                Err(_) => tracing::warn!("the credential store could not be read"),
+            }
+        }
+        None
+    }
+
+    fn connect(&mut self) {
+        let (Some(client), Some(creds)) = (self.client, self.creds.clone()) else {
+            return;
+        };
+        let config = self.build_config(creds, client);
+        self.last_resize = Some((config.initial_size, config.scale_percent));
+        self.phase = Phase::Connecting;
+        self.session_up = false;
+        self.stage = "";
+        self.security = None;
+        self.rtt = None;
+        self.notice = None;
+        self.resize_available = false;
+        self.smart_sent = None;
+        self.pending_trust = None;
+        self.sync_smart();
+        self.ports.start(config);
+        let title = self.title();
+        self.ports.window(WindowOp::Title(title));
+    }
+
+    fn build_config(&self, credentials: Credentials, client: Client) -> SessionConfig {
+        SessionConfig {
+            host: self.connection.host.clone(),
+            port: self.settings.port,
+            settings: self.settings.clone(),
+            credentials,
+            cert_pin: self.connection.cert_pin.clone(),
+            client_name: client_name_from(&gethostname::gethostname().to_string_lossy()),
+            initial_size: self.desired_size(client),
+            scale_percent: self.scale_percent,
+            keyboard_layout: keymap::keyboard_layout_klid(),
+            wake_ui: self.ports.waker(),
+            require_nla: true,
+            legacy_security: self.settings.legacy_security && self.legacy_confirmed,
+        }
+    }
+
+    fn desired_size(&self, client: Client) -> (u16, u16) {
+        match self.settings.display {
+            DisplayMode::Fixed { width, height } => (width, height),
+            _ => display::remote_size(client.logical, client.scale),
+        }
+    }
+
+    // ----- answers from the user -----
+
+    /// The credential prompt was submitted.
+    pub fn submit_credentials(&mut self, creds: Credentials) {
+        if self.phase != Phase::NeedCredentials {
+            return;
+        }
+        self.creds = Some(creds);
+        self.source = CredSource::Prompted;
+        self.prompt_error = None;
+        self.connect();
+    }
+
+    /// The credential prompt was cancelled: the window closes. The exit code stays 3 when a
+    /// sign-in had failed before.
+    pub fn cancel_prompt(&mut self) {
+        if self.phase == Phase::NeedCredentials {
+            self.phase = Phase::Disconnected;
+            self.ports.window(WindowOp::Close);
+        }
+    }
+
+    /// The certificate dialog was answered.
+    pub fn decide_trust(&mut self, decision: TrustDecision) {
+        if self.phase != Phase::CertPrompt {
+            return;
+        }
+        self.pending_trust = None;
+        self.phase = Phase::Connecting;
+        self.ports.send(SessionCommand::CertDecision(decision));
+    }
+
+    /// The Standard RDP Security warning was answered (`true` = connect anyway).
+    pub fn decide_legacy(&mut self, connect_anyway: bool) {
+        if self.phase != Phase::LegacyPrompt {
+            return;
+        }
+        if connect_anyway {
+            self.legacy_confirmed = true;
+            self.connect();
+        } else {
+            self.phase = Phase::Disconnected;
+            self.ports.window(WindowOp::Close);
+        }
+    }
+
+    /// The "Reconnect" button.
+    pub fn reconnect(&mut self) {
+        if self.phase != Phase::Disconnected {
+            return;
+        }
+        self.legacy_confirmed = false;
+        if self.creds.is_some() {
+            self.connect();
+        } else {
+            self.begin();
+        }
+    }
+
+    /// An answer in the save bar.
+    pub fn on_save_choice(&mut self, choice: SaveChoice) {
+        if !self.save_offer {
+            return;
+        }
+        match choice {
+            SaveChoice::Save => {
+                self.save_offer = false;
+                self.save_credentials();
+            }
+            SaveChoice::NotNow => self.save_offer = false,
+            SaveChoice::NeverForHost => {
+                self.save_offer = false;
+                if let Err(error) = self.store.add_never_save_host(&self.connection.host) {
+                    tracing::warn!(%error, "could not remember the never-save choice");
+                }
+            }
+        }
+    }
+
+    fn save_credentials(&mut self) {
+        let Some(creds) = &self.creds else { return };
+        let key = SecretKey::Connection(self.connection.id);
+        if self.secrets.set(&key, creds).is_err() {
+            tracing::warn!("the credentials could not be saved");
+        }
+    }
+
+    /// A toolbar button.
+    pub fn on_toolbar(&mut self, action: ToolbarAction) {
+        match action {
+            ToolbarAction::CtrlAltDel => self.ports.send(SessionCommand::SendCtrlAltDel),
+            ToolbarAction::ToggleClipboard => self.toggle_clipboard(),
+            ToolbarAction::ToggleFullscreen => self.ports.window(WindowOp::ToggleFullscreen),
+            ToolbarAction::ToggleSmartSizing => {
+                self.smart = !self.effective_smart();
+                self.sync_smart();
+            }
+            ToolbarAction::ScaleUp => self.change_scale(true),
+            ToolbarAction::ScaleDown => self.change_scale(false),
+            ToolbarAction::Disconnect => self.ports.send(SessionCommand::Disconnect),
+            // The overlay opens the details window itself.
+            ToolbarAction::ShowSecurityDetails => {}
+        }
+    }
+
+    fn change_scale(&mut self, up: bool) {
+        if !self.resize_available {
+            return;
+        }
+        self.scale_percent = display::next_scale(self.scale_percent, up);
+        self.send_resize_if_needed();
+    }
+
+    fn toggle_clipboard(&mut self) {
+        self.clipboard_on = !self.clipboard_on;
+        self.ports
+            .send(SessionCommand::SetClipboardEnabled(self.clipboard_on));
+        if self.clipboard_on {
+            // Text copied while sharing was off is announced now: the engine only announces on
+            // a local change (T-021 follow-up; works with the current engine).
+            self.last_clip = None;
+            self.announce_clipboard();
+        }
+    }
+
+    // ----- window state sent out -----
+
+    fn sync_smart(&mut self) {
+        let smart = self.effective_smart();
+        if self.smart_sent != Some(smart) {
+            self.smart_sent = Some(smart);
+            self.ports.window(WindowOp::SmartSizing(smart));
+        }
+    }
+
+    fn send_resize_if_needed(&mut self) {
+        let Some(client) = self.client else { return };
+        if self.phase != Phase::Connected || !self.resize_available {
+            return;
+        }
+        let want = (self.desired_size(client), self.scale_percent);
+        if self.last_resize == Some(want) {
+            return;
+        }
+        self.last_resize = Some(want);
+        self.ports.send(SessionCommand::Resize {
+            width: want.0 .0,
+            height: want.0 .1,
+            scale_percent: want.1,
+        });
+    }
+
+    // ----- clipboard -----
+
+    /// Reads the local clipboard at most every `CLIPBOARD_POLL` while `focused` and sends a
+    /// change to the server.
+    pub fn poll_clipboard(&mut self, now: Instant, focused: bool) {
+        if !focused || !self.wants_clipboard_poll() {
+            return;
+        }
+        if self
+            .last_poll
+            .is_some_and(|at| now.duration_since(at) < CLIPBOARD_POLL)
+        {
+            return;
+        }
+        self.last_poll = Some(now);
+        self.announce_clipboard();
+    }
+
+    /// Sends the local text if it differs from what was sent last.
+    fn announce_clipboard(&mut self) {
+        let Some(text) = self.ports.clipboard_get().filter(|t| !t.is_empty()) else {
+            return;
+        };
+        let hash = hash_text(&text);
+        if self.last_clip == Some(hash) {
+            return;
+        }
+        self.last_clip = Some(hash);
+        self.ports.send(SessionCommand::ClipboardLocalText(text));
+    }
+
+    // ----- events from the engine -----
+
+    /// Handles every waiting event of the engine.
+    pub fn pump(&mut self) {
+        for _ in 0..PUMP_LIMIT {
+            let Some(event) = self.ports.try_event() else {
+                return;
+            };
+            self.on_event(event);
+        }
+        self.ports.window(WindowOp::Repaint);
+    }
+
+    /// Handles one engine event.
+    pub fn on_event(&mut self, event: SessionEvent) {
+        match event {
+            SessionEvent::Stage(stage) => self.stage = stage,
+            SessionEvent::TrustRequired { cert, old_pin } => {
+                self.pending_trust = Some((cert, old_pin));
+                self.phase = Phase::CertPrompt;
+                self.ports.window(WindowOp::Repaint);
+            }
+            SessionEvent::CertificatePinned(pin) => {
+                // Used at once for a reconnect; written to the store after the connect.
+                self.connection.cert_pin = Some(pin.clone());
+                self.pending_pin = Some(pin);
+            }
+            SessionEvent::Connected {
+                security,
+                width,
+                height,
+            } => self.on_connected(security, (width, height)),
+            SessionEvent::FrameUpdated { dirty } => self.ports.window(WindowOp::Dirty(dirty)),
+            SessionEvent::Resized { width, height } => {
+                self.ports.window(WindowOp::RemoteSize(width, height));
+            }
+            SessionEvent::ResizeAvailable => {
+                self.resize_available = true;
+                self.sync_smart();
+                self.send_resize_if_needed();
+            }
+            SessionEvent::PointerShape {
+                width,
+                height,
+                hotspot,
+                rgba,
+            } => self.ports.window(WindowOp::Cursor {
+                width,
+                height,
+                hotspot,
+                rgba,
+            }),
+            SessionEvent::PointerHidden => self.ports.window(WindowOp::HideCursor),
+            SessionEvent::PointerDefault => self.ports.window(WindowOp::DefaultCursor),
+            SessionEvent::RemoteClipboardText(text) => self.on_remote_text(text),
+            SessionEvent::Rtt(rtt) => self.rtt = Some(rtt),
+            SessionEvent::Disconnected(reason) => self.on_disconnected(reason),
+        }
+    }
+
+    fn on_remote_text(&mut self, text: String) {
+        if !self.clipboard_on {
+            return;
+        }
+        // What we put there must not travel back as a "local change".
+        self.last_clip = Some(hash_text(&text));
+        self.ports.clipboard_set(text);
+    }
+
+    fn on_connected(&mut self, security: SecurityInfo, size: (u16, u16)) {
+        tracing::info!("session connected");
+        self.phase = Phase::Connected;
+        self.session_up = true;
+        self.exit = 0;
+        self.security = Some(security);
+        self.last_clip = None;
+        self.last_poll = None;
+        self.notice = None;
+        self.pending_trust = None;
+        self.ports.window(WindowOp::RemoteSize(size.0, size.1));
+        self.sync_smart();
+        self.persist_after_connect();
+        self.save_offer = self.should_offer_save();
+        let title = self.title();
+        self.ports.window(WindowOp::Title(title));
+    }
+
+    fn should_offer_save(&self) -> bool {
+        if self.public_mode || self.source != CredSource::Prompted || self.creds.is_none() {
+            return false;
+        }
+        let host = &self.connection.host;
+        !self
+            .store
+            .state()
+            .never_save_hosts
+            .iter()
+            .any(|h| h.eq_ignore_ascii_case(host))
+    }
+
+    /// Saves a new host, applies the certificate pin and records the connect, in that order:
+    /// the pin needs the connection to exist.
+    fn persist_after_connect(&mut self) {
+        if self.public_mode {
+            self.pending_pin = None;
+            return;
+        }
+        let id = self.connection.id;
+        if self.store.get(id).is_none() {
+            if let Err(error) = self.store.upsert_connection(self.connection.clone()) {
+                tracing::warn!(%error, "could not save the connection");
+            }
+        }
+        if let Some(pin) = self.pending_pin.take() {
+            if let Err(error) = self.store.set_cert_pin(id, Some(pin)) {
+                tracing::warn!(%error, "could not store the certificate pin");
+            }
+        }
+        self.record(ConnectResult::Connected);
+    }
+
+    fn record(&mut self, result: ConnectResult) {
+        if self.public_mode {
+            return;
+        }
+        let known = self.store.get(self.connection.id).is_some();
+        let entry = RecentEntry {
+            connection_id: known.then_some(self.connection.id),
+            host: self.connection.host.clone(),
+            port: self.settings.port,
+            at: chrono::Utc::now(),
+            result,
+        };
+        if let Err(error) = self.store.record_recent(entry) {
+            tracing::warn!(%error, "could not record the connection");
+        }
+    }
+
+    fn on_disconnected(&mut self, reason: DisconnectReason) {
+        tracing::info!(reason = reason_name(&reason), "session ended");
+        let was_up = self.session_up;
+        self.session_up = false;
+        self.security = None;
+        self.rtt = None;
+        self.save_offer = false;
+        self.pending_trust = None;
+        self.tracker.clear();
+        self.exit = exit_code(&reason, was_up);
+        match &reason {
+            DisconnectReason::AuthFailed(_) => {
+                self.record(ConnectResult::AuthFailed);
+                self.reprompt();
+            }
+            DisconnectReason::LegacySecurityRequired if self.settings.legacy_security => {
+                self.phase = Phase::LegacyPrompt;
+                self.ports.window(WindowOp::Repaint);
+            }
+            DisconnectReason::CertRejected => {
+                self.record(ConnectResult::CertRejected);
+                self.finish_session(&reason);
+            }
+            DisconnectReason::User | DisconnectReason::Logoff => self.finish_session(&reason),
+            _ => {
+                if !was_up {
+                    self.record(ConnectResult::NetworkError);
+                }
+                self.finish_session(&reason);
+            }
+        }
+    }
+
+    /// Shows the prompt again after a rejected sign-in.
+    fn reprompt(&mut self) {
+        let stored = self.source == CredSource::Stored;
+        if let Some(creds) = &self.creds {
+            self.prompt_prefill = (
+                creds.username.clone(),
+                creds.domain.clone().unwrap_or_default(),
+            );
+        }
+        let text = if stored {
+            SAVED_REJECTED
+        } else {
+            TYPED_REJECTED
+        };
+        self.open_prompt(Some(text));
+        // What is typed next replaces the stored password: offer to save it on success.
+        self.source = CredSource::Prompted;
+    }
+
+    fn finish_session(&mut self, reason: &DisconnectReason) {
+        self.phase = Phase::Disconnected;
+        match describe(reason) {
+            Some(text) => {
+                self.notice = Some(Notice {
+                    text,
+                    can_reconnect: !matches!(reason, DisconnectReason::LegacySecurityRequired),
+                });
+                let title = self.title();
+                self.ports.window(WindowOp::Title(title));
+                self.ports.window(WindowOp::Repaint);
+            }
+            None => self.ports.window(WindowOp::Close),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session::testing::FakeSession;
+    use ferrolink_core::store::StorePaths;
+    use ferrolink_secrets::MemoryStore;
+    use ferrolink_session::api::SessionCommand as Cmd;
+    use ferrolink_transport::TlsInfo;
+    use secrecy::SecretString;
+
+    #[derive(Default, Clone, Copy)]
+    struct Opts {
+        prompt_flag: bool,
+        public: bool,
+        stored: bool,
+        saved: bool,
+        never_save: bool,
+    }
+
+    struct Rig {
+        ctrl: Controller,
+        fake: FakeSession,
+        secrets: Arc<MemoryStore>,
+        id: uuid::Uuid,
+        _dir: tempfile::TempDir,
+    }
+
+    fn creds(user: &str, password: &str) -> Credentials {
+        Credentials::from_input(user, None, SecretString::from(password.to_owned()))
+    }
+
+    fn rig(o: Opts) -> Rig {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut store = Store::open(StorePaths::in_dir(dir.path())).expect("store");
+        let connection = Connection::new("srv01.lan");
+        let id = connection.id;
+        if o.saved {
+            store.upsert_connection(connection.clone()).expect("upsert");
+        }
+        if o.never_save {
+            store.add_never_save_host("srv01.lan").expect("never");
+        }
+        let mut settings = ResolvedSettings::microsoft_rdp_direct();
+        settings.prompt_for_credentials = o.prompt_flag;
+        settings.username = Some("prefilled".to_owned());
+        let secrets = Arc::new(MemoryStore::default());
+        if o.stored {
+            secrets
+                .set(&SecretKey::Connection(id), &creds("alice", "stored"))
+                .expect("set");
+        }
+        let fake = FakeSession::default();
+        let deps = SessionWindowDeps {
+            store,
+            secrets: secrets.clone(),
+            connection,
+            settings,
+            public_mode: o.public,
+            start_fullscreen: false,
+        };
+        let mut ctrl = Controller::new(deps, Box::new(fake.clone()));
+        ctrl.on_resize((1280, 720), 1.0);
+        Rig {
+            ctrl,
+            fake,
+            secrets,
+            id,
+            _dir: dir,
+        }
+    }
+
+    fn connected() -> SessionEvent {
+        SessionEvent::Connected {
+            security: SecurityInfo {
+                tls: TlsInfo::default(),
+                nla: true,
+                auth: "NTLM".to_owned(),
+                legacy: None,
+            },
+            width: 1280,
+            height: 720,
+        }
+    }
+
+    fn pin() -> CertPin {
+        CertPin {
+            sha256_hex: "ab".repeat(32),
+            subject: "CN=srv01".to_owned(),
+            first_seen: chrono::Utc::now(),
+        }
+    }
+
+    fn cert() -> PresentedCert {
+        PresentedCert {
+            der: vec![1, 2, 3],
+            sha256_hex: "ab".repeat(32),
+            subject: "CN=srv01".to_owned(),
+            issuer: "CN=srv01".to_owned(),
+            not_after: "2030-01-01".to_owned(),
+            chain_valid: false,
+        }
+    }
+
+    impl Rig {
+        fn event(&mut self, event: SessionEvent) {
+            self.fake.push(event);
+            self.ctrl.pump();
+        }
+
+        /// Prompt, submit typed credentials, connect.
+        fn connect_typed(&mut self) {
+            self.ctrl.submit_credentials(creds("bob", "typed"));
+            self.event(connected());
+        }
+    }
+
+    #[test]
+    fn prompt_when_no_stored_creds() {
+        let r = rig(Opts::default());
+        assert_eq!(r.ctrl.phase(), Phase::NeedCredentials);
+        assert_eq!(r.fake.started(), 0);
+        assert_eq!(r.ctrl.prompt_prefill().0, "prefilled");
+    }
+
+    #[test]
+    fn prompt_flag_forces_prompt() {
+        let r = rig(Opts {
+            prompt_flag: true,
+            stored: true,
+            ..Opts::default()
+        });
+        assert_eq!(r.ctrl.phase(), Phase::NeedCredentials);
+        assert_eq!(r.fake.started(), 0);
+    }
+
+    #[test]
+    fn stored_creds_used_without_prompt() {
+        let r = rig(Opts {
+            stored: true,
+            ..Opts::default()
+        });
+        assert_eq!(r.ctrl.phase(), Phase::Connecting);
+        assert_eq!(r.fake.started(), 1);
+        let ok = r.fake.with_last_config(|c| {
+            c.credentials.username == "alice"
+                && c.require_nla
+                && !c.legacy_security
+                && c.host == "srv01.lan"
+                && c.initial_size == (1280, 720)
+                && c.client_name.chars().count() <= 15
+        });
+        assert_eq!(ok, Some(true));
+    }
+
+    #[test]
+    fn save_bar_after_success_only() {
+        let mut r = rig(Opts::default());
+        r.ctrl.submit_credentials(creds("bob", "typed"));
+        assert!(!r.ctrl.save_offer());
+        r.event(SessionEvent::Stage("tcp"));
+        assert!(!r.ctrl.save_offer());
+        r.event(connected());
+        assert!(r.ctrl.save_offer());
+        r.ctrl.on_save_choice(SaveChoice::Save);
+        assert!(!r.ctrl.save_offer());
+        let saved = r.secrets.get(&SecretKey::Connection(r.id)).expect("get");
+        assert_eq!(saved.map(|c| c.username), Some("bob".to_owned()));
+    }
+
+    #[test]
+    fn never_save_respected() {
+        let mut r = rig(Opts {
+            never_save: true,
+            ..Opts::default()
+        });
+        r.connect_typed();
+        assert!(!r.ctrl.save_offer());
+
+        let mut r = rig(Opts::default());
+        r.connect_typed();
+        assert!(r.ctrl.save_offer());
+        r.ctrl.on_save_choice(SaveChoice::NeverForHost);
+        assert!(r
+            .ctrl
+            .store()
+            .state()
+            .never_save_hosts
+            .iter()
+            .any(|h| h == "srv01.lan"));
+    }
+
+    #[test]
+    fn public_mode_persists_nothing() {
+        let mut r = rig(Opts {
+            public: true,
+            stored: true,
+            ..Opts::default()
+        });
+        // Stored credentials are ignored on a public computer.
+        assert_eq!(r.ctrl.phase(), Phase::NeedCredentials);
+        r.ctrl.submit_credentials(creds("bob", "typed"));
+        r.event(SessionEvent::CertificatePinned(pin()));
+        r.event(connected());
+        assert!(!r.ctrl.save_offer());
+        assert!(r.ctrl.store().connections().is_empty());
+        assert!(r.ctrl.store().state().recents.is_empty());
+        let stored = r.secrets.get(&SecretKey::Connection(r.id)).expect("get");
+        assert_eq!(stored.map(|c| c.username), Some("alice".to_owned()));
+        assert!(r.ctrl.store().get(r.id).is_none());
+    }
+
+    #[test]
+    fn auth_failed_with_stored_creds_reprompts() {
+        let mut r = rig(Opts {
+            stored: true,
+            ..Opts::default()
+        });
+        r.event(SessionEvent::Disconnected(DisconnectReason::AuthFailed(
+            String::new(),
+        )));
+        assert_eq!(r.ctrl.phase(), Phase::NeedCredentials);
+        assert_eq!(r.ctrl.prompt_error(), Some(SAVED_REJECTED));
+        assert_eq!(r.ctrl.prompt_prefill().0, "alice");
+        assert_eq!(r.ctrl.exit_code(), 3);
+        assert_eq!(r.fake.started(), 1);
+        // The new password connects, and the save bar offers to replace the stored one.
+        r.ctrl.submit_credentials(creds("alice", "new"));
+        assert_eq!(r.fake.started(), 2);
+        r.event(connected());
+        assert!(r.ctrl.save_offer());
+        assert_eq!(r.ctrl.exit_code(), 0);
+    }
+
+    #[test]
+    fn exit_codes_by_reason() {
+        let cases = [
+            (DisconnectReason::User, true, 0),
+            (DisconnectReason::Logoff, true, 0),
+            (DisconnectReason::ServerClosed(String::new()), true, 0),
+            (DisconnectReason::ServerClosed(String::new()), false, 4),
+            (DisconnectReason::AuthFailed(String::new()), false, 3),
+            (DisconnectReason::Network(String::new()), false, 4),
+            (DisconnectReason::Protocol(String::new()), true, 4),
+            (DisconnectReason::PqRequired, false, 4),
+            (DisconnectReason::LegacySecurityRequired, false, 4),
+            (DisconnectReason::CertRejected, false, 6),
+        ];
+        for (reason, up, code) in &cases {
+            assert_eq!(exit_code(reason, *up), *code, "{reason:?}");
+        }
+        // Through the controller: a refused connection, and a rejected certificate.
+        let mut r = rig(Opts::default());
+        r.ctrl.submit_credentials(creds("bob", "typed"));
+        r.event(SessionEvent::Disconnected(DisconnectReason::Network(
+            String::new(),
+        )));
+        assert_eq!(r.ctrl.exit_code(), 4);
+        assert_eq!(r.ctrl.phase(), Phase::Disconnected);
+        assert!(r.ctrl.notice().is_some_and(|n| n.can_reconnect));
+        let mut r = rig(Opts::default());
+        r.ctrl.submit_credentials(creds("bob", "typed"));
+        r.event(SessionEvent::Disconnected(DisconnectReason::CertRejected));
+        assert_eq!(r.ctrl.exit_code(), 6);
+        assert!(r.fake.take_ops().contains(&WindowOp::Close));
+    }
+
+    #[test]
+    fn unsaved_host_saved_after_connect() {
+        let mut r = rig(Opts::default());
+        r.ctrl.submit_credentials(creds("bob", "typed"));
+        assert!(r.ctrl.store().get(r.id).is_none());
+        r.event(connected());
+        let saved = r.ctrl.store().get(r.id);
+        assert_eq!(saved.map(|c| c.host.as_str()), Some("srv01.lan"));
+        let recents = &r.ctrl.store().state().recents;
+        assert_eq!(recents.len(), 1);
+        assert_eq!(recents[0].result, ConnectResult::Connected);
+        assert_eq!(recents[0].connection_id, Some(r.id));
+    }
+
+    #[test]
+    fn pin_applied_after_upsert() {
+        let mut r = rig(Opts::default());
+        r.ctrl.submit_credentials(creds("bob", "typed"));
+        let new_pin = pin();
+        r.event(SessionEvent::CertificatePinned(new_pin.clone()));
+        // Not stored before the connect succeeded.
+        assert!(r.ctrl.store().get(r.id).is_none());
+        r.event(connected());
+        let stored = r.ctrl.store().get(r.id).and_then(|c| c.cert_pin.clone());
+        assert_eq!(stored, Some(new_pin));
+    }
+
+    #[test]
+    fn trust_required_sends_decision() {
+        let mut r = rig(Opts {
+            stored: true,
+            ..Opts::default()
+        });
+        r.event(SessionEvent::TrustRequired {
+            cert: cert(),
+            old_pin: Some(pin()),
+        });
+        assert_eq!(r.ctrl.phase(), Phase::CertPrompt);
+        assert!(r.ctrl.trust_request().is_some_and(|(_, old)| old.is_some()));
+        r.ctrl.decide_trust(TrustDecision::TrustAndPin);
+        let commands = r.fake.take_commands();
+        assert_eq!(commands.len(), 1);
+        assert!(matches!(
+            commands[0],
+            Cmd::CertDecision(TrustDecision::TrustAndPin)
+        ));
+        assert_eq!(r.ctrl.phase(), Phase::Connecting);
+    }
+
+    #[test]
+    fn held_keys_are_released_when_egui_takes_the_keyboard() {
+        let mut r = rig(Opts::default());
+        r.connect_typed();
+        r.fake.take_commands();
+        r.ctrl.release_held();
+        assert!(r.fake.take_commands().is_empty());
+        r.ctrl.on_input(vec![InputEvent::Key {
+            scancode: 0x1E,
+            extended: false,
+            down: true,
+        }]);
+        r.ctrl.release_held();
+        let commands = r.fake.take_commands();
+        assert_eq!(commands.len(), 2);
+        assert!(matches!(&commands[1], Cmd::Input(e) if e == &[InputEvent::ReleaseAllKeys]));
+        // Released keys are not released twice.
+        r.ctrl.release_held();
+        assert!(r.fake.take_commands().is_empty());
+    }
+
+    #[test]
+    fn press_tracker_follows_presses_and_releases() {
+        let mut t = PressTracker::default();
+        let key = |down| InputEvent::Key {
+            scancode: 0x1E,
+            extended: false,
+            down,
+        };
+        t.track(&[key(true)]);
+        assert!(t.any());
+        t.track(&[key(false)]);
+        assert!(!t.any());
+        t.track(&[key(true), InputEvent::ReleaseAllKeys]);
+        assert!(!t.any());
+    }
+
+    #[test]
+    fn reenabling_the_clipboard_announces_the_local_text() {
+        let mut r = rig(Opts::default());
+        r.connect_typed();
+        r.fake.set_clipboard(Some("hello"));
+        r.fake.take_commands();
+        r.ctrl.on_toolbar(ToolbarAction::ToggleClipboard);
+        r.ctrl.on_toolbar(ToolbarAction::ToggleClipboard);
+        let commands = r.fake.take_commands();
+        assert!(matches!(commands[0], Cmd::SetClipboardEnabled(false)));
+        assert!(matches!(commands[1], Cmd::SetClipboardEnabled(true)));
+        assert!(matches!(&commands[2], Cmd::ClipboardLocalText(t) if t == "hello"));
+        // Polling does not send the same text again, and rate-limits itself.
+        let now = Instant::now();
+        r.ctrl.poll_clipboard(now, true);
+        assert!(r.fake.take_commands().is_empty());
+        r.fake.set_clipboard(Some("changed"));
+        r.ctrl
+            .poll_clipboard(now + Duration::from_millis(100), true);
+        r.ctrl
+            .poll_clipboard(now + Duration::from_millis(600), true);
+        let commands = r.fake.take_commands();
+        assert_eq!(commands.len(), 1);
+        assert!(matches!(&commands[0], Cmd::ClipboardLocalText(t) if t == "changed"));
+    }
+
+    #[test]
+    fn names_and_titles() {
+        assert_eq!(
+            client_name_from("a-very-long-host-name.local"),
+            "a-very-long-hos"
+        );
+        assert_eq!(client_name_from(""), "FerroLink");
+        assert_eq!(window_title("srv", false), "srv \u{2014} FerroLink");
+        assert_eq!(window_title("srv", true), "srv \u{2014} FerroLink (admin)");
+    }
+}
