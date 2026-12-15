@@ -395,21 +395,22 @@ async fn standard_security_only_server_ends_with_legacy_security_required() {
 
 /// Needs the xrdp container from `docs/testing/lab.md`:
 /// `FERROLINK_XRDP_HOST`, `FERROLINK_XRDP_PORT`, `FERROLINK_XRDP_USER`, `FERROLINK_XRDP_PASSWORD`.
+/// Skips (passes with a message) when one of them is missing.
 #[tokio::test]
 #[ignore = "needs lab server"]
 async fn connect_xrdp() {
-    let var = |name: &str| std::env::var(name).unwrap_or_else(|_| panic!("{name} is not set"));
-    let mut cfg = config(
-        var("FERROLINK_XRDP_PORT").parse().expect("port"),
-        None,
-        false,
-    );
-    cfg.host = var("FERROLINK_XRDP_HOST");
-    cfg.credentials = Credentials::from_input(
-        &var("FERROLINK_XRDP_USER"),
-        None,
-        SecretString::from(var("FERROLINK_XRDP_PASSWORD")),
-    );
+    let (Ok(host), Ok(port), Ok(user), Ok(password)) = (
+        std::env::var("FERROLINK_XRDP_HOST"),
+        std::env::var("FERROLINK_XRDP_PORT"),
+        std::env::var("FERROLINK_XRDP_USER"),
+        std::env::var("FERROLINK_XRDP_PASSWORD"),
+    ) else {
+        eprintln!("skipped: FERROLINK_XRDP_HOST, _PORT, _USER and _PASSWORD must be set");
+        return;
+    };
+    let mut cfg = config(port.parse().expect("port"), None, false);
+    cfg.host = host;
+    cfg.credentials = Credentials::from_input(&user, None, SecretString::from(password));
     // xrdp has no NLA: it speaks TLS only.
     cfg.require_nla = false;
     let handle = start(cfg);
