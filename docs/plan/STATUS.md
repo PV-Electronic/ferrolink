@@ -20,10 +20,10 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | T-016 | Transport: TCP, TLS, pinning | M2 | spike (Sonnet) | T-001 S1 C-0 | merged | task/T-016-transport | follow-up: tests for wrong host name, PeerIncompatible mapping, TLS 1.3-only under Require; owner decided 2026-12-14: warn when a pinned certificate changes, even if trusted |
 | T-017 | UI theme and widgets | M1a | Haiku | T-001 | merged | task/T-017-ui-theme | manual: run the gallery on macOS and Linux |
 | T-034 | UI platform conventions | M1b | spike (Sonnet) | T-017 | merged | task/T-034-ui-platform | manual: look on Windows and Linux, VoiceOver and Narrator |
-| T-018 | Display math | M1a | Haiku | T-001 | todo | | |
-| T-019 | Keyboard scancode table | M1b | Haiku | T-001 S1 | todo | | |
-| T-020 | Session: connect + active stage | M2 | spike (Sonnet) | T-001 T-016 S1 C-0 T-035 | todo | | |
-| T-022 | Session window shell | M2 | spike (Sonnet) | T-001 T-018 T-019 S1 C-0 T-034 | todo | | |
+| T-018 | Display math | M1a | Haiku | T-001 | merged | task/T-018-display-math | review PASS (2 minor: tie case in default_scale_rounding test, comment on casts) |
+| T-019 | Keyboard scancode table | M1b | Haiku | T-001 S1 | merged | task/T-019-keymap | review PASS (2 minor, informational); manual: ISO macOS Backquote/IntlBackslash check during T-022 |
+| T-020 | Session: connect + active stage | M2 | spike (Sonnet) | T-001 T-016 S1 C-0 T-035 | in-progress | task/T-020-session-engine | |
+| T-022 | Session window shell | M2 | spike (Sonnet) | T-001 T-018 T-019 S1 C-0 T-034 | in-progress | task/T-022-session-window | |
 | T-024 | Launcher (easy mode) | M2 | Haiku | T-001 T-010 T-011 T-012 T-017 T-025 C-0 T-034 | merged | task/T-024-launcher | review PASS (4 minor: toast on reload failure, more shortcut tests, -- guard for file args, footer hints); manual: hand-off steps 1-19 |
 | T-025 | Connection form + defaults | M2 | Haiku | T-001 T-010 T-017 S1 T-034 T-035 | merged | task/T-025-connection-form | review PASS after 1 fix round; manual: hand-off steps 1-11 once T-024 opens the form; follow-up V-035: label drop-downs |
 | T-026 | Binary: dispatch, logging, exit codes | M2 | Haiku | T-001 T-010 T-011 T-013 T-014 T-015 C-0 | merged | task/T-026-binary | review PASS after 1 fix round (/public writes no log, panic exits 1, pin test); manual: hand-off steps |
