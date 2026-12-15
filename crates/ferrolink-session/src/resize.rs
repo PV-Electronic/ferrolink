@@ -1,8 +1,5 @@
 //! Owned by T-021 (stubs from T-020): display control resize.
 
-// T-020 calls the hooks from `engine.rs` and then removes this attribute.
-#![expect(dead_code, reason = "C8b hook stub without a call site yet")]
-
 use tokio::time::Instant;
 
 /// Decides when a display control request goes out (debounce and retry).

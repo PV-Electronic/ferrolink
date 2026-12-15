@@ -161,6 +161,7 @@ impl SessionKeys {
     }
 
     /// The server's view of the same session; the tests and the fuzz harness play the server.
+    #[cfg(any(test, feature = "fuzzing"))]
     pub(crate) fn server_role(
         strength: Strength,
         client_random: &[u8; 32],

@@ -127,8 +127,9 @@ impl Info {
     }
 }
 
-/// Drives the filter with arbitrary bytes. For the fuzz target and the tests: it must never
-/// panic, whatever `data` holds.
+/// Drives the filter with arbitrary bytes. For the fuzz target (feature `fuzzing`): it must
+/// never panic, whatever `data` holds. Not part of the product build.
+#[cfg(feature = "fuzzing")]
 #[doc(hidden)]
 pub fn fuzz_frames(data: &[u8]) {
     filter::fuzz(data);
