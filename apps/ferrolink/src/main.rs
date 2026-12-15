@@ -32,11 +32,12 @@ fn guard_panics<F: FnOnce() -> i32 + std::panic::UnwindSafe>(f: F) -> i32 {
 fn run() -> i32 {
     panic::install();
     let env_level = std::env::var("FERROLINK_LOG").ok();
-    let request = match ferrolink_cli::parse(std::env::args_os().skip(1)) {
+    let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+    let request = match ferrolink_cli::parse(args.iter().cloned()) {
         Ok(request) => request,
         Err(err) => {
             let _log = logging::start(
-                &logging::logs_dirs(None, false),
+                &logging::logs_dirs(config_from_args(&args).as_deref(), false),
                 None,
                 env_level.as_deref(),
                 "",
@@ -108,6 +109,32 @@ fn run() -> i32 {
     dispatch::run(request.mode, store)
 }
 
+/// The `--config <dir>` (or `--config=<dir>`) value in the raw arguments, for the parse-error
+/// branch where the parser has not returned a request. Same name matching as the parser.
+fn config_from_args(args: &[std::ffi::OsString]) -> Option<std::path::PathBuf> {
+    let mut rest = args.iter();
+    while let Some(arg) = rest.next() {
+        let Some(text) = arg.to_str() else {
+            continue;
+        };
+        let Some(body) = text.strip_prefix("--") else {
+            continue;
+        };
+        let (name, inline) = match body.split_once('=') {
+            Some((name, value)) => (name, Some(value)),
+            None => (body, None),
+        };
+        if !name.eq_ignore_ascii_case("config") {
+            continue;
+        }
+        return match inline {
+            Some(value) => Some(std::path::PathBuf::from(value)),
+            None => rest.next().map(std::path::PathBuf::from),
+        };
+    }
+    None
+}
+
 /// The name of a mode, for the debug log.
 fn mode_name(mode: &LaunchMode) -> &'static str {
     match mode {
@@ -136,7 +163,27 @@ fn open_store(
 
 #[cfg(test)]
 mod tests {
-    use super::guard_panics;
+    use super::{config_from_args, guard_panics};
+    use std::ffi::OsString;
+    use std::path::PathBuf;
+
+    fn args(list: &[&str]) -> Vec<OsString> {
+        list.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn config_is_read_from_raw_arguments() {
+        assert_eq!(
+            config_from_args(&args(&["/bogus", "--config", "/tmp/cfg"])),
+            Some(PathBuf::from("/tmp/cfg"))
+        );
+        assert_eq!(
+            config_from_args(&args(&["--CONFIG=/tmp/inline"])),
+            Some(PathBuf::from("/tmp/inline"))
+        );
+        assert_eq!(config_from_args(&args(&["/bogus"])), None);
+        assert_eq!(config_from_args(&args(&["--config"])), None);
+    }
 
     #[test]
     fn panic_maps_to_exit_1() {
