@@ -11,6 +11,10 @@ publish.workspace = true
 [lints]
 workspace = true
 
+[features]
+# Compiles the fuzz harness (`rdpsec::fuzz_frames`). Only the fuzz crate turns it on.
+fuzzing = []
+
 [dependencies]
 ferrolink-core.workspace = true
 ferrolink-secrets.workspace = true

@@ -64,14 +64,7 @@ where
     let handle = LegacyHandle {
         shared: Arc::clone(&shared),
     };
-    let pump = tokio::spawn(async move {
-        let result = pump(socket, inner, &shared).await;
-        if let Err(error) = &result {
-            tracing::warn!(%error, "legacy security layer closed the connection");
-            *shared.failure.lock() = Some(error.clone());
-        }
-        result
-    });
+    let pump = tokio::spawn(async move { pump(socket, inner, &shared).await });
     Wrapped {
         stream,
         handle,
@@ -79,23 +72,36 @@ where
     }
 }
 
+/// Runs both directions. The reason for a failure is stored in `shared` BEFORE the pipe towards
+/// IronRDP closes: IronRDP sees the end of the stream and then asks `LegacyHandle::failure`, so
+/// the answer must already be there. The pipe halves therefore live in this function until the
+/// reason is recorded.
 async fn pump<S>(socket: S, inner: DuplexStream, shared: &Shared) -> Result<(), Error>
 where
     S: AsyncRead + AsyncWrite + Send + 'static,
 {
-    let (server_read, server_write) = tokio::io::split(socket);
-    let (client_read, client_write) = tokio::io::split(inner);
-    let up = copy(client_read, server_write, |frame| {
-        shared.filter.lock().client_frame(frame)
-    });
-    let down = copy(server_read, client_write, |frame| {
-        shared.filter.lock().server_frame(frame)
-    });
-    // Both futures are polled concurrently, so a blocked write cannot stall the other way.
-    tokio::select! {
-        result = up => result,
-        result = down => result,
+    let (mut server_read, mut server_write) = tokio::io::split(socket);
+    let (mut client_read, mut client_write) = tokio::io::split(inner);
+    let result = {
+        let up = copy(&mut client_read, &mut server_write, |frame| {
+            shared.filter.lock().client_frame(frame)
+        });
+        let down = copy(&mut server_read, &mut client_write, |frame| {
+            shared.filter.lock().server_frame(frame)
+        });
+        // Both futures are polled concurrently, so a blocked write cannot stall the other way.
+        tokio::select! {
+            result = up => result,
+            result = down => result,
+        }
+    };
+    if let Err(error) = &result {
+        tracing::warn!(%error, "legacy security layer closed the connection");
+        *shared.failure.lock() = Some(error.clone());
     }
+    // The halves are dropped here, after the reason is stored.
+    drop((client_read, client_write, server_read, server_write));
+    result
 }
 
 /// Moves whole frames from `from` to `to`, passing each through `transform`.
@@ -157,6 +163,20 @@ mod tests {
             .expect("write");
         drop(server);
         assert_eq!(failure_of(wrapped).await, Some(Error::Truncated));
+    }
+
+    #[tokio::test]
+    async fn the_reason_is_set_before_the_stream_ends() {
+        let (mut server, client) = duplex(1024);
+        let mut wrapped = wrap(client, Options::default());
+        server.write_all(&[0x07, 0x10, 0, 0]).await.expect("write");
+        // IronRDP's read ends; the reason must be there at once, without joining the pump.
+        let mut rest = Vec::new();
+        wrapped.stream.read_to_end(&mut rest).await.expect("eof");
+        assert_eq!(
+            wrapped.handle.failure(),
+            Some(Error::Malformed("frame header"))
+        );
     }
 
     #[tokio::test]

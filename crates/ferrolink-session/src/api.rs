@@ -234,9 +234,48 @@ pub struct SessionHandle {
     pub framebuffer: Arc<parking_lot::Mutex<Framebuffer>>,
 }
 
-/// Spawns the session task on `rt`. Never blocks.
-pub fn spawn_session(_cfg: SessionConfig, _rt: &tokio::runtime::Handle) -> SessionHandle {
-    todo!()
+/// Starts the session and returns at once. Never blocks.
+///
+/// The session runs on its own thread with a current-thread Tokio runtime, not on `rt`: the
+/// futures of IronRDP's connector and framed reader hold references across `.await` points
+/// behind a GAT, and rustc 1.100 cannot prove them `Send` ("implementation of `Send` is not
+/// general enough"), so they cannot be spawned with `Handle::spawn`. IronRDP's own client does
+/// the same. `rt` is therefore unused; the parameter stays for the contract.
+pub fn spawn_session(cfg: SessionConfig, _rt: &tokio::runtime::Handle) -> SessionHandle {
+    let (commands, command_rx) = tokio::sync::mpsc::unbounded_channel();
+    let (event_tx, events) = crossbeam_channel::unbounded();
+    let framebuffer = Arc::new(parking_lot::Mutex::new(Framebuffer::new(
+        cfg.initial_size.0,
+        cfg.initial_size.1,
+    )));
+    let out = crate::engine::Emitter::new(event_tx, Arc::clone(&cfg.wake_ui));
+    let task_out = out.clone();
+    let task_fb = Arc::clone(&framebuffer);
+    let started = std::thread::Builder::new()
+        .name("ferrolink-session".to_owned())
+        .spawn(move || {
+            match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => {
+                    runtime.block_on(crate::engine::run(cfg, command_rx, task_out, task_fb))
+                }
+                Err(error) => task_out.emit(SessionEvent::Disconnected(DisconnectReason::Network(
+                    format!("cannot start the session runtime: {error}"),
+                ))),
+            }
+        });
+    if let Err(error) = started {
+        out.emit(SessionEvent::Disconnected(DisconnectReason::Network(
+            format!("cannot start the session thread: {error}"),
+        )));
+    }
+    SessionHandle {
+        commands,
+        events,
+        framebuffer,
+    }
 }
 
 #[cfg(test)]
