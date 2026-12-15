@@ -14,10 +14,13 @@ ci = []
 installers = []
 unix-archive = ".tar.gz"
 windows-archive = ".zip"
-# Every archive carries LICENSE (added by cargo-dist from the workspace root) and the notices file.
+# Every archive carries LICENSE (added by cargo-dist from the workspace root), the notices file
+# and the full third-party licence texts. Regenerate the latter with
+# `python3 scripts/gen-third-party-licenses.py` whenever Cargo.lock changes.
 # Paths are relative to the workspace root.
 include = [
     "THIRD-PARTY-NOTICES.md",
+    "packaging/licenses/THIRD-PARTY-LICENSES.txt",
     "packaging/linux/ferrolink.desktop",
     "packaging/linux/ferrolink-mime.xml",
     "packaging/windows/register-rdp.ps1",

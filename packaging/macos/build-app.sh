@@ -6,7 +6,7 @@
 # The bundle is signed ad hoc (`codesign -s -`), which is not a developer signature: Gatekeeper
 # still blocks the first start. Developer ID signing and notarisation are task V-040.
 # The zip holds one folder, FerroLink-<version>-<target>/, with FerroLink.app, LICENSE and
-# THIRD-PARTY-NOTICES.md beside it.
+# THIRD-PARTY-NOTICES.md and THIRD-PARTY-LICENSES.txt beside it.
 set -euo pipefail
 
 if [ "$#" -ne 4 ]; then
@@ -21,8 +21,9 @@ out_dir="$4"
 
 repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 plist_template="$repo_root/packaging/macos/Info.plist"
+licenses="$repo_root/packaging/licenses/THIRD-PARTY-LICENSES.txt"
 
-for required in "$binary" "$plist_template" "$repo_root/LICENSE" "$repo_root/THIRD-PARTY-NOTICES.md"; do
+for required in "$binary" "$plist_template" "$repo_root/LICENSE" "$repo_root/THIRD-PARTY-NOTICES.md" "$licenses"; do
     if [ ! -f "$required" ]; then
         echo "missing file: $required" >&2
         exit 1
@@ -44,7 +45,7 @@ plutil -replace CFBundleShortVersionString -string "$version" "$app/Contents/Inf
 plutil -replace CFBundleVersion -string "$version" "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist" >/dev/null
 
-cp "$repo_root/LICENSE" "$repo_root/THIRD-PARTY-NOTICES.md" "$stage/$name/"
+cp "$repo_root/LICENSE" "$repo_root/THIRD-PARTY-NOTICES.md" "$licenses" "$stage/$name/"
 
 # Ad-hoc signature (no developer identity). See the header comment.
 codesign --force --sign - "$app"

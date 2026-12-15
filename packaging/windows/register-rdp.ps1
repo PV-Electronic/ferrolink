@@ -27,7 +27,14 @@ if ($Unregister) {
     if (Test-Path -LiteralPath $extKey) {
         $current = (Get-ItemProperty -LiteralPath $extKey -Name '(default)' -ErrorAction SilentlyContinue).'(default)'
         if ($current -eq $progId) {
-            Remove-Item -LiteralPath $extKey -Recurse -Force
+            # Clear only the default value; other values and subkeys (for example OpenWithProgids) stay.
+            Set-Item -LiteralPath $extKey -Value ''
+            $remaining = Get-Item -LiteralPath $extKey
+            $hasValues = @($remaining.GetValueNames() | Where-Object { $_ -ne '' }).Count -gt 0
+            $hasSubKeys = $remaining.SubKeyCount -gt 0
+            if (-not $hasValues -and -not $hasSubKeys) {
+                Remove-Item -LiteralPath $extKey -Force
+            }
         }
     }
     Write-Output 'FerroLink .rdp association removed for the current user.'
