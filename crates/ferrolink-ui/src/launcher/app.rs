@@ -1,0 +1,171 @@
+//! The launcher's state, its frame loop and the dialogs it opens.
+
+use std::path::PathBuf;
+use std::time::{Duration, Instant};
+
+use egui::{CentralPanel, Context, Panel, ScrollArea, Ui};
+use ferrolink_core::model::{Connection, ConnectionId};
+use ferrolink_core::store::{Store, StorePaths, Theme};
+
+use super::actions::Action;
+use super::lists;
+use super::quick::{self, QuickState};
+use super::spawn::{config_override, LaunchTarget};
+use crate::dialogs::connection_form::{ConnectionForm, FormOutcome};
+use crate::dialogs::defaults_page::{DefaultsOutcome, DefaultsPage};
+use crate::os_integration;
+use crate::theme;
+use crate::widgets::{section_header, ToastAction, ToastId, ToastQueue};
+
+/// How often the connection files are checked for changes made by another process.
+const POLL_INTERVAL: Duration = Duration::from_secs(2);
+
+/// State of the launcher window.
+pub struct Launcher {
+    pub(super) store: Store,
+    pub(super) exe: PathBuf,
+    /// Passed as `--config` to every session process when the store is not in the default place.
+    pub(super) config_dir: Option<PathBuf>,
+    pub(super) quick: QuickState,
+    /// The saved connection that Ctrl+E, Ctrl+D and Delete act on.
+    pub(super) selected: Option<ConnectionId>,
+    pub(super) form: Option<ConnectionForm>,
+    pub(super) defaults: Option<DefaultsPage>,
+    pub(super) toasts: ToastQueue,
+    /// Removed connections, keyed by the toast that offers to bring them back.
+    pub(super) undo: Vec<(ToastId, Connection)>,
+    applied_theme: Theme,
+    last_poll: Instant,
+}
+
+impl Launcher {
+    /// A launcher over `store`; applies the store's theme to `ctx`.
+    pub(super) fn new(ctx: &Context, store: Store, exe: PathBuf) -> Self {
+        let applied_theme = store.settings().theme;
+        theme::apply(ctx, applied_theme);
+        let default_dir = StorePaths::default_for_user().ok().map(|paths| paths.dir);
+        let config_dir = config_override(&store.paths().dir, default_dir.as_deref());
+        Self {
+            store,
+            exe,
+            config_dir,
+            quick: QuickState {
+                focus: true,
+                ..QuickState::default()
+            },
+            selected: None,
+            form: None,
+            defaults: None,
+            toasts: ToastQueue::default(),
+            undo: Vec::new(),
+            applied_theme,
+            last_poll: Instant::now(),
+        }
+    }
+
+    /// Reloads the files every `POLL_INTERVAL` and applies a changed theme.
+    fn poll_store(&mut self, ctx: &Context) {
+        if self.last_poll.elapsed() < POLL_INTERVAL {
+            return;
+        }
+        self.last_poll = Instant::now();
+        if let Err(err) = self.store.reload_if_changed() {
+            tracing::warn!(error = %err, "could not reload the connection files");
+        }
+        let theme = self.store.settings().theme;
+        if theme != self.applied_theme {
+            theme::apply(ctx, theme);
+            self.applied_theme = theme;
+        }
+    }
+
+    /// The quick connect field, the favorites and the recent connections.
+    fn body(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        quick::show(ui, &mut self.quick, &self.store, actions);
+        ScrollArea::vertical()
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                section_header(ui, "Favorites");
+                lists::favorites(ui, &self.store, self.selected, actions);
+                section_header(ui, "Recent");
+                lists::recents(ui, &self.store, actions);
+            });
+    }
+
+    /// Draws the connection form and the defaults page while they are open.
+    fn dialogs(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
+        self.form_dialog(ctx, actions);
+        self.defaults_dialog(ctx);
+    }
+
+    fn form_dialog(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
+        let Some(form) = self.form.as_mut() else {
+            return;
+        };
+        let defaults = self.store.defaults();
+        let outcome = form.show(ctx, &defaults);
+        let open = form.open;
+        if !open {
+            self.form = None;
+        }
+        match outcome {
+            Some(FormOutcome::Save(conn)) => {
+                self.write(conn);
+            }
+            Some(FormOutcome::SaveAndConnect(conn)) => {
+                let id = conn.id;
+                if self.write(conn) {
+                    actions.push(Action::Connect {
+                        target: LaunchTarget::Saved(id),
+                        admin: false,
+                    });
+                }
+            }
+            Some(FormOutcome::Cancel) | None => {}
+        }
+    }
+
+    fn defaults_dialog(&mut self, ctx: &Context) {
+        let Some(page) = self.defaults.as_mut() else {
+            return;
+        };
+        let outcome = page.show(ctx);
+        let open = page.open;
+        if !open {
+            self.defaults = None;
+        }
+        if let Some(DefaultsOutcome::Save(settings)) = outcome {
+            if let Err(err) = self.store.set_default_overrides(settings) {
+                tracing::warn!(error = %err, "could not save the defaults");
+                self.toasts.push(format!("Could not save: {err}"), None);
+            }
+        }
+    }
+}
+
+impl eframe::App for Launcher {
+    fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
+        self.poll_store(ctx);
+        // Files the OS handed over (macOS "open documents") arrive while the loop runs.
+        let files = os_integration::take_opened_files();
+        self.open_files(files);
+        for action in self.shortcuts(ctx) {
+            self.apply(ctx, action);
+        }
+        ctx.request_repaint_after(POLL_INTERVAL);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        let ctx = ui.ctx().clone();
+        let mut actions = Vec::new();
+        Panel::bottom("footer").show(ui, |ui| lists::footer(ui, &mut actions));
+        CentralPanel::default().show(ui, |ui| self.body(ui, &mut actions));
+        self.dialogs(&ctx, &mut actions);
+        if let Some(ToastAction::Undo(toast)) = self.toasts.show(&ctx) {
+            self.undo_delete(toast);
+        }
+        for action in actions {
+            self.apply(&ctx, action);
+        }
+    }
+}
