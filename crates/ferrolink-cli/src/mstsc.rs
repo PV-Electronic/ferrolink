@@ -31,6 +31,7 @@ pub(crate) fn lookup(name: &str) -> Option<Opt> {
         "control" => Opt::Control,
         "noconsentprompt" => Opt::NoConsentPrompt,
         "migrate" => Opt::Migrate,
+        "debug" => Opt::DebugLog,
         "?" => Opt::Help,
         _ => return None,
     })

@@ -46,6 +46,7 @@ pub(crate) enum Opt {
     Open,
     Session,
     LogLevel,
+    DebugLog,
 }
 
 /// Whether an option takes a value.
@@ -114,6 +115,7 @@ struct State {
     public_mode: bool,
     config_dir: Option<PathBuf>,
     log_level: Option<String>,
+    debug: bool,
     warnings: Vec<String>,
 }
 
@@ -221,6 +223,7 @@ impl State {
                 self.session = Some(uuid);
             }
             Opt::LogLevel => self.log_level = Some(text(display, value)?),
+            Opt::DebugLog => self.debug = true,
             _ => self.apply_connection(opt, display, value)?,
         }
         Ok(())
@@ -439,6 +442,7 @@ impl State {
             mode,
             config_dir: self.config_dir,
             log_level: self.log_level,
+            debug: self.debug,
             warnings: self.warnings,
         }
     }

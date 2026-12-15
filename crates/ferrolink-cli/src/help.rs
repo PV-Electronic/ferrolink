@@ -36,6 +36,7 @@ GNU options (--name value or --name=value):
   --session <uuid>       Start a session by id (used by the launcher for child processes).
   --config <dir>         Use this configuration directory.
   --log-level <level>    Log level, for example debug or trace.
+  /debug, --debug        Debug mode: debug log level, and a log file beside the program.
   --version              Show the version.
 
 Not supported yet (exit code 5):
