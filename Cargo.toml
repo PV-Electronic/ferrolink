@@ -144,3 +144,6 @@ assert_cmd = "2.2"
 predicates = "3.1"
 rcgen = { version = "0.14", default-features = false, features = ["crypto", "pem", "aws_lc_rs"] }
 plist = "1.10"
+
+[profile.dist]
+inherits = "release"
