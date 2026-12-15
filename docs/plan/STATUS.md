@@ -26,7 +26,7 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | T-022 | Session window shell | M2 | spike (Sonnet) | T-001 T-018 T-019 S1 C-0 T-034 | todo | | |
 | T-024 | Launcher (easy mode) | M2 | Haiku | T-001 T-010 T-011 T-012 T-017 T-025 C-0 T-034 | todo | | |
 | T-025 | Connection form + defaults | M2 | Haiku | T-001 T-010 T-017 S1 T-034 T-035 | in-progress | task/T-025-connection-form | |
-| T-026 | Binary: dispatch, logging, exit codes | M2 | Haiku | T-001 T-010 T-011 T-013 T-014 T-015 C-0 | todo | | |
+| T-026 | Binary: dispatch, logging, exit codes | M2 | Haiku | T-001 T-010 T-011 T-013 T-014 T-015 C-0 | in-progress | task/T-026-binary | |
 | T-021 | Session: input, clipboard, resize | M3 | spike (Sonnet) | T-020 | todo | | |
 | T-023 | Session overlay pieces | M3 | Haiku | T-017 T-022 T-034 T-035 | todo | | |
 | T-027 | .rdp file association | M3 | Haiku | T-026 | todo | | |
