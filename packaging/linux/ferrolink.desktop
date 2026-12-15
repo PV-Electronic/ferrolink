@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=FerroLink
+GenericName=RDP client
+Comment=Connect to Windows remote desktops
+Exec=ferrolink %f
+Icon=ferrolink
+Terminal=false
+Categories=Network;RemoteAccess;
+MimeType=application/x-rdp;
+StartupNotify=true

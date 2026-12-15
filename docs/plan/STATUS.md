@@ -28,10 +28,10 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | T-025 | Connection form + defaults | M2 | Haiku | T-001 T-010 T-017 S1 T-034 T-035 | merged | task/T-025-connection-form | review PASS after 1 fix round; manual: hand-off steps 1-11 once T-024 opens the form; follow-up V-035: label drop-downs |
 | T-026 | Binary: dispatch, logging, exit codes | M2 | Haiku | T-001 T-010 T-011 T-013 T-014 T-015 C-0 | merged | task/T-026-binary | review PASS after 1 fix round (/public writes no log, panic exits 1, pin test); manual: hand-off steps |
 | T-021 | Session: input, clipboard, resize | M3 | spike (Sonnet) | T-020 | merged | task/T-021-session-input | review PASS (minor/follow-up: set_enabled(true) does not re-announce local text, needs C8b change before T-033; empty format list at connect unverified on Windows, check at T-033; asymmetric size cap). Manual: lab typing US and DE, mouse, wheel, Ctrl+Alt+Del, copy/paste both ways, live resize |
-| T-023 | Session overlay pieces | M3 | Haiku | T-017 T-022 T-034 T-035 | review | task/T-023-overlay | hand-off needs-manual: visual check on three OSes, default button and Escape, full-screen auto-hide, screen reader names |
-| T-027 | .rdp file association | M3 | Haiku | T-026 | todo | | |
-| T-028 | /edit and /l | M3 | Haiku | T-013 T-025 | todo | | |
-| T-029 | Session controller wiring | M4 | spike (Sonnet) | T-015 T-019 T-020 T-021 T-022 T-023 T-026 | todo | | |
+| T-023 | Session overlay pieces | M3 | Haiku | T-017 T-022 T-034 T-035 | merged | task/T-023-overlay | review PASS (minor: toolbar needs a repaint at hide time, Enter read per frame so dialogs must open on state change, default-button and destructive-style choices only covered manually). Manual: visual check on three OSes, default button and Escape, full-screen auto-hide, screen reader names |
+| T-027 | OS integration: .rdp file association | M3 | Haiku | T-026 | in-progress | task/T-027-os-integration | |
+| T-028 | /edit dialog and /l monitor list | M3 | Haiku | T-013 T-025 | in-progress | task/T-028-edit-monitors | |
+| T-029 | Session controller: wire window, session, store and secrets | M4 | spike (Sonnet) | T-015 T-019 T-020 T-021 T-022 T-023 T-026 | in-progress | task/T-029-controller | |
 | T-030 | Integration tests + lab guide | M4 | Haiku | T-020 T-021 | todo | | |
 | T-031 | Secret-leak test | M4 | Haiku | T-026 T-029 | todo | | |
 | T-032 | Unsigned release builds | M4 | Haiku | T-026 T-027 | todo | | |
