@@ -387,7 +387,9 @@ impl Session {
                 return Ok(None);
             }
             SessionCommand::SetClipboardEnabled(enabled) => {
-                self.clipboard.set_enabled(enabled);
+                if let Some(message) = self.clipboard.set_enabled(enabled) {
+                    self.send_clipboard(message, writer).await?;
+                }
                 return Ok(None);
             }
             SessionCommand::CertDecision(_) => {

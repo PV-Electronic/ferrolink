@@ -504,7 +504,10 @@ pub enum DisconnectReason { User, Logoff, ServerClosed(String), Network(String),
                             CertRejected, PqRequired, Protocol(String),
                             LegacySecurityRequired /* T-035: server offers only Standard RDP Security and legacy_security was false */ }
 pub enum SessionEvent {
-    Stage(&'static str),                 // "dns", "tcp", "tls", "nla", "licensing", "capabilities"
+    /// As emitted: "dns" then "tcp" (both at the start of the TCP connect), "tls", then "nla"
+    /// (CredSSP) or, when TLS is chosen without CredSSP, "licensing" instead of "nla" (the Standard RDP
+    /// Security path emits "tcp" and "licensing" too). "capabilities" is declared in the contract but is NOT emitted.
+    Stage(&'static str),                 // "dns", "tcp", "tls", "nla", "licensing" ("capabilities" never)
     /// Sent after the TLS handshake when CertCheck == Untrusted; the session waits (no timeout
     /// on our side) for SessionCommand::CertDecision before starting CredSSP.
     // Sent for an untrusted certificate, and whenever a pin exists and the certificate differs from it, even if the system trusts it (owner decision 2026-12-14).
@@ -532,9 +535,11 @@ pub struct SessionConfig {
     pub scale_percent: u16,
     pub keyboard_layout: u32,            // Windows KLID, e.g. 0x0409 en-US, 0x0407 de-DE
     pub wake_ui: Arc<dyn Fn() + Send + Sync>, // called after every event push
-    pub require_nla: bool,               // the app always sets true; false only for the xrdp test
+    pub require_nla: bool,               // the app always sets true; false only for the xrdp test. Overridden by legacy_security == true (see below)
     /// T-035: allow Standard RDP Security. The app sets it only when settings.legacy_security is on AND the
     /// user confirmed the warning for this connect. Never a silent fallback.
+    /// Changed by C-2 (wording): when true it overrides `require_nla`: if the server picks Standard RDP
+    /// Security only, the session runs on it; `require_nla` is not enforced for that path.
     pub legacy_security: bool,
 }
 pub struct SessionHandle {
@@ -542,8 +547,10 @@ pub struct SessionHandle {
     pub events: crossbeam_channel::Receiver<SessionEvent>,
     pub framebuffer: Arc<parking_lot::Mutex<Framebuffer>>,
 }
-/// Spawns the session task on `rt`. Never blocks.
-pub fn spawn_session(cfg: SessionConfig, rt: &tokio::runtime::Handle) -> SessionHandle;
+/// Changed by C-2 (wording, documents the implementation): runs the engine on its own thread with its own
+/// current-thread tokio runtime. The `rt` handle is ignored; the parameter is kept for signature stability and
+/// is named `_rt`. Never blocks.
+pub fn spawn_session(cfg: SessionConfig, _rt: &tokio::runtime::Handle) -> SessionHandle;
 ```
 
 **Never log secrets.** No type that can hold typed keys, clipboard text or credentials derives or
@@ -597,7 +604,10 @@ pub(crate) fn backend(
 pub(crate) struct ClipboardState { /* enabled: bool, local: Option<String> */ }
 impl ClipboardState {
     pub(crate) fn on_local_text(&mut self, text: String) -> Option<ClipboardMessage>;
-    pub(crate) fn set_enabled(&mut self, enabled: bool);
+    /// Changed by C-2: returns the message that announces the current local text when redirection is turned
+    /// on (Some only if enabled and local text exists); None when turned off or there is no text.
+    /// The engine sends the returned message like the one from `on_local_text`. Never log the text.
+    pub(crate) fn set_enabled(&mut self, enabled: bool) -> Option<ClipboardMessage>;
     pub(crate) fn on_event(&mut self, event: ClipEvent) -> ClipAction;
 }
 
@@ -619,7 +629,7 @@ The backend cannot call the clipboard channel itself, so it queues `ClipEvent`s 
 - keep the `ClipEvent` receiver in its `select!`: pass each event to `ClipboardState::on_event`,
   then send through `get_svc_processor_mut::<CliprdrClient>()` +
   `process_svc_processor_messages`, or emit `RemoteClipboardText`;
-- send what `ClipboardState::on_local_text` returns the same way;
+- send what `ClipboardState::on_local_text` and `ClipboardState::set_enabled` return the same way;
 - call `Resizer::poll` on a 100 ms tick while display control is ready, and pass the result to
   `ActiveStage::encode_resize`;
 - call `Resizer::applied` after connect and after each reactivation;
