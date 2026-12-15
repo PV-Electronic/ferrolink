@@ -499,6 +499,7 @@ pub(in crate::rdpsec) use fuzz::fuzz;
 
 /// An MCS Send Data Indication from the server, framed for the wire. `None` if it cannot be
 /// encoded.
+#[cfg(any(test, feature = "fuzzing"))]
 fn indication(initiator: u16, channel: u16, data: Vec<u8>) -> Option<Vec<u8>> {
     let message = McsMessage::SendDataIndication(SendDataIndication {
         initiator_id: initiator,
@@ -510,6 +511,7 @@ fn indication(initiator: u16, channel: u16, data: Vec<u8>) -> Option<Vec<u8>> {
 
 /// An MCS Send Data Request from the client, framed for the wire. `None` if it cannot be
 /// encoded.
+#[cfg(any(test, feature = "fuzzing"))]
 fn request(initiator: u16, channel: u16, data: Vec<u8>) -> Option<Vec<u8>> {
     encode_request(initiator, channel, data).ok()
 }
