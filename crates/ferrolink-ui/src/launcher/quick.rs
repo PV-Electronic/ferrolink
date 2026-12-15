@@ -1,0 +1,234 @@
+//! Quick connect: the text field at the top of the launcher and the list of matches under it.
+
+use egui::{Key, Modifiers, Response, TextEdit, Ui};
+use ferrolink_core::model::ConnectionId;
+use ferrolink_core::store::Store;
+
+use super::actions::Action;
+use super::spawn::LaunchTarget;
+use crate::widgets::muted_label;
+
+/// Most saved connections listed under the field.
+pub const MAX_MATCHES: usize = 8;
+
+/// One row under the quick connect field.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum QuickRow {
+    /// "Connect to <text>": the typed text is used as a host that is not saved.
+    ConnectTo(String),
+    /// A saved connection that matches the text.
+    Saved(ConnectionId),
+}
+
+/// State of the quick connect field.
+#[derive(Debug, Default)]
+pub struct QuickState {
+    /// The text the user typed.
+    pub text: String,
+    /// Index of the highlighted row.
+    pub highlight: usize,
+    /// Whether the field has to take focus on the next frame.
+    pub focus: bool,
+}
+
+/// The rows for `query`, best first: "Connect to" first when no saved connection matches the
+/// text exactly, then at most `MAX_MATCHES` saved connections ranked by `Store::find`.
+pub fn rank_rows(query: &str, store: &Store) -> Vec<QuickRow> {
+    let text = query.trim();
+    if text.is_empty() {
+        return Vec::new();
+    }
+    let mut rows = Vec::new();
+    if store.find_exact(text).is_none() {
+        rows.push(QuickRow::ConnectTo(text.to_owned()));
+    }
+    rows.extend(
+        store
+            .find(text)
+            .into_iter()
+            .take(MAX_MATCHES)
+            .map(|conn| QuickRow::Saved(conn.id)),
+    );
+    rows
+}
+
+/// Draws the field and the match list, and reads the keys that act on it.
+pub fn show(ui: &mut Ui, state: &mut QuickState, store: &Store, actions: &mut Vec<Action>) {
+    let response = ui.add(
+        TextEdit::singleline(&mut state.text)
+            .hint_text("Server name or IP")
+            .desired_width(f32::INFINITY),
+    );
+    name(&response, "Server name or IP");
+    if state.focus {
+        response.request_focus();
+        state.focus = false;
+    }
+    if response.changed() {
+        state.highlight = 0;
+    }
+    let rows = rank_rows(&state.text, store);
+    state.highlight = state.highlight.min(rows.len().saturating_sub(1));
+    if response.has_focus() || response.lost_focus() {
+        read_keys(ui, &response, state, &rows, actions);
+    }
+    list_rows(ui, state, store, &rows, actions);
+}
+
+/// Arrow keys move the highlight, Enter connects (Shift+Enter as admin), Esc clears the field.
+fn read_keys(
+    ui: &Ui,
+    response: &Response,
+    state: &mut QuickState,
+    rows: &[QuickRow],
+    actions: &mut Vec<Action>,
+) {
+    let (down, up, enter, escape, shift) = ui.input_mut(|i| {
+        (
+            i.consume_key(Modifiers::NONE, Key::ArrowDown),
+            i.consume_key(Modifiers::NONE, Key::ArrowUp),
+            i.key_pressed(Key::Enter),
+            i.key_pressed(Key::Escape),
+            i.modifiers.shift,
+        )
+    });
+    if down && state.highlight + 1 < rows.len() {
+        state.highlight += 1;
+    }
+    if up {
+        state.highlight = state.highlight.saturating_sub(1);
+    }
+    if escape && response.has_focus() {
+        state.text.clear();
+        state.highlight = 0;
+    }
+    if enter {
+        if let Some(row) = rows.get(state.highlight) {
+            actions.push(action_for(row, shift));
+        }
+        response.request_focus();
+    }
+}
+
+/// The action that connects to `row`. A typed host is checked when the action runs.
+fn action_for(row: &QuickRow, admin: bool) -> Action {
+    match row {
+        QuickRow::Saved(id) => Action::Connect {
+            target: LaunchTarget::Saved(*id),
+            admin,
+        },
+        QuickRow::ConnectTo(text) => Action::ConnectText {
+            text: text.clone(),
+            admin,
+        },
+    }
+}
+
+fn list_rows(
+    ui: &mut Ui,
+    state: &QuickState,
+    store: &Store,
+    rows: &[QuickRow],
+    actions: &mut Vec<Action>,
+) {
+    if rows.is_empty() {
+        return;
+    }
+    let admin = ui.input(|i| i.modifiers.shift);
+    for (index, row) in rows.iter().enumerate() {
+        let selected = index == state.highlight;
+        let response = match row {
+            QuickRow::ConnectTo(text) => {
+                ui.selectable_label(selected, format!("Connect to {text}"))
+            }
+            QuickRow::Saved(id) => {
+                let Some(conn) = store.get(*id) else { continue };
+                ui.horizontal(|ui| {
+                    let response = ui.selectable_label(selected, &conn.name);
+                    muted_label(ui, &conn.host);
+                    response
+                })
+                .inner
+            }
+        };
+        if response.clicked() {
+            actions.push(action_for(row, admin));
+        }
+    }
+}
+
+/// Gives the field an accessible name that does not depend on the placeholder.
+fn name(response: &Response, label: &str) {
+    response
+        .ctx
+        .accesskit_node_builder(response.id, |node| node.set_label(label));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferrolink_core::model::Connection;
+    use ferrolink_core::store::StorePaths;
+
+    fn store_with(dir: &std::path::Path, hosts: &[(&str, &str)]) -> (Store, Vec<ConnectionId>) {
+        let mut store = Store::open(StorePaths::in_dir(dir)).expect("open temp store");
+        let mut ids = Vec::new();
+        for (name, host) in hosts {
+            let mut conn = Connection::new(host);
+            conn.name = (*name).to_owned();
+            ids.push(conn.id);
+            store.upsert_connection(conn).expect("save temp connection");
+        }
+        (store, ids)
+    }
+
+    #[test]
+    fn quick_connect_filter_ranks_matches() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, ids) = store_with(
+            dir.path(),
+            &[
+                ("web01", "web01.corp.example"),
+                ("web-10", "web-10.lab.example"),
+                ("webmaster", "mail.corp.example"),
+                ("db01", "db01.corp.example"),
+            ],
+        );
+        let (web01, web10, webmaster) = (ids[0], ids[1], ids[2]);
+        // No exact match: "Connect to" first, then the prefix matches by name.
+        assert_eq!(
+            rank_rows("web", &store),
+            vec![
+                QuickRow::ConnectTo("web".into()),
+                QuickRow::Saved(web10),
+                QuickRow::Saved(web01),
+                QuickRow::Saved(webmaster),
+            ]
+        );
+        // An exact name match replaces the "Connect to" row and comes first.
+        assert_eq!(rank_rows(" web01 ", &store)[0], QuickRow::Saved(web01));
+        assert!(!rank_rows("web01", &store)
+            .iter()
+            .any(|row| matches!(row, QuickRow::ConnectTo(_))));
+        assert!(rank_rows("   ", &store).is_empty());
+    }
+
+    #[test]
+    fn quick_connect_lists_at_most_eight_matches() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let names: Vec<String> = (0..10).map(|n| format!("bulk{n:02}")).collect();
+        let hosts: Vec<(&str, String)> = names
+            .iter()
+            .map(|n| (n.as_str(), format!("{n}.example")))
+            .collect();
+        let pairs: Vec<(&str, &str)> = hosts.iter().map(|(n, h)| (*n, h.as_str())).collect();
+        let (store, _) = store_with(dir.path(), &pairs);
+        let rows = rank_rows("bulk", &store);
+        let saved = rows
+            .iter()
+            .filter(|row| matches!(row, QuickRow::Saved(_)))
+            .count();
+        assert_eq!(saved, MAX_MATCHES);
+        assert_eq!(rows.len(), MAX_MATCHES + 1);
+    }
+}

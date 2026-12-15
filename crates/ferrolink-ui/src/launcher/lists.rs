@@ -1,0 +1,262 @@
+//! The Favorites and Recent sections, and the footer row of the launcher.
+
+use chrono::{DateTime, Utc};
+use egui::{RichText, Ui};
+use ferrolink_core::model::{ConnectResult, Connection, ConnectionId};
+use ferrolink_core::store::state::visible_recents;
+use ferrolink_core::store::Store;
+
+use super::actions::Action;
+use super::spawn::{LaunchTarget, DEFAULT_PORT};
+use super::time::relative_time;
+use crate::dialogs::connection_form::HostInput;
+use crate::theme::{metrics, palette, Platform};
+use crate::widgets::{kbd_hint, muted_label, star_toggle};
+
+/// Most recent connections listed.
+const RECENT_ROWS: usize = 10;
+
+/// One row of the Recent section.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RecentRow {
+    /// Saved connection name, or the host when the connection is not saved.
+    pub label: String,
+    /// What a click starts.
+    pub target: LaunchTarget,
+    /// Time of the attempt.
+    pub at: DateTime<Utc>,
+    /// Whether the last attempt did not connect.
+    pub failed: bool,
+}
+
+/// Saved favorites, in the stored order; those missing from the order follow, by name.
+pub fn favorite_rows(store: &Store) -> Vec<&Connection> {
+    let order = &store.state().favorites_order;
+    let mut rows: Vec<&Connection> = store.connections().iter().filter(|c| c.favorite).collect();
+    rows.sort_by_cached_key(|conn| {
+        let position = order
+            .iter()
+            .position(|id| *id == conn.id)
+            .unwrap_or(usize::MAX);
+        (position, conn.name.to_lowercase())
+    });
+    rows
+}
+
+/// The newest recent entries, as rows.
+pub fn recent_rows(store: &Store) -> Vec<RecentRow> {
+    visible_recents(store.state(), RECENT_ROWS)
+        .into_iter()
+        .map(|entry| {
+            let saved = entry.connection_id.and_then(|id| store.get(id));
+            let target = match saved {
+                Some(conn) => LaunchTarget::Saved(conn.id),
+                None => LaunchTarget::Host(HostInput {
+                    host: entry.host.clone(),
+                    port: (entry.port != DEFAULT_PORT).then_some(entry.port),
+                }),
+            };
+            RecentRow {
+                label: saved.map_or_else(|| entry.host.clone(), |c| c.name.clone()),
+                target,
+                at: entry.at,
+                failed: entry.result != ConnectResult::Connected,
+            }
+        })
+        .collect()
+}
+
+/// Draws the favorites: a star, the name and the host. A click connects.
+pub fn favorites(
+    ui: &mut Ui,
+    store: &Store,
+    selected: Option<ConnectionId>,
+    actions: &mut Vec<Action>,
+) {
+    let rows = favorite_rows(store);
+    if rows.is_empty() {
+        muted_label(ui, "No favorites yet.");
+    }
+    for conn in rows {
+        saved_row(ui, conn, selected == Some(conn.id), actions);
+    }
+}
+
+/// Draws the recent connections, newest first. A click connects.
+pub fn recents(ui: &mut Ui, store: &Store, actions: &mut Vec<Action>) {
+    let rows = recent_rows(store);
+    if rows.is_empty() {
+        muted_label(ui, "No recent connections.");
+    }
+    let now = Utc::now();
+    for row in rows {
+        ui.horizontal(|ui| {
+            if ui.selectable_label(false, &row.label).clicked() {
+                actions.push(Action::Connect {
+                    target: row.target.clone(),
+                    admin: false,
+                });
+            }
+            let when = relative_time(now, row.at);
+            if row.failed {
+                let danger = palette(ui.visuals().dark_mode).danger;
+                ui.label(RichText::new("●").color(danger));
+                muted_label(ui, &format!("{when}, last attempt failed"));
+            } else {
+                muted_label(ui, &when);
+            }
+        });
+    }
+}
+
+/// Bottom row: new connection and settings, with the shortcut hints.
+pub fn footer(ui: &mut Ui, actions: &mut Vec<Action>) {
+    ui.add_space(metrics(Platform::current()).item_spacing.y);
+    ui.horizontal(|ui| {
+        if ui.button("+ New connection").clicked() {
+            actions.push(Action::New);
+        }
+        kbd_hint(ui, "Ctrl+N");
+        if ui.button("Settings").clicked() {
+            actions.push(Action::Settings);
+        }
+        kbd_hint(ui, "Ctrl+,");
+    });
+}
+
+/// One saved connection in the favorites: star, name, host, and the context menu.
+fn saved_row(ui: &mut Ui, conn: &Connection, selected: bool, actions: &mut Vec<Action>) {
+    ui.horizontal(|ui| {
+        let mut favorite = conn.favorite;
+        if star_toggle(ui, &mut favorite).clicked() {
+            actions.push(Action::ToggleFavorite(conn.id));
+        }
+        let row = ui.selectable_label(selected, &conn.name);
+        muted_label(ui, &conn.host);
+        if row.clicked() {
+            actions.push(Action::Connect {
+                target: LaunchTarget::Saved(conn.id),
+                admin: false,
+            });
+        }
+        if row.secondary_clicked() {
+            actions.push(Action::Select(conn.id));
+        }
+        row.context_menu(|ui| context_menu(ui, conn, actions));
+    });
+}
+
+/// The right-click menu of a saved connection.
+fn context_menu(ui: &mut Ui, conn: &Connection, actions: &mut Vec<Action>) {
+    let item = |ui: &mut Ui, label: &str| {
+        let clicked = ui.button(label).clicked();
+        if clicked {
+            ui.close();
+        }
+        clicked
+    };
+    if item(ui, "Connect") {
+        actions.push(Action::Connect {
+            target: LaunchTarget::Saved(conn.id),
+            admin: false,
+        });
+    }
+    if item(ui, "Connect as admin") {
+        actions.push(Action::Connect {
+            target: LaunchTarget::Saved(conn.id),
+            admin: true,
+        });
+    }
+    if item(ui, "Edit") {
+        actions.push(Action::Edit(conn.id));
+    }
+    if item(ui, "Duplicate") {
+        actions.push(Action::Duplicate(conn.id));
+    }
+    if item(ui, "Copy hostname") {
+        actions.push(Action::CopyHost(conn.host.clone()));
+    }
+    ui.separator();
+    if item(ui, "Delete") {
+        actions.push(Action::Delete(conn.id));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferrolink_core::model::RecentEntry;
+    use ferrolink_core::store::StorePaths;
+
+    #[test]
+    fn favorites_follow_stored_order() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut store = Store::open(StorePaths::in_dir(dir.path())).expect("open temp store");
+        let mut ids = Vec::new();
+        for name in ["charlie", "alpha", "bravo", "plain"] {
+            let mut conn = Connection::new(&format!("{name}.example"));
+            conn.name = name.to_owned();
+            conn.favorite = name != "plain";
+            ids.push(conn.id);
+            store.upsert_connection(conn).expect("save temp connection");
+        }
+        // Stored order: bravo, then charlie. Alpha is not in the order, so it follows by name.
+        store
+            .set_favorites_order(vec![ids[2], ids[0]])
+            .expect("store favorites order");
+        let names: Vec<&str> = favorite_rows(&store)
+            .iter()
+            .map(|c| c.name.as_str())
+            .collect();
+        assert_eq!(names, ["bravo", "charlie", "alpha"]);
+    }
+
+    #[test]
+    fn recent_rows_use_saved_names_and_default_port() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut store = Store::open(StorePaths::in_dir(dir.path())).expect("open temp store");
+        let mut saved = Connection::new("srv01.example");
+        saved.name = "srv01".into();
+        let saved_id = saved.id;
+        store
+            .upsert_connection(saved)
+            .expect("save temp connection");
+        let at = Utc::now();
+        let entry = |connection_id, host: &str, port, result| RecentEntry {
+            connection_id,
+            host: host.into(),
+            port,
+            at,
+            result,
+        };
+        store
+            .record_recent(entry(
+                None,
+                "lab.example",
+                3390,
+                ConnectResult::NetworkError,
+            ))
+            .expect("record recent");
+        store
+            .record_recent(entry(
+                Some(saved_id),
+                "srv01.example",
+                3389,
+                ConnectResult::Connected,
+            ))
+            .expect("record recent");
+        let rows = recent_rows(&store);
+        assert_eq!(rows[0].label, "srv01");
+        assert_eq!(rows[0].target, LaunchTarget::Saved(saved_id));
+        assert!(!rows[0].failed);
+        assert_eq!(rows[1].label, "lab.example");
+        assert!(rows[1].failed);
+        assert_eq!(
+            rows[1].target,
+            LaunchTarget::Host(HostInput {
+                host: "lab.example".into(),
+                port: Some(3390),
+            })
+        );
+    }
+}

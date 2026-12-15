@@ -1,8 +1,53 @@
-//! Owned by T-024: launcher window.
+//! Owned by T-024: the launcher window (easy mode).
+//!
+//! `run` opens one eframe window. `app` holds the state and the frame loop; `quick` is the
+//! quick connect field, `lists` the favorites and recents, `actions` runs what the user asks
+//! for, `shortcuts` reads the keyboard, `spawn` builds the session command lines and starts the
+//! session processes, and `time` formats the recent times.
+
+mod actions;
+mod app;
+mod lists;
+mod quick;
+mod shortcuts;
+mod spawn;
+mod time;
+
+use std::sync::{Arc, OnceLock};
+
+use egui::ViewportBuilder;
 
 use crate::api::LauncherDeps;
 
-/// Runs the launcher window.
-pub fn run(_deps: LauncherDeps) -> anyhow::Result<()> {
-    todo!()
+/// Runs the launcher window; blocks until it is closed.
+pub fn run(deps: LauncherDeps) -> anyhow::Result<()> {
+    let LauncherDeps {
+        store,
+        secrets: _,
+        exe,
+    } = deps;
+    // Filled by the window creator. The OS open-files handler uses it to wake the window.
+    let context: Arc<OnceLock<egui::Context>> = Arc::new(OnceLock::new());
+    let wake = Arc::clone(&context);
+    crate::os_integration::install_open_handler(move || {
+        if let Some(ctx) = wake.get() {
+            ctx.request_repaint();
+        }
+    });
+    let options = eframe::NativeOptions {
+        viewport: ViewportBuilder::default()
+            .with_title("FerroLink")
+            .with_inner_size([480.0, 600.0])
+            .with_min_inner_size([420.0, 480.0]),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "FerroLink",
+        options,
+        Box::new(move |cc| {
+            let _ = context.set(cc.egui_ctx.clone());
+            Ok(Box::new(app::Launcher::new(&cc.egui_ctx, store, exe)))
+        }),
+    )?;
+    Ok(())
 }

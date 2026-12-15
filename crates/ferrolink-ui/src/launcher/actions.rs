@@ -1,0 +1,176 @@
+//! What the launcher does in response to user input: connect, edit, delete, undo and so on.
+//!
+//! Widgets only collect `Action` values while they draw; `Launcher::apply` runs them after the
+//! drawing, so that no widget borrows the launcher while it changes.
+
+use std::path::PathBuf;
+
+use egui::Context;
+use ferrolink_core::model::{Connection, ConnectionId, ConnectionSettings, ResolvedSettings};
+use ferrolink_core::store::Store;
+use uuid::Uuid;
+
+use super::app::Launcher;
+use super::spawn::{file_args, spawn_args, spawn_process, LaunchTarget};
+use crate::dialogs::connection_form::{parse_host, store_overrides, ConnectionForm};
+use crate::dialogs::defaults_page::DefaultsPage;
+use crate::widgets::ToastId;
+
+/// Most removed connections kept for Undo.
+const UNDO_LIMIT: usize = 10;
+
+/// One user request from the launcher.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// Start a session for a saved connection or an unsaved host.
+    Connect { target: LaunchTarget, admin: bool },
+    /// Start a session for text typed in quick connect (checked as a host first).
+    ConnectText { text: String, admin: bool },
+    /// Make this saved connection the selection (used by Ctrl+E, Ctrl+D and Delete).
+    Select(ConnectionId),
+    /// Open the connection form for this saved connection.
+    Edit(ConnectionId),
+    /// Save a copy of this connection under a new id.
+    Duplicate(ConnectionId),
+    /// Copy the host name to the clipboard.
+    CopyHost(String),
+    /// Remove the connection; an Undo toast brings it back.
+    Delete(ConnectionId),
+    /// Flip the favorite flag.
+    ToggleFavorite(ConnectionId),
+    /// Open the connection form for a new connection.
+    New,
+    /// Open the defaults page.
+    Settings,
+}
+
+impl Launcher {
+    /// Runs one action.
+    pub(super) fn apply(&mut self, ctx: &Context, action: Action) {
+        match action {
+            Action::Connect { target, admin } => {
+                if let LaunchTarget::Saved(id) = target {
+                    self.selected = Some(id);
+                }
+                self.launch(&target, admin);
+            }
+            Action::ConnectText { text, admin } => match parse_host(&text) {
+                Ok(host) => self.launch(&LaunchTarget::Host(host), admin),
+                Err(message) => {
+                    self.toasts.push(message, None);
+                }
+            },
+            Action::Select(id) => self.selected = Some(id),
+            Action::Edit(id) => self.open_edit(id),
+            Action::Duplicate(id) => self.duplicate(id),
+            Action::CopyHost(host) => ctx.copy_text(host),
+            Action::Delete(id) => self.delete(id),
+            Action::ToggleFavorite(id) => self.toggle_favorite(id),
+            Action::New => {
+                self.form = Some(ConnectionForm::new_with_defaults(&self.store.defaults()));
+            }
+            Action::Settings => {
+                self.defaults = Some(DefaultsPage::new(default_overrides(&self.store)));
+            }
+        }
+    }
+
+    /// Starts one session process. Failures are shown as a toast.
+    pub(super) fn launch(&mut self, target: &LaunchTarget, admin: bool) {
+        let args = spawn_args(target, admin, self.config_dir.as_deref());
+        if let Err(err) = spawn_process(&self.exe, &args) {
+            tracing::warn!(error = %err, "could not start the session process");
+            self.toasts.push("Could not start the session", None);
+        }
+    }
+
+    /// Starts one process per .rdp file the OS handed over.
+    pub(super) fn open_files(&mut self, files: Vec<PathBuf>) {
+        for path in files {
+            let args = file_args(&path, self.config_dir.as_deref());
+            if let Err(err) = spawn_process(&self.exe, &args) {
+                tracing::warn!(error = %err, "could not start the session process");
+                self.toasts.push("Could not open the file", None);
+            }
+        }
+    }
+
+    /// Saves a connection. Returns false (and shows a toast) when the store refuses.
+    pub(super) fn write(&mut self, conn: Connection) -> bool {
+        match self.store.upsert_connection(conn) {
+            Ok(()) => true,
+            Err(err) => {
+                tracing::warn!(error = %err, "could not save the connection");
+                self.toasts.push(format!("Could not save: {err}"), None);
+                false
+            }
+        }
+    }
+
+    fn open_edit(&mut self, id: ConnectionId) {
+        if let Some(conn) = self.store.get(id) {
+            self.form = Some(ConnectionForm::edit(conn));
+        }
+    }
+
+    fn duplicate(&mut self, id: ConnectionId) {
+        let Some(original) = self.store.get(id).cloned() else {
+            return;
+        };
+        let copy = Connection {
+            id: Uuid::new_v4(),
+            name: format!("{} (copy)", original.name),
+            ..original
+        };
+        self.write(copy);
+    }
+
+    fn toggle_favorite(&mut self, id: ConnectionId) {
+        if let Some(mut conn) = self.store.get(id).cloned() {
+            conn.favorite = !conn.favorite;
+            self.write(conn);
+        }
+    }
+
+    /// Removes a connection and offers Undo.
+    pub(super) fn delete(&mut self, id: ConnectionId) {
+        match self.store.delete_connection(id) {
+            Ok(conn) => {
+                if self.selected == Some(id) {
+                    self.selected = None;
+                }
+                let toast = self
+                    .toasts
+                    .push(format!("Deleted {}", conn.name), Some("Undo"));
+                self.undo.push((toast, conn));
+                if self.undo.len() > UNDO_LIMIT {
+                    self.undo.remove(0);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "could not delete the connection");
+                self.toasts.push(format!("Could not delete: {err}"), None);
+            }
+        }
+    }
+
+    /// Puts back the connection a delete toast removed.
+    pub(super) fn undo_delete(&mut self, toast: ToastId) {
+        if let Some(pos) = self.undo.iter().position(|(id, _)| *id == toast) {
+            let (_, conn) = self.undo.remove(pos);
+            self.write(conn);
+        }
+    }
+}
+
+/// The overrides on top of the preset, as the defaults page edits them. Values equal to the
+/// preset are left out, so the page shows only what the file really sets.
+pub fn default_overrides(store: &Store) -> ConnectionSettings {
+    let mut settings = ConnectionSettings::default();
+    store_overrides(
+        &store.defaults(),
+        &ResolvedSettings::microsoft_rdp_direct(),
+        &mut settings,
+    );
+    settings
+}
