@@ -363,6 +363,7 @@ Done-when items that need a lab server, a GUI on another OS, user files, GitHub 
 - **Pinned certificates (owner decision 2026-12-14):** if `cert_pin` is set and the presented certificate differs from it, send `TrustRequired` with `old_pin` and wait, even when the system trusts the certificate (compare the fingerprint yourself; the verifier reports it as `ChainValid`). Nothing with a password, hash or token is sent before the answer. Tests: trusted but different certificate asks; matching pin does not; `Reject` aborts.
 - **Legacy servers (T-035):** when `legacy_security` is on and the server answers "only supports Standard RDP Security", reconnect with `PROTOCOL_RDP` through `ferrolink_transport::rdpsec`; otherwise fail with the new error. Never fall back silently.
 - **From the T-035 review:** a network attacker can forge every "Standard RDP Security only" answer: never remember a host as legacy, never retry automatically, and require the T-023 confirmation on every connect. First fix `rdpsec` so that `handle.failure()` is set before the pipe closes (stream.rs, review finding 1). Gate the fuzz harness, `server_role` and the fixed test randoms behind `cfg(test)` or a feature (finding 4).
+- **From the T-013 review:** `.rdp` keys `enablecredsspsupport`, `authentication level` and `negotiate security layer` stay in `extra_rdp` and are written back on export. Never act on any `extra_rdp` key when building the connection: security comes only from `ResolvedSettings`.
 
 ## T-022 Session window shell (winit + wgpu + egui overlay)
 
