@@ -1,0 +1,35 @@
+# cargo-dist configuration (release packaging, see docs/plan/10-mvp-tasks.md T-032).
+# Release artifacts are unsigned. Signing is task V-040.
+# Only the `ferrolink` binary is packaged. macOS `.app` bundles are made by
+# packaging/macos/build-app.sh from the release workflow, not by cargo-dist.
+# The release workflow is hand-written (.github/workflows/release.yml), so cargo-dist
+# does not generate CI here: `ci = []`.
+
+[workspace]
+members = ["cargo:apps/ferrolink"]
+
+[dist]
+cargo-dist-version = "0.34.0"
+ci = []
+installers = []
+unix-archive = ".tar.gz"
+windows-archive = ".zip"
+# Every archive carries LICENSE (added by cargo-dist from the workspace root), the notices file
+# and the full third-party licence texts. Regenerate the latter with
+# `python3 scripts/gen-third-party-licenses.py` whenever Cargo.lock changes.
+# Paths are relative to the workspace root.
+include = [
+    "THIRD-PARTY-NOTICES.md",
+    "packaging/licenses/THIRD-PARTY-LICENSES.txt",
+    "packaging/linux/ferrolink.desktop",
+    "packaging/linux/ferrolink-mime.xml",
+    "packaging/windows/register-rdp.ps1",
+    "packaging/windows/register-rdp.md",
+]
+targets = [
+    "x86_64-unknown-linux-gnu",
+    "x86_64-pc-windows-msvc",
+    "aarch64-pc-windows-msvc",
+    "aarch64-apple-darwin",
+    "x86_64-apple-darwin",
+]
