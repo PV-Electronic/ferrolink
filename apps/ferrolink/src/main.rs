@@ -1,7 +1,79 @@
-//! The FerroLink binary: mode dispatch, logging and exit codes.
+//! The FerroLink binary: argument parsing, store and logging start-up, and exit codes.
+//!
+//! `run` returns the exit code and `main` calls `process::exit` only after `run` has returned,
+//! so the log worker guard is dropped (and flushed) first.
 
 #![forbid(unsafe_code)]
 
+mod connect;
+mod dispatch;
+mod logging;
+mod panic;
+
+use ferrolink_cli::LaunchMode;
+use ferrolink_core::store::{Store, StorePaths};
+use tracing::Level;
+
 fn main() {
-    println!("ferrolink {}", env!("CARGO_PKG_VERSION"));
+    let code = run();
+    std::process::exit(code);
+}
+
+/// Parses the command line, runs the chosen mode and returns the process exit code.
+fn run() -> i32 {
+    panic::install();
+    let request = match ferrolink_cli::parse(std::env::args_os().skip(1)) {
+        Ok(request) => request,
+        Err(err) => {
+            eprintln!("ferrolink: {err}");
+            eprintln!("Run 'ferrolink /?' for help.");
+            return err.exit_code();
+        }
+    };
+    match &request.mode {
+        LaunchMode::Help(text) => {
+            print!("{text}");
+            return 0;
+        }
+        LaunchMode::Version => {
+            println!("ferrolink {}", env!("CARGO_PKG_VERSION"));
+            return 0;
+        }
+        _ => {}
+    }
+    let public_mode = matches!(&request.mode, LaunchMode::Connect(args) if args.public_mode);
+    let paths = match request.config_dir.as_deref() {
+        Some(dir) => Ok(StorePaths::in_dir(dir)),
+        None => StorePaths::default_for_user(),
+    };
+    let store = match open_store(paths, public_mode) {
+        Ok(store) => store,
+        Err(message) => {
+            logging::report(Level::ERROR, &message);
+            return 1;
+        }
+    };
+    let _log = logging::start(
+        &store,
+        request.log_level.as_deref(),
+        std::env::var("FERROLINK_LOG").ok().as_deref(),
+    );
+    for warning in &request.warnings {
+        logging::report(Level::WARN, warning);
+    }
+    dispatch::run(request.mode, store)
+}
+
+/// Opens the store read-only in `/public` mode and read-write otherwise.
+fn open_store(
+    paths: Result<StorePaths, ferrolink_core::store::StoreError>,
+    public: bool,
+) -> Result<Store, String> {
+    let paths = paths.map_err(|err| format!("cannot find the config directory: {err}"))?;
+    let opened = if public {
+        Store::open_read_only(paths)
+    } else {
+        Store::open(paths)
+    };
+    opened.map_err(|err| format!("cannot open the store: {err}"))
 }
