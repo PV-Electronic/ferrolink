@@ -138,8 +138,7 @@ impl Ports for LivePorts {
             WindowOp::ToggleFullscreen => self.control.toggle_fullscreen(),
             WindowOp::Repaint => self.control.request_repaint(),
             WindowOp::Close => self.control.close(),
-            // `WindowControl` cannot change the title yet (hand-off T-029, requests).
-            WindowOp::Title(_) => {}
+            WindowOp::Title(title) => self.control.set_title(title),
         }
     }
 
