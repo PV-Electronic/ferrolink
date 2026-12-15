@@ -6,6 +6,8 @@ Legend: **[code]** an agent can do it · **[lab]** needs a real server or machin
 
 ## A. Blockers for a releasable MVP
 
+Progress: A1 (T-032 release builds) merged in `a1f4047`. A2 (licence texts) done in the same merge. A3, A4, A5, A6 merged in `218f2c3`. A7 and A8 are in contract task C-2 (`task/C-2-contract-clipboard-wording`), being implemented now. A9 waits for your approval.
+
 | # | Item | Type | Source |
 |---|---|---|---|
 | A1 | T-032 release builds: review and merge. Cargo sections are on `task/T-032-t-032-run` (`20518b6`). Review still to run. | [code] | T-032 hand-off |
