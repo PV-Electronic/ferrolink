@@ -41,7 +41,6 @@ toml = "1.2"
 uuid = { version = "1.29", features = ["v4", "serde"] }
 # Version change? Re-check the advisory ignores in deny.toml and .cargo/audit.toml.
 chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
-directories = "6.0"
 secrecy = { version = "0.10", features = ["serde"] }
 zeroize = "1.9"
 sha2 = "0.11"

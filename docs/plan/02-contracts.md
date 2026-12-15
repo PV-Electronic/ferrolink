@@ -183,7 +183,7 @@ pub struct StorePaths {
     pub lock: PathBuf,        // dir/ferrolink.lock
 }
 impl StorePaths {
-    pub fn default_for_user() -> Result<Self, StoreError>; // directories::ProjectDirs("dev","FerroLink","FerroLink")
+    pub fn beside_executable() -> Result<Self, StoreError>; // <program folder>/config (was default_for_user, ProjectDirs; changed by owner request)
     pub fn in_dir(dir: &Path) -> Self;
 }
 

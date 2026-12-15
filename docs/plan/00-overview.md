@@ -47,15 +47,31 @@ Process model (MVP):
 
 ## 3. Data on disk
 
-Platform config dir from `directories::ProjectDirs::from("dev", "FerroLink", "FerroLink")`:
+The data lives **beside the program**, so the whole program folder can be moved or copied to another system:
+
+```
+FerroLink/              ← folder with the ferrolink executable
+├── ferrolink           ← program
+└── config/             ← config directory (default; `--config <dir>` replaces it)
+```
+
+Log files go to the operating system's log folder in production builds (release, no `--config`), and beside the program in development builds:
+
+| Platform | Production (release) | Development (debug) or `--config <dir>` |
+|---|---|---|
+| Windows | `%ProgramData%\FerroLink\logs` | `logs\` beside the program, or `<dir>\logs` |
+| macOS | `~/Library/Logs/FerroLink/` | `logs/` beside the program, or `<dir>/logs` |
+| Linux | `logs/` beside the program | same |
 
 | File | Content | Writer rule |
 |---|---|---|
-| `connections.toml` | schema version, defaults, profiles, connections (1.0: folders) | locked read-modify-write, atomic rename |
-| `settings.toml` | app settings (theme, keyboard grab policy, log level) | same |
-| `state.toml` | recents (max 50 kept, 10 shown), favorites order, never-save hosts | same |
-| `ferrolink.lock` | advisory lock file used by all writers | `std::fs::File::lock` (stable since Rust 1.89), held only during a write |
-| `logs/ferrolink-<YYYY-MM-DD>-<pid>.log` | per-process log | files older than 7 days deleted at startup |
+| `config/connections.toml` | schema version, defaults, profiles, connections (1.0: folders) | locked read-modify-write, atomic rename |
+| `config/settings.toml` | app settings (theme, keyboard grab policy, log level) | same |
+| `config/state.toml` | recents (max 50 kept, 10 shown), favorites order, never-save hosts | same |
+| `config/ferrolink.lock` | advisory lock file used by all writers | `std::fs::File::lock` (stable since Rust 1.89), held only during a write |
+| `logs/ferrolink-<YYYY-MM-DD>-<pid>.log` | per-process log: every error, exception (panic) and warning, from start-up on | files older than 7 days deleted at startup |
+
+Logging starts before the config is opened, so a failure to open the config is also written to the log. `/public` writes no files at all.
 
 Secrets: OS keychain via `keyring`, service name `dev.ferrolink`, account = `SecretKey::to_account()` (see contracts).
 

@@ -43,7 +43,7 @@ impl Launcher {
     pub(super) fn new(ctx: &Context, store: Store, exe: PathBuf) -> Self {
         let applied_theme = store.settings().theme;
         theme::apply(ctx, applied_theme);
-        let default_dir = StorePaths::default_for_user().ok().map(|paths| paths.dir);
+        let default_dir = StorePaths::beside_executable().ok().map(|paths| paths.dir);
         let config_dir = config_override(&store.paths().dir, default_dir.as_deref());
         Self {
             store,

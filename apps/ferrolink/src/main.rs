@@ -26,12 +26,23 @@ fn guard_panics<F: FnOnce() -> i32 + std::panic::UnwindSafe>(f: F) -> i32 {
 }
 
 /// Parses the command line, runs the chosen mode and returns the process exit code.
+///
+/// Logging starts before anything that can fail (parsing, opening the store), so every error is
+/// written to the log file. Help and version print and exit without a log file.
 fn run() -> i32 {
     panic::install();
+    let env_level = std::env::var("FERROLINK_LOG").ok();
     let request = match ferrolink_cli::parse(std::env::args_os().skip(1)) {
         Ok(request) => request,
         Err(err) => {
-            eprintln!("ferrolink: {err}");
+            let _log = logging::start(
+                &logging::logs_dirs(None),
+                None,
+                env_level.as_deref(),
+                "",
+                false,
+            );
+            logging::report(Level::ERROR, &err.to_string());
             eprintln!("Run 'ferrolink /?' for help.");
             return err.exit_code();
         }
@@ -50,24 +61,31 @@ fn run() -> i32 {
     let public_mode = matches!(&request.mode, LaunchMode::Connect(args) if args.public_mode);
     let paths = match request.config_dir.as_deref() {
         Some(dir) => Ok(StorePaths::in_dir(dir)),
-        None => StorePaths::default_for_user(),
+        None => StorePaths::beside_executable(),
     };
-    let store = match open_store(paths, public_mode) {
+    let store = open_store(paths, public_mode);
+    let settings_level = store
+        .as_ref()
+        .map(|store| store.settings().log_level.clone())
+        .unwrap_or_default();
+    let logs = logging::logs_dirs(request.config_dir.as_deref());
+    let _log = logging::start(
+        &logs,
+        request.log_level.as_deref(),
+        env_level.as_deref(),
+        &settings_level,
+        public_mode,
+    );
+    for warning in &request.warnings {
+        logging::report(Level::WARN, warning);
+    }
+    let store = match store {
         Ok(store) => store,
         Err(message) => {
             logging::report(Level::ERROR, &message);
             return 1;
         }
     };
-    let _log = logging::start(
-        &store,
-        request.log_level.as_deref(),
-        std::env::var("FERROLINK_LOG").ok().as_deref(),
-        public_mode,
-    );
-    for warning in &request.warnings {
-        logging::report(Level::WARN, warning);
-    }
     dispatch::run(request.mode, store)
 }
 

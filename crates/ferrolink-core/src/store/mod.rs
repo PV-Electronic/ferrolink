@@ -32,13 +32,20 @@ pub struct StorePaths {
     pub lock: PathBuf,
 }
 
+/// The folder that holds the program file, or `None` when the program path is unknown.
+pub fn executable_dir() -> Option<PathBuf> {
+    std::env::current_exe()
+        .ok()?
+        .parent()
+        .map(Path::to_path_buf)
+}
+
 impl StorePaths {
-    /// Paths in the user's config directory (`directories::ProjectDirs`
-    /// "dev", "FerroLink", "FerroLink").
-    pub fn default_for_user() -> Result<Self, StoreError> {
-        let dirs = directories::ProjectDirs::from("dev", "FerroLink", "FerroLink")
-            .ok_or(StoreError::NoConfigDir)?;
-        Ok(Self::in_dir(dirs.config_dir()))
+    /// Paths in `config` beside the program file, so copying the program folder copies the
+    /// settings with it.
+    pub fn beside_executable() -> Result<Self, StoreError> {
+        let dir = executable_dir().ok_or(StoreError::NoConfigDir)?;
+        Ok(Self::in_dir(&dir.join("config")))
     }
 
     /// Paths inside the given directory.

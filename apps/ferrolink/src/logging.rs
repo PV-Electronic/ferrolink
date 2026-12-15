@@ -1,18 +1,18 @@
 //! Log setup: level precedence, the key-logging caps (spike S1, question 7), the per-process log
-//! file under `<config dir>/logs` and the seven-day pruning.
+//! file (folders chosen by [`logs_dirs`]) and the seven-day pruning.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, IsTerminal};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use chrono::{Local, NaiveDate};
-use ferrolink_core::store::Store;
+use ferrolink_core::store::executable_dir;
 use tracing::{Level, Metadata};
 use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
 use tracing_subscriber::filter::{filter_fn, EnvFilter};
-use tracing_subscriber::fmt;
+use tracing_subscriber::fmt::{self, MakeWriter};
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::util::SubscriberInitExt;
 
@@ -31,7 +31,7 @@ static STDERR_LOGGING: AtomicBool = AtomicBool::new(false);
 
 /// Keeps the log writer alive; dropping it flushes the file.
 pub struct LogGuard {
-    _worker: Option<WorkerGuard>,
+    _workers: Vec<WorkerGuard>,
 }
 
 /// Picks the filter text: command line, then `FERROLINK_LOG`, then the settings, then `info`.
@@ -45,28 +45,96 @@ pub fn level_for(cli: Option<&str>, env: Option<&str>, settings: &str) -> String
         .to_owned()
 }
 
-/// Starts logging for this process. In `public` mode nothing is written to disk: no log
-/// directory, no pruning and no file; records go to stderr only. Failure to open the log file is
-/// reported and logging continues on stderr only.
-pub fn start(store: &Store, cli: Option<&str>, env: Option<&str>, public: bool) -> LogGuard {
-    let level = level_for(cli, env, &store.settings().log_level);
+/// The folder for log files.
+///
+/// - `--config <dir>`: `<dir>/logs` (tests and development).
+/// - Development build (debug): `logs` beside the program.
+/// - Production build (release), no `--config`: the operating system's log folder for
+///   applications: `%ProgramData%\FerroLink\logs` on Windows, `~/Library/Logs/FerroLink` on macOS.
+///   Other systems keep `logs` beside the program.
+///
+/// `None` when no folder can be named.
+///
+/// Production builds write to both the operating system folder and `logs` beside the program, so
+/// the log is easy to find next to the app. The same record goes to every folder listed.
+pub fn logs_dirs(config_dir: Option<&Path>) -> Vec<PathBuf> {
+    if let Some(dir) = config_dir {
+        return vec![dir.join("logs")];
+    }
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    if !cfg!(debug_assertions) {
+        dirs.extend(production_logs_dir());
+    }
+    dirs.extend(beside_program());
+    dirs.dedup();
+    dirs
+}
+
+/// `logs` beside the program file.
+fn beside_program() -> Option<PathBuf> {
+    executable_dir().map(|dir| dir.join("logs"))
+}
+
+/// The production log folder of the operating system (see [`logs_dirs`]).
+#[cfg(windows)]
+fn production_logs_dir() -> Option<PathBuf> {
+    let base = std::env::var_os("ProgramData")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"C:\ProgramData"));
+    Some(base.join("FerroLink").join("logs"))
+}
+
+/// The production log folder of the operating system (see [`logs_dirs`]).
+#[cfg(target_os = "macos")]
+fn production_logs_dir() -> Option<PathBuf> {
+    std::env::var_os("HOME").map(|home| PathBuf::from(home).join("Library/Logs/FerroLink"))
+}
+
+/// The production log folder of the operating system (see [`logs_dirs`]).
+#[cfg(not(any(windows, target_os = "macos")))]
+fn production_logs_dir() -> Option<PathBuf> {
+    beside_program()
+}
+
+/// Starts logging for this process. `settings` is the level from the settings file, used when
+/// neither the command line nor `FERROLINK_LOG` names one. In `public` mode nothing is written to
+/// disk: no log directory, no pruning and no file; records go to stderr only. A log directory that
+/// cannot be used is reported and logging continues on stderr only.
+pub fn start(
+    logs_dirs: &[PathBuf],
+    cli: Option<&str>,
+    env: Option<&str>,
+    settings: &str,
+    public: bool,
+) -> LogGuard {
+    let level = level_for(cli, env, settings);
     if public {
-        init(&level, None, true);
-        return LogGuard { _worker: None };
+        init(&level, Vec::new(), true);
+        return LogGuard {
+            _workers: Vec::new(),
+        };
     }
-    let logs_dir = store.paths().dir.join("logs");
-    let (writer, guard, file_error) = match prepare_log_file(&logs_dir, SystemTime::now()) {
-        Ok(file) => {
-            let (writer, guard) = tracing_appender::non_blocking(file);
-            (Some(writer), Some(guard), None)
+    let mut writers = Vec::new();
+    let mut guards = Vec::new();
+    let mut problems = Vec::new();
+    if logs_dirs.is_empty() {
+        problems.push("log file unavailable: the program path is unknown".to_owned());
+    }
+    for dir in logs_dirs {
+        match prepare_log_file(dir, SystemTime::now()) {
+            Ok(file) => {
+                let (writer, guard) = tracing_appender::non_blocking(file);
+                writers.push(writer);
+                guards.push(guard);
+            }
+            Err(err) => problems.push(format!("log file unavailable in {}: {err}", dir.display())),
         }
-        Err(err) => (None, None, Some(err)),
-    };
-    init(&level, writer, std::io::stderr().is_terminal());
-    if let Some(err) = file_error {
-        report(Level::WARN, &format!("log file unavailable: {err}"));
     }
-    LogGuard { _worker: guard }
+    init(&level, writers, std::io::stderr().is_terminal());
+    for message in problems {
+        report(Level::WARN, &message);
+    }
+    LogGuard { _workers: guards }
 }
 
 /// Reports a message to the log and, when no stderr layer prints it, to stderr.
@@ -147,8 +215,9 @@ fn prepare_log_file(logs_dir: &Path, now: SystemTime) -> io::Result<File> {
 }
 
 /// Installs the global subscriber: the filter, the caps, an optional file and an optional stderr.
-fn init(level: &str, file: Option<NonBlocking>, to_stderr: bool) {
-    let file_layer = file.map(|writer| fmt::layer().with_ansi(false).with_writer(writer));
+fn init(level: &str, files: Vec<NonBlocking>, to_stderr: bool) {
+    let file_layer =
+        (!files.is_empty()).then(|| fmt::layer().with_ansi(false).with_writer(Fanout(files)));
     let stderr_layer = to_stderr.then(|| fmt::layer().with_writer(io::stderr));
     STDERR_LOGGING.store(to_stderr, Ordering::SeqCst);
     let _ = tracing_subscriber::registry()
@@ -157,6 +226,35 @@ fn init(level: &str, file: Option<NonBlocking>, to_stderr: bool) {
         .with(file_layer)
         .with(stderr_layer)
         .try_init();
+}
+
+/// Writes every record to each of the log folders, so the same line lands beside the program and
+/// in the operating system's folder.
+#[derive(Clone)]
+struct Fanout(Vec<NonBlocking>);
+
+impl io::Write for Fanout {
+    fn write(&mut self, data: &[u8]) -> io::Result<usize> {
+        for writer in &mut self.0 {
+            writer.write_all(data)?;
+        }
+        Ok(data.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        for writer in &mut self.0 {
+            writer.flush()?;
+        }
+        Ok(())
+    }
+}
+
+impl<'a> MakeWriter<'a> for Fanout {
+    type Writer = Fanout;
+
+    fn make_writer(&'a self) -> Self::Writer {
+        self.clone()
+    }
 }
 
 #[cfg(test)]
@@ -259,6 +357,41 @@ mod tests {
         assert_eq!(level_for(None, Some("warn"), "error"), "warn");
         assert_eq!(level_for(Some(" "), None, "error"), "error");
         assert_eq!(level_for(None, None, ""), "info");
+    }
+
+    #[test]
+    fn config_override_puts_logs_in_the_config_folder() {
+        let dir = Path::new("/somewhere/else");
+        assert_eq!(logs_dirs(Some(dir)), vec![dir.join("logs")]);
+    }
+
+    #[test]
+    fn development_builds_keep_logs_beside_the_program() {
+        if cfg!(debug_assertions) {
+            let dirs = logs_dirs(None);
+            assert_eq!(
+                dirs.last().map(|dir| dir.as_path()),
+                beside_program().as_deref()
+            );
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn production_logs_live_in_programdata() {
+        let path = production_logs_dir().expect("a ProgramData folder is named");
+        assert!(path.ends_with(r"FerroLink\logs"), "{}", path.display());
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn production_logs_use_the_macos_logs_folder() {
+        let path = production_logs_dir().expect("HOME is set");
+        assert!(
+            path.ends_with("Library/Logs/FerroLink"),
+            "{}",
+            path.display()
+        );
     }
 
     #[test]
