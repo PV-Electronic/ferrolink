@@ -1,0 +1,140 @@
+# Unsigned release builds (task T-032). Runs on a version tag such as v0.1.0.
+#
+# Linux and Windows archives come from cargo-dist (dist-workspace.toml).
+# macOS ships FerroLink.app in a zip, built by packaging/macos/build-app.sh, because cargo-dist
+# would produce a bare binary tarball for the macOS targets. The cargo-dist plan still lists them.
+# Nothing here is signed or notarised: signing is task V-040. No secrets are used.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_DIST_VERSION: "0.34.0"
+
+jobs:
+  plan:
+    name: cargo dist plan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-dist@${{ env.CARGO_DIST_VERSION }}
+
+      - name: Check the cargo-dist configuration
+        run: dist plan
+
+  build:
+    name: build ${{ matrix.target }}
+    needs: plan
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            runner: ubuntu-latest
+            package: dist
+          - target: x86_64-pc-windows-msvc
+            runner: windows-latest
+            package: dist
+          # Native arm64 Windows runner. Not verified yet: see docs/handoff/T-032.md.
+          - target: aarch64-pc-windows-msvc
+            runner: windows-11-arm
+            package: dist
+          - target: aarch64-apple-darwin
+            runner: macos-latest
+            package: app
+          - target: x86_64-apple-darwin
+            runner: macos-latest
+            package: app
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v7
+
+      # Keep this package list identical to .github/workflows/ci.yml and docs/ONBOARDING.md (Linux).
+      - name: Install Linux packages
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y build-essential pkg-config cmake git \
+            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
+            libdbus-1-dev \
+            libasound2-dev \
+            mesa-vulkan-drivers
+
+      - name: Install NASM
+        if: runner.os == 'Windows' && matrix.target == 'x86_64-pc-windows-msvc'
+        uses: ilammy/setup-nasm@v1
+
+      # Installs the version and components pinned in rust-toolchain.toml.
+      - name: Install Rust toolchain
+        run: rustup toolchain install
+
+      - name: Add target
+        run: rustup target add ${{ matrix.target }}
+
+      - uses: taiki-e/install-action@v2
+        if: matrix.package == 'dist'
+        with:
+          tool: cargo-dist@${{ env.CARGO_DIST_VERSION }}
+
+      - name: Build archives with cargo-dist
+        if: matrix.package == 'dist'
+        run: dist build --artifacts=local --target ${{ matrix.target }}
+
+      - name: Build FerroLink.app
+        if: matrix.package == 'app'
+        shell: bash
+        env:
+          TARGET: ${{ matrix.target }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          cargo build --locked --release -p ferrolink --target "$TARGET"
+          packaging/macos/build-app.sh "target/$TARGET/release/ferrolink" "$version" "$TARGET" target/app
+          (cd target/app && shasum -a 256 ./*.zip > "FerroLink-$version-$TARGET.zip.sha256")
+
+      - name: Upload archives
+        if: matrix.package == 'dist'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.target }}
+          path: target/distrib/*
+          if-no-files-found: error
+
+      - name: Upload app bundle
+        if: matrix.package == 'app'
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.target }}
+          path: target/app/*
+          if-no-files-found: error
+
+  release:
+    name: publish GitHub release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: List release files
+        run: ls -la artifacts
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: artifacts/*
+          fail_on_unmatched_files: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          generate_release_notes: true
