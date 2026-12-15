@@ -23,6 +23,7 @@ mstsc options (case-insensitive, prefix / or -, value after a colon):
   /edit <file.rdp>       Open the edit dialog for a .rdp file.
   /l                     List the monitors and exit.
   /?, -h, --help         Show this help.
+  A bare /h (no value) is help, like -h. /h:<n> is the height; see /w:<n>.
 
 GNU options (--name value or --name=value):
   --user <user>          User name. DOMAIN\user and user@domain are accepted.

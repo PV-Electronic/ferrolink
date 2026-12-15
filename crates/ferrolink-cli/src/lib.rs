@@ -138,6 +138,29 @@ mod tests {
     }
 
     #[test]
+    fn directory_positional_is_not_a_file() {
+        // A directory is not an existing file: as a path it is an unknown `/` option, never an
+        // RdpFile target.
+        let dir = tempfile::tempdir().expect("tempdir");
+        let text = dir.path().to_str().expect("utf-8 temp path");
+        let result = parse([text]);
+        assert!(
+            !matches!(
+                result,
+                Ok(LaunchRequest {
+                    mode: LaunchMode::Connect(ConnectArgs {
+                        target: ConnectTarget::RdpFile(_),
+                        ..
+                    }),
+                    ..
+                })
+            ),
+            "a directory must not become an RdpFile: {result:?}"
+        );
+        assert!(matches!(result, Err(CliError::Unknown(_))), "{result:?}");
+    }
+
+    #[test]
     fn admin_and_console_alias() {
         for args in [
             ["/v:s", "/admin"],

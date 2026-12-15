@@ -459,11 +459,12 @@ fn unsupported(opt: Opt, display: &str) -> CliError {
     }
 }
 
-/// A `.rdp` name or an existing path (the only filesystem check in the parser).
+/// A `.rdp` name or an existing file (the only filesystem check in the parser).
+/// Directories do not count as files.
 fn is_rdp_or_existing(arg: &OsStr) -> bool {
     arg.to_str()
         .is_some_and(|text| text.to_ascii_lowercase().ends_with(".rdp"))
-        || Path::new(arg).exists()
+        || Path::new(arg).is_file()
 }
 
 fn invalid(option: &str, reason: &str) -> CliError {
