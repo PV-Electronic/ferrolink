@@ -4,7 +4,7 @@
 mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{
-    install_menu, install_open_handler, install_panel_button, take_menu_requests,
+    install_menu, install_open_handler, install_panel_button, set_dock_icon, take_menu_requests,
     take_opened_files, take_panel_toggle,
 };
 
@@ -41,3 +41,7 @@ pub(crate) fn take_menu_requests() -> (bool, bool) {
 pub(crate) fn take_opened_files() -> Vec<std::path::PathBuf> {
     Vec::new()
 }
+
+/// Off macOS the window itself carries the icon.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn set_dock_icon(_png: &[u8]) {}

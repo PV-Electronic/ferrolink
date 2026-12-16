@@ -35,8 +35,11 @@ pub fn run(deps: LauncherDeps) -> anyhow::Result<()> {
             ctx.request_repaint();
         }
     });
+    // Without an icon of its own, eframe shows the egui logo.
+    let icon = eframe::icon_data::from_png_bytes(crate::icons::APP_PNG)?;
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
+            .with_icon(Arc::new(icon))
             .with_title("FerroLink")
             .with_inner_size([760.0, 600.0])
             .with_min_inner_size([560.0, 480.0]),

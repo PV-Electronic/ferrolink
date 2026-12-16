@@ -8,6 +8,8 @@
 	<string>FerroLink</string>
 	<key>CFBundleExecutable</key>
 	<string>ferrolink</string>
+	<key>CFBundleIconFile</key>
+	<string>FerroLink</string>
 	<key>CFBundleIdentifier</key>
 	<string>dev.ferrolink.app</string>
 	<key>CFBundleInfoDictionaryVersion</key>

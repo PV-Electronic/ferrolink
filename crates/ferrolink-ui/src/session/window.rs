@@ -413,7 +413,11 @@ impl SessionWindow {
 
     fn create(&mut self, event_loop: &ActiveEventLoop) -> anyhow::Result<()> {
         let (w, h) = Self::initial_size(event_loop, &self.options);
+        let icon = eframe::icon_data::from_png_bytes(crate::icons::SESSION_PNG)
+            .ok()
+            .and_then(|i| winit::window::Icon::from_rgba(i.rgba, i.width, i.height).ok());
         let attributes = winit::window::Window::default_attributes()
+            .with_window_icon(icon)
             .with_title(self.options.title.clone())
             .with_inner_size(winit::dpi::LogicalSize::new(f64::from(w), f64::from(h)));
         let gfx = Gfx::new(event_loop, attributes)?;
@@ -429,6 +433,8 @@ impl SessionWindow {
             });
         let size = gfx.window.inner_size();
         self.mapper.set_client((size.width, size.height));
+        // macOS has no window icons: the session process shows its own icon in the Dock.
+        crate::platform::set_dock_icon(crate::icons::SESSION_PNG);
         let control = self.control.clone();
         crate::platform::install_panel_button(&gfx.window, move || control.request_repaint());
         self.gfx = Some(gfx);

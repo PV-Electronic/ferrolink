@@ -23,7 +23,7 @@ repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
 plist_template="$repo_root/packaging/macos/Info.plist"
 licenses="$repo_root/packaging/licenses/THIRD-PARTY-LICENSES.txt"
 
-for required in "$binary" "$plist_template" "$repo_root/LICENSE" "$repo_root/THIRD-PARTY-NOTICES.md" "$licenses"; do
+for required in "$binary" "$plist_template" "$repo_root/packaging/macos/FerroLink.icns" "$repo_root/LICENSE" "$repo_root/THIRD-PARTY-NOTICES.md" "$licenses"; do
     if [ ! -f "$required" ]; then
         echo "missing file: $required" >&2
         exit 1
@@ -35,7 +35,8 @@ stage="$(mktemp -d)"
 trap 'rm -rf "$stage"' EXIT
 
 app="$stage/$name/FerroLink.app"
-mkdir -p "$app/Contents/MacOS"
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources"
+cp "$repo_root/packaging/macos/FerroLink.icns" "$app/Contents/Resources/"
 cp "$binary" "$app/Contents/MacOS/ferrolink"
 chmod 755 "$app/Contents/MacOS/ferrolink"
 

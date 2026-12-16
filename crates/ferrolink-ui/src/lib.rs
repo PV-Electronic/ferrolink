@@ -5,6 +5,7 @@
 pub mod api;
 #[doc(hidden)]
 pub mod dialogs;
+mod icons;
 mod launcher;
 mod monitors;
 pub mod os_integration;

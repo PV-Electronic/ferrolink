@@ -17,7 +17,8 @@ use objc2_app_kit::{
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use objc2_foundation::{
-    NSAppleEventDescriptor, NSAppleEventManager, NSNotification, NSNotificationCenter, NSString,
+    NSAppleEventDescriptor, NSAppleEventManager, NSData, NSNotification, NSNotificationCenter,
+    NSString,
 };
 
 /// Apple event four-character codes.
@@ -279,6 +280,19 @@ pub(crate) fn install_panel_button(
     ns_window.addTitlebarAccessoryViewController(&controller);
     // The button does not retain its target.
     std::mem::forget(target);
+}
+
+/// Replaces the Dock icon of this process with the PNG in `png`. Call on the main thread.
+pub(crate) fn set_dock_icon(png: &[u8]) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let data = NSData::with_bytes(png);
+    let Some(image) = NSImage::initWithData(NSImage::alloc(), &data) else {
+        return;
+    };
+    // SAFETY: the image is a valid NSImage; AppKit retains it.
+    unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
 }
 
 /// Whether the title bar button was clicked since the last call.
