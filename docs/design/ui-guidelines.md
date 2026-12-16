@@ -30,3 +30,6 @@ Rules for every screen:
 
 Every dialog opens in the centre of its window. Questions and forms use `egui::Modal`;
 information windows use `widgets::centered_window`, never `egui::Window::new` directly.
+
+Dialogs use `widgets::dialog` (24 pt inner margin) and `widgets::dialog_title` (centred heading).
+Form labels sit in one column, and the fields all start at the same place.

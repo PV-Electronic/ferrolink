@@ -2,12 +2,12 @@
 //! and the warning shown before credentials are sent on a Standard RDP Security connection.
 //! Subject, issuer and other server text pass through `printable` before they are drawn.
 
-use egui::{Context, Id, Key, Modal, RichText, Ui};
+use egui::{Context, Id, Key, RichText, Ui};
 use ferrolink_core::model::CertPin;
 use ferrolink_transport::{PresentedCert, TrustDecision};
 
 use crate::theme::{metrics, palette, Platform};
-use crate::widgets::{destructive_button, muted_label, primary_button};
+use crate::widgets::{destructive_button, dialog, dialog_title, muted_label, primary_button};
 
 /// Width of the dialogs, in points.
 const DIALOG_WIDTH: f32 = 460.0;
@@ -81,7 +81,7 @@ pub fn show(
     old_pin: Option<&CertPin>,
 ) -> Option<TrustDecision> {
     let mut chosen = None;
-    let modal = Modal::new(Id::unique("ferrolink-cert-trust")).show(ctx, |ui| {
+    let modal = dialog(ctx, Id::unique("ferrolink-cert-trust")).show(ctx, |ui| {
         ui.set_width(DIALOG_WIDTH);
         chosen = match old_pin {
             Some(pin) => changed_body(ui, cert, pin),
@@ -96,9 +96,9 @@ pub fn show(
 pub fn legacy_warning(ctx: &Context, host: &str) -> Option<LegacyChoice> {
     let host = printable(host);
     let mut chosen = None;
-    let modal = Modal::new(Id::unique("ferrolink-legacy-warning")).show(ctx, |ui| {
+    let modal = dialog(ctx, Id::unique("ferrolink-legacy-warning")).show(ctx, |ui| {
         ui.set_width(DIALOG_WIDTH);
-        ui.heading(format!("Connect to {host} without TLS?"));
+        dialog_title(ui, format!("Connect to {host} without TLS?"));
         ui.label(format!(
             "{host} offers only Standard RDP Security. FerroLink cannot verify this server, \
              and your password may be readable on the network."
@@ -123,7 +123,7 @@ pub fn legacy_warning(ctx: &Context, host: &str) -> Option<LegacyChoice> {
 
 /// Body of the first-contact dialog.
 fn first_body(ui: &mut Ui, cert: &PresentedCert) -> Option<TrustDecision> {
-    ui.heading("Trust this server's certificate?");
+    dialog_title(ui, "Trust this server's certificate?");
     ui.label(
         "This server's certificate has not been seen before. Check the fingerprint with the \
          server's administrator, then choose how to continue.",
@@ -148,10 +148,9 @@ fn first_body(ui: &mut Ui, cert: &PresentedCert) -> Option<TrustDecision> {
 /// Body of the dialog for a changed certificate: the old and the new side by side.
 fn changed_body(ui: &mut Ui, cert: &PresentedCert, pin: &CertPin) -> Option<TrustDecision> {
     let danger = palette(ui.visuals().dark_mode).danger;
-    ui.label(
-        RichText::new("The certificate for this server changed")
-            .heading()
-            .color(danger),
+    dialog_title(
+        ui,
+        RichText::new("The certificate for this server changed").color(danger),
     );
     ui.label(
         "It differs from the certificate you trusted before. Continue only if you expect the \

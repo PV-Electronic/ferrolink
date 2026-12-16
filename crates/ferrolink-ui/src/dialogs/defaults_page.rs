@@ -3,7 +3,7 @@
 //! It shows the same field rows as the connection form, without the inherited notes, and
 //! outputs the `ConnectionSettings` object that is stored as the defaults.
 
-use egui::{CollapsingHeader, Context, Grid, Id, Modal, Ui};
+use egui::{CollapsingHeader, Context, Grid, Id, Ui};
 use ferrolink_core::model::{ConnectionSettings, ResolvedSettings};
 
 use super::connection_form::{
@@ -11,7 +11,7 @@ use super::connection_form::{
     DialogAction, Inherit,
 };
 use crate::theme::{metrics, Platform};
-use crate::widgets::{muted_label, section_header};
+use crate::widgets::{dialog, dialog_title, muted_label};
 
 /// Width of the page in points.
 const PAGE_WIDTH: f32 = 480.0;
@@ -52,7 +52,7 @@ impl DefaultsPage {
         if !self.open {
             return None;
         }
-        let modal = Modal::new(Id::unique("defaults-page")).show(ctx, |ui| self.body(ui));
+        let modal = dialog(ctx, Id::unique("defaults-page")).show(ctx, |ui| self.body(ui));
         let closing = modal.should_close();
         let outcome = modal
             .inner
@@ -68,7 +68,7 @@ impl DefaultsPage {
         ui.set_width(PAGE_WIDTH);
         let preset = ResolvedSettings::microsoft_rdp_direct();
         let mut eff = resolve_settings(&self.settings, &preset);
-        section_header(ui, "Defaults");
+        dialog_title(ui, "Defaults");
         muted_label(
             ui,
             "Every connection uses these values unless it sets its own.",

@@ -5,13 +5,15 @@
 
 use std::fmt;
 
-use egui::{Context, Id, Key, Modal, Response, TextEdit, Ui};
+use egui::{Context, Id, Key, Response, TextEdit, Ui};
 use ferrolink_secrets::Credentials;
 use secrecy::SecretString;
 use zeroize::Zeroize;
 
 use super::cert_dialog::printable;
-use crate::widgets::{dialog_buttons, inline_bar, BarKind, ConfirmStyle, DialogChoice};
+use crate::widgets::{
+    dialog, dialog_buttons, dialog_title, inline_bar, BarKind, ConfirmStyle, DialogChoice,
+};
 
 /// Width of the prompt, in points.
 const DIALOG_WIDTH: f32 = 420.0;
@@ -66,9 +68,9 @@ impl CredentialPrompt {
     ) -> Option<PromptOutcome> {
         let host = printable(host);
         let mut choice = None;
-        let modal = Modal::new(Id::unique("ferrolink-credential-prompt")).show(ctx, |ui| {
+        let modal = dialog(ctx, Id::unique("ferrolink-credential-prompt")).show(ctx, |ui| {
             ui.set_width(DIALOG_WIDTH);
-            ui.heading(format!("Sign in to {host}"));
+            dialog_title(ui, format!("Sign in to {host}"));
             if let Some(text) = error {
                 inline_bar(ui, BarKind::Error, &printable(text), &[]);
             }

@@ -7,7 +7,7 @@
 use std::net::Ipv6Addr;
 
 use egui::{
-    Align, Button, CollapsingHeader, ComboBox, Context, DragValue, Grid, Id, Key, Layout, Modal,
+    Align, Button, CollapsingHeader, ComboBox, Context, DragValue, Grid, Id, Key, Layout,
     Modifiers, TextEdit, Ui,
 };
 use ferrolink_core::display::PRESETS;
@@ -18,14 +18,18 @@ use ferrolink_core::model::{
 
 use crate::theme::{metrics, Platform};
 use crate::widgets::{
-    inline_bar, muted_label, primary_button, section_header, star_toggle, BarKind,
+    dialog, dialog_title, inline_bar, muted_label, primary_button, star_toggle, BarKind,
 };
 
 /// Shows the 16-bit colour option. Off until the Windows lab checks of spike S1 pass.
 pub const SHOW_16BIT: bool = false;
 
 /// Width of the dialog in points.
-const DIALOG_WIDTH: f32 = 480.0;
+const DIALOG_WIDTH: f32 = 560.0;
+/// Width of the label column, so the fields of all grids start at the same place.
+const LABEL_WIDTH: f32 = 110.0;
+/// Width of the display name field.
+const NAME_WIDTH: f32 = 240.0;
 /// Width of the text fields in points.
 const FIELD_WIDTH: f32 = 260.0;
 
@@ -420,10 +424,19 @@ fn grid_row(
     label: &str,
     control: impl FnOnce(&mut Ui, &mut ResolvedSettings),
 ) {
-    ui.label(label);
+    label_cell(ui, label);
     control(ui, eff);
     note(ui, eff, inherit, field);
     ui.end_row();
+}
+
+/// A label in the label column. Returns its id, to name the field after it.
+fn label_cell(ui: &mut Ui, label: &str) -> Id {
+    ui.horizontal(|ui| {
+        ui.set_min_width(LABEL_WIDTH);
+        ui.label(label).id
+    })
+    .inner
 }
 
 /// A row with a text field for an optional value, linked to its visible label.
@@ -436,7 +449,7 @@ fn text_row(
     id: &str,
     value: impl FnOnce(&mut ResolvedSettings) -> &mut Option<String>,
 ) {
-    let label_id = ui.label(label).id;
+    let label_id = label_cell(ui, label);
     text_option(ui, id, label_id, value(eff));
     note(ui, eff, inherit, field);
     ui.end_row();
@@ -458,7 +471,7 @@ fn note(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>, field: Fi
 
 /// A row for a 1.0 feature: a disabled drop-down with the hint "Available in 1.0".
 fn later_row(ui: &mut Ui, label: &str, selected: &str) {
-    ui.label(label);
+    label_cell(ui, label);
     ui.add_enabled_ui(false, |ui| {
         ComboBox::from_id_salt(label)
             .selected_text(selected)
@@ -723,7 +736,7 @@ impl ConnectionForm {
             return None;
         }
         let modal =
-            Modal::new(Id::unique("connection-form")).show(ctx, |ui| self.body(ui, defaults));
+            dialog(ctx, Id::unique("connection-form")).show(ctx, |ui| self.body(ui, defaults));
         let closing = modal.should_close();
         let outcome = modal
             .inner
@@ -743,9 +756,9 @@ impl ConnectionForm {
 
     fn body(&mut self, ui: &mut Ui, defaults: &ResolvedSettings) -> Option<FormOutcome> {
         let enter = enter_pressed(ui);
-        ui.set_width(DIALOG_WIDTH);
+        ui.set_width(DIALOG_WIDTH.min(ui.ctx().content_rect().width() - 80.0));
         let mut eff = resolve_settings(&self.draft.settings, defaults);
-        section_header(ui, self.title());
+        dialog_title(ui, self.title());
         self.identity(ui);
         if !self.errors.is_empty() {
             inline_bar(ui, BarKind::Error, &self.errors.join("; "), &[]);
@@ -783,19 +796,23 @@ impl ConnectionForm {
         action.and_then(|action| self.submit(action, &mut eff, defaults))
     }
 
-    /// The Host, Name and favourite rows.
+    /// The host row, and the display name row with the favourite star.
     fn identity(&mut self, ui: &mut Ui) {
         let spacing = metrics(Platform::current()).item_spacing;
+        let height = ui.spacing().interact_size.y;
+        let host_width = (ui.available_width() - LABEL_WIDTH - spacing.x).max(NAME_WIDTH);
         Grid::new("connection-identity")
-            .num_columns(3)
+            .num_columns(2)
             .spacing(spacing)
             .show(ui, |ui| {
-                let host_label = ui.label("Host").id;
+                let host_label = label_cell(ui, "Host (FQDN)");
                 let host = TextEdit::singleline(&mut self.draft.host)
                     .id(Id::unique(HOST_FIELD))
-                    .desired_width(FIELD_WIDTH)
                     .hint_text("host name, IP or host:port");
-                let response = ui.add(host).labelled_by(host_label);
+                // `add_sized`: a grid cell would otherwise squeeze the field.
+                let response = ui
+                    .add_sized([host_width, height], host)
+                    .labelled_by(host_label);
                 if self.focus_host {
                     response.request_focus();
                     self.focus_host = false;
@@ -803,15 +820,20 @@ impl ConnectionForm {
                 if response.changed() {
                     follow_host(&mut self.draft, self.name_edited);
                 }
-                star_toggle(ui, &mut self.draft.favorite);
                 ui.end_row();
-                let name_label = ui.label("Name").id;
-                let name = TextEdit::singleline(&mut self.draft.name)
-                    .id(Id::unique(NAME_FIELD))
-                    .desired_width(FIELD_WIDTH);
-                if ui.add(name).labelled_by(name_label).changed() {
-                    self.name_edited = true;
-                }
+                let name_label = label_cell(ui, "Display name");
+                ui.horizontal(|ui| {
+                    let name =
+                        TextEdit::singleline(&mut self.draft.name).id(Id::unique(NAME_FIELD));
+                    if ui
+                        .add_sized([NAME_WIDTH, height], name)
+                        .labelled_by(name_label)
+                        .changed()
+                    {
+                        self.name_edited = true;
+                    }
+                    star_toggle(ui, &mut self.draft.favorite);
+                });
                 ui.end_row();
             });
     }

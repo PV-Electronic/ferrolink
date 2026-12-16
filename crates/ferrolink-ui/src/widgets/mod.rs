@@ -23,7 +23,7 @@ pub(crate) use focus::install_focus_ring;
 pub use icon::{icon_button, star_toggle, ICON_GLYPHS};
 pub use text::{kbd_hint, kbd_text, muted_label, platform_shortcut, section_header};
 pub use toast::{ToastAction, ToastId, ToastQueue, TOAST_LIFETIME_SECS};
-pub use window::centered_window;
+pub use window::{centered_window, dialog, dialog_title};
 
 /// Draws widgets without a window and reads the accessibility tree.
 #[cfg(test)]
