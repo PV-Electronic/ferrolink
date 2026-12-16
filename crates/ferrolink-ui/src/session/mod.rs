@@ -46,6 +46,7 @@ use self::credential_prompt::{CredentialPrompt, PromptOutcome};
 use self::overlay::{ToolbarAction, HIDE_DELAY_SECS};
 use self::window::{build_event_loop, FrameSource, SessionWindow, WindowControl, WindowOptions};
 use crate::api::SessionWindowDeps;
+use crate::widgets::centered_window;
 use crate::widgets::{inline_bar, BarKind};
 
 /// How long the program waits for the engine to say goodbye after the window closed.
@@ -401,10 +402,8 @@ pub fn security_lines(security: &SecurityInfo) -> Vec<String> {
 }
 
 fn security_details(ctx: &Context, security: &SecurityInfo, open: &mut bool) {
-    egui::Window::new("Security details")
+    centered_window("Security details")
         .open(open)
-        .collapsible(false)
-        .resizable(false)
         .show(ctx, |ui| {
             for line in security_lines(security) {
                 ui.label(line);

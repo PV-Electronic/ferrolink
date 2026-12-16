@@ -10,6 +10,7 @@ mod focus;
 mod icon;
 mod text;
 mod toast;
+mod window;
 
 pub use badge::{badge, BadgeKind};
 pub use bar::{inline_bar, BarKind};
@@ -22,6 +23,7 @@ pub(crate) use focus::install_focus_ring;
 pub use icon::{icon_button, star_toggle, ICON_GLYPHS};
 pub use text::{kbd_hint, kbd_text, muted_label, platform_shortcut, section_header};
 pub use toast::{ToastAction, ToastId, ToastQueue, TOAST_LIFETIME_SECS};
+pub use window::centered_window;
 
 /// Draws widgets without a window and reads the accessibility tree.
 #[cfg(test)]

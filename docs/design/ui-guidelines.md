@@ -25,3 +25,8 @@ Rules for every screen:
 - Delete is undoable (toast with Undo); ask first only when it cannot be undone.
 - The launcher and settings keep the platform's standard menu and shortcuts (New ⌘N/Ctrl+N, Quit,
   Close window). Only the session window passes these keys to the remote computer.
+
+## Dialog position
+
+Every dialog opens in the centre of its window. Questions and forms use `egui::Modal`;
+information windows use `widgets::centered_window`, never `egui::Window::new` directly.
