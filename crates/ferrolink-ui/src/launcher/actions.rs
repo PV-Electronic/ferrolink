@@ -25,7 +25,12 @@ pub enum Action {
     /// Start a session for a saved connection or an unsaved host.
     Connect { target: LaunchTarget, admin: bool },
     /// Start a session for text typed in quick connect (checked as a host first).
-    ConnectText { text: String, admin: bool },
+    ConnectText {
+        text: String,
+        admin: bool,
+        /// Save the host with Standard RDP Security switched on, then connect to that.
+        legacy: bool,
+    },
     /// Make this saved connection the selection (used by Ctrl+E, Ctrl+D and Delete).
     Select(ConnectionId),
     /// Open the connection form for this saved connection.
@@ -54,7 +59,12 @@ impl Launcher {
                 }
                 self.launch(&target, admin);
             }
-            Action::ConnectText { text, admin } => match parse_host(&text) {
+            Action::ConnectText {
+                text,
+                admin,
+                legacy,
+            } => match parse_host(&text) {
+                Ok(host) if legacy => self.connect_old_server(&host, admin),
                 Ok(host) => self.launch(&LaunchTarget::Host(host), admin),
                 Err(message) => {
                     self.toasts.push(message, None);
@@ -72,6 +82,24 @@ impl Launcher {
             Action::Settings => {
                 self.defaults = Some(DefaultsPage::new(default_overrides(&self.store)));
             }
+        }
+    }
+
+    /// Saves `host` as a connection with Standard RDP Security switched on and connects to it.
+    /// The session still shows the security warning on every connect; nothing is remembered
+    /// beyond this one saved connection, which the user can edit or delete like any other.
+    fn connect_old_server(
+        &mut self,
+        host: &crate::dialogs::connection_form::HostInput,
+        admin: bool,
+    ) {
+        let mut conn = Connection::new(&host.host);
+        conn.settings.port = host.port;
+        conn.settings.legacy_security = Some(true);
+        let id = conn.id;
+        if self.write(conn) {
+            self.selected = Some(id);
+            self.launch(&LaunchTarget::Saved(id), admin);
         }
     }
 
@@ -173,4 +201,53 @@ pub fn default_overrides(store: &Store) -> ConnectionSettings {
         &mut settings,
     );
     settings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ferrolink_core::store::StorePaths;
+    use std::path::PathBuf;
+
+    fn launcher(dir: &std::path::Path, ctx: &Context) -> Launcher {
+        let store = Store::open(StorePaths::in_dir(dir)).expect("open temp store");
+        // The program does not exist: starting a session fails with a toast, which is fine here.
+        Launcher::new(ctx, store, PathBuf::from("/nonexistent/ferrolink"))
+    }
+
+    #[test]
+    fn old_server_option_saves_a_connection_with_the_switch_on() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        launcher.apply(
+            &ctx,
+            Action::ConnectText {
+                text: "old-srv.example:3390".to_owned(),
+                admin: false,
+                legacy: true,
+            },
+        );
+        let saved = launcher.store.connections();
+        assert_eq!(saved.len(), 1);
+        assert_eq!(saved[0].host, "old-srv.example");
+        assert_eq!(saved[0].settings.port, Some(3390));
+        assert_eq!(saved[0].settings.legacy_security, Some(true));
+    }
+
+    #[test]
+    fn plain_quick_connect_saves_nothing() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        launcher.apply(
+            &ctx,
+            Action::ConnectText {
+                text: "srv.example".to_owned(),
+                admin: false,
+                legacy: false,
+            },
+        );
+        assert!(launcher.store.connections().is_empty());
+    }
 }

@@ -11,6 +11,7 @@ mod lists;
 mod quick;
 mod shortcuts;
 mod spawn;
+mod status_bar;
 mod time;
 
 use std::sync::{Arc, OnceLock};

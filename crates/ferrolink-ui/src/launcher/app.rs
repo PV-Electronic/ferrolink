@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use egui::{CentralPanel, Context, Panel, ScrollArea, Ui};
+use egui::{CentralPanel, Context, ScrollArea, Ui};
 use ferrolink_core::model::{Connection, ConnectionId};
 use ferrolink_core::store::{Store, StorePaths, Theme};
 
@@ -11,6 +11,7 @@ use super::actions::Action;
 use super::lists;
 use super::quick::{self, QuickState};
 use super::spawn::{config_override, LaunchTarget};
+use super::status_bar::{self, StatusInfo};
 use crate::dialogs::connection_form::{ConnectionForm, FormOutcome};
 use crate::dialogs::defaults_page::{DefaultsOutcome, DefaultsPage};
 use crate::os_integration;
@@ -158,7 +159,7 @@ impl eframe::App for Launcher {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let mut actions = Vec::new();
-        Panel::bottom("footer").show(ui, |ui| lists::footer(ui, &mut actions));
+        status_bar::show(ui, StatusInfo::from_store(&self.store), &mut actions);
         CentralPanel::default().show(ui, |ui| self.body(ui, &mut actions));
         self.dialogs(&ctx, &mut actions);
         if let Some(ToastAction::Undo(toast)) = self.toasts.show(&ctx) {

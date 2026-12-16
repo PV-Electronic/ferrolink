@@ -10,8 +10,8 @@ use super::actions::Action;
 use super::spawn::{LaunchTarget, DEFAULT_PORT};
 use super::time::relative_time;
 use crate::dialogs::connection_form::HostInput;
-use crate::theme::{metrics, palette, Platform};
-use crate::widgets::{kbd_hint, muted_label, star_toggle};
+use crate::theme::palette;
+use crate::widgets::{muted_label, star_toggle};
 
 /// Most recent connections listed.
 const RECENT_ROWS: usize = 10;
@@ -107,21 +107,6 @@ pub fn recents(ui: &mut Ui, store: &Store, actions: &mut Vec<Action>) {
             }
         });
     }
-}
-
-/// Bottom row: new connection and settings, with the shortcut hints.
-pub fn footer(ui: &mut Ui, actions: &mut Vec<Action>) {
-    ui.add_space(metrics(Platform::current()).item_spacing.y);
-    ui.horizontal(|ui| {
-        if ui.button("+ New connection").clicked() {
-            actions.push(Action::New);
-        }
-        kbd_hint(ui, "Ctrl+N");
-        if ui.button("Settings").clicked() {
-            actions.push(Action::Settings);
-        }
-        kbd_hint(ui, "Ctrl+,");
-    });
 }
 
 /// One saved connection in the favorites: star, name, host, and the context menu.

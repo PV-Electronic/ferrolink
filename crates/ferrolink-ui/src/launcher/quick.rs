@@ -29,6 +29,9 @@ pub struct QuickState {
     pub highlight: usize,
     /// Whether the field has to take focus on the next frame.
     pub focus: bool,
+    /// The server only offers Standard RDP Security: the typed host is saved as a connection
+    /// with that switch on, because the switch lives on a saved connection only.
+    pub old_server: bool,
 }
 
 /// The rows for `query`, best first: "Connect to" first when no saved connection matches the
@@ -69,6 +72,12 @@ pub fn show(ui: &mut Ui, state: &mut QuickState, store: &Store, actions: &mut Ve
     }
     let rows = rank_rows(&state.text, store);
     state.highlight = state.highlight.min(rows.len().saturating_sub(1));
+    if rows.iter().any(|row| matches!(row, QuickRow::ConnectTo(_))) {
+        ui.checkbox(
+            &mut state.old_server,
+            "Old server (Standard RDP Security): save as a connection and warn on every connect",
+        );
+    }
     if response.has_focus() || response.lost_focus() {
         read_keys(ui, &response, state, &rows, actions);
     }
@@ -104,14 +113,14 @@ fn read_keys(
     }
     if enter {
         if let Some(row) = rows.get(state.highlight) {
-            actions.push(action_for(row, shift));
+            actions.push(action_for(row, shift, state.old_server));
         }
         response.request_focus();
     }
 }
 
 /// The action that connects to `row`. A typed host is checked when the action runs.
-fn action_for(row: &QuickRow, admin: bool) -> Action {
+fn action_for(row: &QuickRow, admin: bool, legacy: bool) -> Action {
     match row {
         QuickRow::Saved(id) => Action::Connect {
             target: LaunchTarget::Saved(*id),
@@ -120,6 +129,7 @@ fn action_for(row: &QuickRow, admin: bool) -> Action {
         QuickRow::ConnectTo(text) => Action::ConnectText {
             text: text.clone(),
             admin,
+            legacy,
         },
     }
 }
@@ -152,7 +162,7 @@ fn list_rows(
             }
         };
         if response.clicked() {
-            actions.push(action_for(row, admin));
+            actions.push(action_for(row, admin, state.old_server));
         }
     }
 }
