@@ -61,7 +61,7 @@ Each test has a result column. Use: **P** pass, **F** fail (write what you saw),
 |---|---|---|---|
 | A-1 | Run the three build commands in section 0 | exit 0 on both | |
 | A-2 | `cargo test -p ferrolink-secrets -- --ignored keyring_roundtrip` | passes; uses the real OS keychain (macOS Keychain, Windows Credential Manager) | |
-| A-3 | `cargo run -p ferrolink -- /v` | prints the version and exits 0 | |
+| A-3 | `cargo run -p ferrolink -- --version` | prints "ferrolink 0.1.0" and exits 0 | |
 | A-4 | `cargo run -p ferrolink -- /?` | prints help and exits 0 | |
 | A-5 | `cargo run -p ferrolink -- /bad-option` | prints an error and "Run 'ferrolink /?' for help.", exits 2 | |
 
