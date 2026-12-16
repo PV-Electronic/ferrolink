@@ -1476,12 +1476,12 @@ mod tests {
         );
         assert_eq!(
             window_title(
-                "sms000",
-                "sms000.example",
+                "srv01",
+                "srv01.example",
                 Some("Standard RDP security"),
                 false
             ),
-            "sms000: sms000.example (Standard RDP security)"
+            "srv01: srv01.example (Standard RDP security)"
         );
         assert_eq!(
             window_title("srv", "h.example", Some("TLS 1.3"), true),
