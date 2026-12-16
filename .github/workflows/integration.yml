@@ -108,6 +108,10 @@ jobs:
       - name: Run xrdp lab test
         run: cargo test --locked -p ferrolink-session --test xrdp -- --ignored
 
+      - name: Show xrdp log (only when the test failed)
+        if: failure()
+        run: docker logs xrdp-lab 2>&1 | tail -n 200 || true
+
       - name: Stop xrdp container
         if: always()
         run: docker rm -f xrdp-lab || true

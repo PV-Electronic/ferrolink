@@ -157,7 +157,12 @@ mod tests {
             ),
             "a directory must not become an RdpFile: {result:?}"
         );
-        assert!(matches!(result, Err(CliError::Unknown(_))), "{result:?}");
+        // Unix: a leading `/` makes it an unknown option. Windows: `C:\...` is read as host:port
+        // and rejected as invalid. Either way it is an error.
+        assert!(
+            matches!(result, Err(CliError::Unknown(_) | CliError::Invalid { .. })),
+            "{result:?}"
+        );
     }
 
     #[test]
