@@ -6,6 +6,8 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 
 use ferrolink_core::model::ConnectionId;
 
@@ -69,19 +71,40 @@ fn push_config(args: &mut Vec<OsString>, config: Option<&Path>) {
     }
 }
 
+/// A session process that was started.
+#[derive(Debug, Clone)]
+pub struct SessionProcess {
+    /// Process id, to bring its window to the front.
+    pub pid: u32,
+    running: Arc<AtomicBool>,
+}
+
+impl SessionProcess {
+    /// Whether the process has not ended yet.
+    pub fn is_running(&self) -> bool {
+        self.running.load(Ordering::SeqCst)
+    }
+}
+
 /// Starts `exe` with `args`, stdin, stdout and stderr closed. The child is waited for in a
 /// background thread.
-pub fn spawn_process(exe: &Path, args: &[OsString]) -> std::io::Result<()> {
+pub fn spawn_process(exe: &Path, args: &[OsString]) -> std::io::Result<SessionProcess> {
     let mut child = Command::new(exe)
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
+    let process = SessionProcess {
+        pid: child.id(),
+        running: Arc::new(AtomicBool::new(true)),
+    };
+    let running = Arc::clone(&process.running);
     std::thread::spawn(move || {
         let _ = child.wait();
+        running.store(false, Ordering::SeqCst);
     });
-    Ok(())
+    Ok(process)
 }
 
 #[cfg(test)]
@@ -113,6 +136,20 @@ mod tests {
             with_dir[3..],
             [OsString::from("--config"), dir.as_os_str().to_owned()]
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_process_is_running_until_it_ends() {
+        let process = spawn_process(Path::new("/bin/sleep"), &["0.3".into()]).expect("start sleep");
+        assert!(process.is_running());
+        for _ in 0..500 {
+            if !process.is_running() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!process.is_running());
     }
 
     #[test]

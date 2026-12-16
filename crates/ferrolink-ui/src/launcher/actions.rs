@@ -163,12 +163,44 @@ impl Launcher {
     }
 
     /// Starts one session process. Failures are shown as a toast.
+    ///
+    /// One window per server: while a session for the same host and port runs, its window is
+    /// brought to the front instead.
     pub(super) fn launch(&mut self, target: &LaunchTarget, admin: bool) {
-        let args = spawn_args(target, admin, self.config_dir.as_deref());
-        if let Err(err) = spawn_process(&self.exe, &args) {
-            tracing::warn!(error = %err, "could not start the session process");
-            self.toasts.push("Could not start the session", None);
+        let server = self.server_key(target);
+        let open = server
+            .as_ref()
+            .and_then(|key| self.sessions.get(key))
+            .filter(|process| process.is_running());
+        if let Some(process) = open {
+            crate::platform::activate_process(process.pid);
+            self.toasts.push("This server is already open", None);
+            return;
         }
+        let args = spawn_args(target, admin, self.config_dir.as_deref());
+        match spawn_process(&self.exe, &args) {
+            Ok(process) => {
+                if let Some(key) = server {
+                    self.sessions.insert(key, process);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "could not start the session process");
+                self.toasts.push("Could not start the session", None);
+            }
+        }
+    }
+
+    /// Host (lower case) and port of a target: what makes it "the same server".
+    fn server_key(&self, target: &LaunchTarget) -> Option<(String, u16)> {
+        let (host, port) = match target {
+            LaunchTarget::Saved(id) => {
+                let conn = self.store.get(*id)?;
+                (conn.host.clone(), conn.settings.port)
+            }
+            LaunchTarget::Host(input) => (input.host.clone(), input.port),
+        };
+        Some((host.to_lowercase(), port.unwrap_or(DEFAULT_PORT)))
     }
 
     /// Starts one process per .rdp file the OS handed over.
@@ -366,6 +398,36 @@ mod tests {
             },
         );
         assert!(launcher.form.is_some());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_server_gets_only_one_session_process() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let store = Store::open(StorePaths::in_dir(dir.path())).expect("open temp store");
+        // `yes` ignores the arguments as text to repeat and runs until it is stopped.
+        let mut launcher = Launcher::new(&ctx, store, PathBuf::from("/usr/bin/yes"));
+        let target = |host: &str| {
+            LaunchTarget::Host(crate::dialogs::connection_form::HostInput {
+                host: host.to_owned(),
+                port: None,
+            })
+        };
+        launcher.launch(&target("srv.example"), false);
+        let first = launcher.sessions[&("srv.example".to_owned(), 3389)].pid;
+        launcher.launch(&target("SRV.example"), false);
+        assert_eq!(launcher.sessions.len(), 1);
+        assert_eq!(
+            launcher.sessions[&("srv.example".to_owned(), 3389)].pid,
+            first
+        );
+        // Only the process this test started is stopped.
+        let stopped = std::process::Command::new("kill")
+            .arg(first.to_string())
+            .status()
+            .expect("stop the test process");
+        assert!(stopped.success());
     }
 
     #[test]

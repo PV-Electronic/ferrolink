@@ -4,9 +4,9 @@
 mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{
-    install_menu, install_open_handler, install_title_buttons, set_dock_badge, set_dock_icon,
-    take_details_request, take_disconnect_request, take_menu_requests, take_opened_files,
-    take_panel_toggle,
+    activate_process, install_menu, install_open_handler, install_title_buttons, set_dock_badge,
+    set_dock_icon, take_details_request, take_disconnect_request, take_menu_requests,
+    take_opened_files, take_panel_toggle,
 };
 
 /// Off macOS the session window draws its own corner button.
@@ -62,3 +62,7 @@ pub(crate) fn set_dock_badge(_text: &str) {}
 pub(crate) fn take_disconnect_request() -> bool {
     false
 }
+
+/// Elsewhere the launcher only says that the server is open.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn activate_process(_pid: u32) {}

@@ -1,5 +1,6 @@
 //! The launcher's state, its frame loop and the dialogs it opens.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
@@ -10,6 +11,7 @@ use ferrolink_core::store::{Store, StorePaths, Theme};
 use super::actions::Action;
 use super::lists;
 use super::quick::{self, QuickState};
+use super::spawn::SessionProcess;
 use super::spawn::{config_override, LaunchTarget};
 use super::status_bar::{self, StatusInfo};
 use crate::dialogs::connection_form::{ConnectionForm, FormOutcome};
@@ -41,6 +43,8 @@ pub struct Launcher {
     was_focused: bool,
     /// Host name lookups still to report.
     checks: Vec<HostCheck>,
+    /// Session processes by server (host, port).
+    pub(super) sessions: HashMap<(String, u16), SessionProcess>,
 }
 
 impl Launcher {
@@ -67,6 +71,7 @@ impl Launcher {
             last_poll: Instant::now(),
             was_focused: false,
             checks: Vec::new(),
+            sessions: HashMap::new(),
         }
     }
 

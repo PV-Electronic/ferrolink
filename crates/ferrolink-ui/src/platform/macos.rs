@@ -12,8 +12,8 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, AnyObject, Imp, NSObject, Sel};
 use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSButton, NSImage, NSLayoutAttribute, NSMenu, NSMenuItem, NSStackView,
-    NSTitlebarAccessoryViewController, NSView,
+    NSApplication, NSApplicationActivationOptions, NSButton, NSImage, NSLayoutAttribute, NSMenu,
+    NSMenuItem, NSRunningApplication, NSStackView, NSTitlebarAccessoryViewController, NSView,
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -393,4 +393,14 @@ pub(crate) fn set_dock_badge(text: &str) {
     NSApplication::sharedApplication(mtm)
         .dockTile()
         .setBadgeLabel(Some(&NSString::from_str(text)));
+}
+
+/// Brings the windows of another FerroLink process to the front.
+pub(crate) fn activate_process(pid: u32) {
+    let Ok(pid) = i32::try_from(pid) else {
+        return;
+    };
+    if let Some(app) = NSRunningApplication::runningApplicationWithProcessIdentifier(pid) {
+        app.activateWithOptions(NSApplicationActivationOptions::ActivateAllWindows);
+    }
 }
