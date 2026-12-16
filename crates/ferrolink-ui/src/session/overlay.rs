@@ -98,7 +98,10 @@ impl Toolbar {
             self.last_rect = None;
             return None;
         }
-        self.toggle_button(ctx);
+        // macOS has the button in the window's title bar.
+        if !cfg!(target_os = "macos") {
+            self.toggle_button(ctx);
+        }
         if self.panel_hidden {
             self.last_rect = None;
             return None;
@@ -132,7 +135,14 @@ impl Toolbar {
         let clicked = Area::new(self.toggle_id)
             .anchor(Align2::RIGHT_TOP, egui::vec2(-6.0, 6.0))
             .order(Order::Foreground)
-            .show(ctx, |ui| ui.small_button(label).clicked())
+            .show(ctx, |ui| {
+                ui.add(
+                    egui::Button::new(label)
+                        .small()
+                        .wrap_mode(egui::TextWrapMode::Extend),
+                )
+                .clicked()
+            })
             .inner;
         if clicked {
             self.panel_hidden = !self.panel_hidden;
@@ -163,9 +173,13 @@ impl Toolbar {
 /// One row of toolbar widgets, left to right.
 fn toolbar_row(ui: &mut Ui, info: &ToolbarInfo) -> Option<ToolbarAction> {
     let mut action = None;
+    drag_grip(ui);
     if let Some(security) = &info.security {
-        let (text, kind) = security_badge(security);
-        badge(ui, &text, kind);
+        // The title bar names the security, but full screen has no title bar.
+        if info.fullscreen {
+            let (text, kind) = security_badge(security);
+            badge(ui, &text, kind);
+        }
         let details = ui.button("Security details");
         pick(&mut action, details, ToolbarAction::ShowSecurityDetails);
     }
@@ -203,6 +217,22 @@ fn toolbar_row(ui: &mut Ui, info: &ToolbarInfo) -> Option<ToolbarAction> {
     let response = ui.button("Disconnect");
     pick(&mut action, response, ToolbarAction::Disconnect);
     action
+}
+
+/// The six dots that mark where to take hold of the panel. It does not take the pointer
+/// itself: the drag goes to the movable area around it.
+fn drag_grip(ui: &mut Ui) {
+    let (rect, response) = ui.allocate_exact_size(egui::vec2(22.0, 24.0), egui::Sense::hover());
+    let color = ui.visuals().weak_text_color();
+    for column in [-3.0, 3.0] {
+        for row in [-6.0, 0.0, 6.0] {
+            ui.painter()
+                .circle_filled(rect.center() + egui::vec2(column, row), 1.6, color);
+        }
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::Grab)
+        .on_hover_text("Drag to move");
 }
 
 /// Text of the corner button: what a click does.

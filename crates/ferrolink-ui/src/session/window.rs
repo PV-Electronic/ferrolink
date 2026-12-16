@@ -429,6 +429,8 @@ impl SessionWindow {
             });
         let size = gfx.window.inner_size();
         self.mapper.set_client((size.width, size.height));
+        let control = self.control.clone();
+        crate::platform::install_panel_button(&gfx.window, move || control.request_repaint());
         self.gfx = Some(gfx);
         self.notify_resize();
         if let Some(gfx) = &self.gfx {

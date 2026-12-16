@@ -3,7 +3,24 @@
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub(crate) use macos::{install_menu, install_open_handler, take_menu_requests, take_opened_files};
+pub(crate) use macos::{
+    install_menu, install_open_handler, install_panel_button, take_menu_requests,
+    take_opened_files, take_panel_toggle,
+};
+
+/// Off macOS the session window draws its own corner button.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn install_panel_button(
+    _window: &winit::window::Window,
+    _wake: impl Fn() + Send + Sync + 'static,
+) {
+}
+
+/// Always false off macOS.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn take_panel_toggle() -> bool {
+    false
+}
 
 /// Only macOS delivers opened files through events; elsewhere they are arguments.
 #[cfg(not(target_os = "macos"))]

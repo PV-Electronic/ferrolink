@@ -219,6 +219,9 @@ impl Overlay {
     }
 
     fn connected(&mut self, ctx: &Context, ctrl: &mut Controller, fullscreen: bool, focused: bool) {
+        if crate::platform::take_panel_toggle() {
+            self.toolbar.panel_hidden = !self.toolbar.panel_hidden;
+        }
         let info = ctrl.toolbar_info(fullscreen);
         if let Some(action) = self.toolbar.show(ctx, &info) {
             if action == ToolbarAction::ShowSecurityDetails {
