@@ -180,8 +180,11 @@ fn toolbar_row(ui: &mut Ui, info: &ToolbarInfo) -> Option<ToolbarAction> {
             let (text, kind) = security_badge(security);
             badge(ui, &text, kind);
         }
-        let details = ui.button("Security details");
-        pick(&mut action, details, ToolbarAction::ShowSecurityDetails);
+        // macOS has this button in the title bar, which full screen does not show.
+        if info.fullscreen || !cfg!(target_os = "macos") {
+            let details = ui.button("Security details");
+            pick(&mut action, details, ToolbarAction::ShowSecurityDetails);
+        }
     }
     if let Some(rtt) = info.rtt {
         muted_label(ui, &format!("RTT {} ms", rtt.as_millis()));

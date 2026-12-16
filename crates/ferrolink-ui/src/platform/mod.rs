@@ -4,13 +4,13 @@
 mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{
-    install_menu, install_open_handler, install_panel_button, set_dock_icon, take_menu_requests,
-    take_opened_files, take_panel_toggle,
+    install_menu, install_open_handler, install_title_buttons, set_dock_icon, take_details_request,
+    take_menu_requests, take_opened_files, take_panel_toggle,
 };
 
 /// Off macOS the session window draws its own corner button.
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn install_panel_button(
+pub(crate) fn install_title_buttons(
     _window: &winit::window::Window,
     _wake: impl Fn() + Send + Sync + 'static,
 ) {
@@ -45,3 +45,9 @@ pub(crate) fn take_opened_files() -> Vec<std::path::PathBuf> {
 /// Off macOS the window itself carries the icon.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn set_dock_icon(_png: &[u8]) {}
+
+/// Always false off macOS, where the panel has the button.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn take_details_request() -> bool {
+    false
+}

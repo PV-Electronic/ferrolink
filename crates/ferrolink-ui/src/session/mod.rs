@@ -209,6 +209,9 @@ impl Overlay {
         if ctrl.phase() == Phase::Connected {
             self.connected(ctx, ctrl, fullscreen, focused);
         }
+        if ctrl.phase() != Phase::Connected {
+            let _ = crate::platform::take_details_request();
+        }
         self.bars(ctx, ctrl);
         if ctrl.phase() == Phase::Connecting {
             status(ctx, ctrl);
@@ -221,6 +224,9 @@ impl Overlay {
     fn connected(&mut self, ctx: &Context, ctrl: &mut Controller, fullscreen: bool, focused: bool) {
         if crate::platform::take_panel_toggle() {
             self.toolbar.panel_hidden = !self.toolbar.panel_hidden;
+        }
+        if crate::platform::take_details_request() {
+            self.show_details = true;
         }
         let info = ctrl.toolbar_info(fullscreen);
         if let Some(action) = self.toolbar.show(ctx, &info) {

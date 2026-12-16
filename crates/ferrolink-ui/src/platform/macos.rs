@@ -11,14 +11,14 @@ use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, NSObject, Sel};
 use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSApplication, NSButton, NSImage, NSLayoutAttribute, NSMenu, NSMenuItem,
+    NSApplication, NSButton, NSImage, NSLayoutAttribute, NSMenu, NSMenuItem, NSStackView,
     NSTitlebarAccessoryViewController, NSView,
 };
 use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
 use objc2_foundation::{
-    NSAppleEventDescriptor, NSAppleEventManager, NSData, NSNotification, NSNotificationCenter,
-    NSString,
+    NSAppleEventDescriptor, NSAppleEventManager, NSArray, NSData, NSNotification,
+    NSNotificationCenter, NSSize, NSString,
 };
 
 /// Apple event four-character codes.
@@ -208,9 +208,10 @@ pub(crate) fn take_menu_requests() -> (bool, bool) {
     )
 }
 
-// ---- Session window: the button in the title bar that hides or shows the action panel ----
+// ---- Session window: title bar buttons for the security details and the action panel ----
 
 static PANEL_TOGGLE: AtomicBool = AtomicBool::new(false);
+static DETAILS_REQUESTED: AtomicBool = AtomicBool::new(false);
 static PANEL_WAKE: OnceLock<Wake> = OnceLock::new();
 
 define_class!(
@@ -223,16 +224,27 @@ define_class!(
         #[unsafe(method(togglePanel:))]
         fn toggle_panel(&self, _sender: Option<&AnyObject>) {
             PANEL_TOGGLE.store(true, Ordering::SeqCst);
-            if let Some(wake) = PANEL_WAKE.get() {
-                wake();
-            }
+            wake_panel();
+        }
+
+        #[unsafe(method(showDetails:))]
+        fn show_details(&self, _sender: Option<&AnyObject>) {
+            DETAILS_REQUESTED.store(true, Ordering::SeqCst);
+            wake_panel();
         }
     }
 );
 
-/// Puts the action panel button at the right end of `window`'s title bar. Call once on the main
-/// thread; later calls are ignored. `wake` runs on the main thread after a click.
-pub(crate) fn install_panel_button(
+fn wake_panel() {
+    if let Some(wake) = PANEL_WAKE.get() {
+        wake();
+    }
+}
+
+/// Puts the "Security details" and action panel buttons at the right end of `window`'s title
+/// bar. Call once on the main thread; later calls are ignored. `wake` runs on the main thread
+/// after a click.
+pub(crate) fn install_title_buttons(
     window: &winit::window::Window,
     wake: impl Fn() + Send + Sync + 'static,
 ) {
@@ -250,36 +262,53 @@ pub(crate) fn install_panel_button(
     let Some(ns_window) = view.window() else {
         return;
     };
-    let label = NSString::from_str("Hide or show the action panel");
-    let Some(image) = NSImage::imageWithSystemSymbolName_accessibilityDescription(
-        &NSString::from_str("menubar.rectangle"),
-        Some(&label),
-    ) else {
-        return;
-    };
     // SAFETY: `init` is NSObject's designated initializer; `PanelTarget` adds no ivars.
     let target: Retained<PanelTarget> = unsafe { msg_send![PanelTarget::alloc(), init] };
-    // SAFETY: `PanelTarget` implements the selector with one argument and is leaked below.
-    let button = unsafe {
-        NSButton::buttonWithImage_target_action(
-            &image,
-            Some(&target),
-            Some(sel!(togglePanel:)),
-            mtm,
-        )
+    let button = |symbol: &str, label: &str, action: Sel| {
+        let label = NSString::from_str(label);
+        let image = NSImage::imageWithSystemSymbolName_accessibilityDescription(
+            &NSString::from_str(symbol),
+            Some(&label),
+        )?;
+        // SAFETY: `PanelTarget` implements the selector with one argument and is leaked below.
+        let button = unsafe {
+            NSButton::buttonWithImage_target_action(&image, Some(&target), Some(action), mtm)
+        };
+        button.setToolTip(Some(&label));
+        button.setBordered(false);
+        Some(button)
     };
-    button.setToolTip(Some(&label));
-    button.setBordered(false);
-    button.sizeToFit();
-    let mut size = button.frame().size;
-    size.width += 16.0;
-    button.setFrameSize(size);
+    // One container for both: two separate title bar accessories showed only one of them.
+    let buttons: Vec<Retained<NSButton>> = [
+        button("info.circle", "Security details", sel!(showDetails:)),
+        button(
+            "menubar.rectangle",
+            "Hide or show the action panel",
+            sel!(togglePanel:),
+        ),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    let views: Vec<&NSView> = buttons.iter().map(|b| -> &NSView { b }).collect();
+    let stack = NSStackView::stackViewWithViews(&NSArray::from_slice(&views), mtm);
+    stack.setFrameSize(NSSize::new(84.0, 28.0));
     let controller = NSTitlebarAccessoryViewController::new(mtm);
-    controller.setView(&button);
+    controller.setView(&stack);
     controller.setLayoutAttribute(NSLayoutAttribute::Trailing);
     ns_window.addTitlebarAccessoryViewController(&controller);
-    // The button does not retain its target.
+    // The buttons do not retain their target.
     std::mem::forget(target);
+}
+
+/// Whether the action panel button was clicked since the last call.
+pub(crate) fn take_panel_toggle() -> bool {
+    PANEL_TOGGLE.swap(false, Ordering::SeqCst)
+}
+
+/// Whether the security details button was clicked since the last call.
+pub(crate) fn take_details_request() -> bool {
+    DETAILS_REQUESTED.swap(false, Ordering::SeqCst)
 }
 
 /// Replaces the Dock icon of this process with the PNG in `png`. Call on the main thread.
@@ -293,9 +322,4 @@ pub(crate) fn set_dock_icon(png: &[u8]) {
     };
     // SAFETY: the image is a valid NSImage; AppKit retains it.
     unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
-}
-
-/// Whether the title bar button was clicked since the last call.
-pub(crate) fn take_panel_toggle() -> bool {
-    PANEL_TOGGLE.swap(false, Ordering::SeqCst)
 }

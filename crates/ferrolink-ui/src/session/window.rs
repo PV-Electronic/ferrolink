@@ -436,7 +436,7 @@ impl SessionWindow {
         // macOS has no window icons: the session process shows its own icon in the Dock.
         crate::platform::set_dock_icon(crate::icons::SESSION_PNG);
         let control = self.control.clone();
-        crate::platform::install_panel_button(&gfx.window, move || control.request_repaint());
+        crate::platform::install_title_buttons(&gfx.window, move || control.request_repaint());
         self.gfx = Some(gfx);
         self.notify_resize();
         if let Some(gfx) = &self.gfx {
