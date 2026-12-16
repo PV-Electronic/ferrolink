@@ -71,11 +71,14 @@ impl Launcher {
                 }
             },
             Action::Select(id) => self.selected = Some(id),
+            Action::Edit(_) if self.dialog_open() => {}
             Action::Edit(id) => self.open_edit(id),
             Action::Duplicate(id) => self.duplicate(id),
             Action::CopyHost(host) => ctx.copy_text(host),
             Action::Delete(id) => self.delete(id),
             Action::ToggleFavorite(id) => self.toggle_favorite(id),
+            // One dialog at a time: two dialogs share field ids, which egui rejects.
+            Action::New | Action::Settings if self.dialog_open() => {}
             Action::New => {
                 self.form = Some(ConnectionForm::new_with_defaults(&self.store.defaults()));
             }
@@ -101,6 +104,11 @@ impl Launcher {
             self.selected = Some(id);
             self.launch(&LaunchTarget::Saved(id), admin);
         }
+    }
+
+    /// Whether the connection form or the defaults page is open.
+    fn dialog_open(&self) -> bool {
+        self.form.is_some() || self.defaults.is_some()
     }
 
     /// Starts one session process. Failures are shown as a toast.
@@ -233,6 +241,22 @@ mod tests {
         assert_eq!(saved[0].host, "old-srv.example");
         assert_eq!(saved[0].settings.port, Some(3390));
         assert_eq!(saved[0].settings.legacy_security, Some(true));
+    }
+
+    #[test]
+    fn a_second_dialog_does_not_open_over_the_first() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        launcher.apply(&ctx, Action::New);
+        assert!(launcher.form.is_some());
+        launcher.apply(&ctx, Action::Settings);
+        assert!(launcher.defaults.is_none(), "the defaults page must wait");
+        launcher.form = None;
+        launcher.apply(&ctx, Action::Settings);
+        assert!(launcher.defaults.is_some());
+        launcher.apply(&ctx, Action::New);
+        assert!(launcher.form.is_none(), "the form must wait");
     }
 
     #[test]

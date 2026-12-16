@@ -150,6 +150,13 @@ impl eframe::App for Launcher {
         // Files the OS handed over (macOS "open documents") arrive while the loop runs.
         let files = os_integration::take_opened_files();
         self.open_files(files);
+        let (new_connection, settings) = crate::platform::take_menu_requests();
+        if new_connection {
+            self.apply(ctx, Action::New);
+        }
+        if settings {
+            self.apply(ctx, Action::Settings);
+        }
         for action in self.shortcuts(ctx) {
             self.apply(ctx, action);
         }

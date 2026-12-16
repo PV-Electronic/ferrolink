@@ -38,8 +38,8 @@ pub fn run(deps: LauncherDeps) -> anyhow::Result<()> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_title("FerroLink")
-            .with_inner_size([480.0, 600.0])
-            .with_min_inner_size([420.0, 480.0]),
+            .with_inner_size([760.0, 600.0])
+            .with_min_inner_size([560.0, 480.0]),
         ..Default::default()
     };
     eframe::run_native(
@@ -47,6 +47,8 @@ pub fn run(deps: LauncherDeps) -> anyhow::Result<()> {
         options,
         Box::new(move |cc| {
             let _ = context.set(cc.egui_ctx.clone());
+            let menu_wake = cc.egui_ctx.clone();
+            crate::platform::install_menu(move || menu_wake.request_repaint());
             Ok(Box::new(app::Launcher::new(&cc.egui_ctx, store, exe)))
         }),
     )?;

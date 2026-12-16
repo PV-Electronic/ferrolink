@@ -2,7 +2,8 @@
 //!
 //! One flat row, 28 points high, with smaller text and lower buttons than the rest of the window.
 //! Information on the left, the actions with their shortcut hints on the right. In a narrow window
-//! the information and the hints drop away first. The design follows the status bar of the sister
+//! the information and the hints drop away first. On macOS the actions are in the menu bar and the
+//! bar shows the information only. The design follows the status bar of the sister
 //! project notepadpv; see `docs/design/status-bar.md`.
 
 use egui::{Align, Frame, Layout, Margin, Panel, TextStyle, Ui, Vec2};
@@ -15,6 +16,8 @@ use crate::widgets::{kbd_hint, muted_label};
 const BUTTON_HEIGHT: f32 = 24.0;
 /// Text size in the bar.
 const TEXT_SIZE: f32 = 12.0;
+/// On macOS the actions live in the menu bar, not in the window.
+const NATIVE_MENU: bool = cfg!(target_os = "macos");
 /// Below this width the shortcut hints are hidden.
 const HINTS_MIN_WIDTH: f32 = 380.0;
 /// Below this width the information text is hidden as well.
@@ -63,6 +66,11 @@ pub fn show(ui: &mut Ui, info: StatusInfo, actions: &mut Vec<Action>) {
         });
     Panel::bottom("footer").frame(frame).show(ui, |ui| {
         compact_style(ui);
+        if NATIVE_MENU {
+            // macOS: New connection and Settings are in the menu bar.
+            muted_label(ui, &info.text());
+            return;
+        }
         let width = ui.available_width();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // Right side first, so the information on the left takes the room that is left.
