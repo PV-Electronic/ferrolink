@@ -14,6 +14,7 @@
 //! `SecretString` inside `Credentials`) for the save bar and for reconnects. Nothing here logs
 //! credentials, clipboard text, key codes or IronRDP types; log lines carry variant names only.
 
+use super::cert_dialog::printable;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
@@ -213,6 +214,9 @@ pub fn exit_code(reason: &DisconnectReason, connected: bool) -> i32 {
     }
 }
 
+/// Longest technical detail shown and logged.
+const DETAIL_MAX: usize = 300;
+
 /// The text of the bar shown for a reason; `None` when the window just closes.
 pub fn describe(reason: &DisconnectReason) -> Option<String> {
     let text = match reason {
@@ -220,6 +224,9 @@ pub fn describe(reason: &DisconnectReason) -> Option<String> {
             return None
         }
         DisconnectReason::ServerClosed(_) => "The server closed the connection",
+        DisconnectReason::Network(detail) if detail.starts_with("dns lookup failed") => {
+            "The host name was not found. Check the spelling, DNS or VPN"
+        }
         DisconnectReason::Network(_) => "The connection was lost or could not be made",
         DisconnectReason::AuthFailed(_) => "Sign-in failed",
         DisconnectReason::PqRequired => {
@@ -232,7 +239,27 @@ pub fn describe(reason: &DisconnectReason) -> Option<String> {
              tick the box under the field), then connect again"
         }
     };
-    Some(text.to_owned())
+    Some(match error_detail(reason) {
+        Some(detail) => format!("{text}\nDetails: {detail}"),
+        None => text.to_owned(),
+    })
+}
+
+/// The technical cause, for the error bar and the log: one printable line of limited length.
+/// It comes from the network and protocol libraries or the server and never holds a password.
+fn error_detail(reason: &DisconnectReason) -> Option<String> {
+    let detail = match reason {
+        DisconnectReason::ServerClosed(detail)
+        | DisconnectReason::Network(detail)
+        | DisconnectReason::AuthFailed(detail)
+        | DisconnectReason::Protocol(detail) => detail,
+        _ => return None,
+    };
+    let mut line: String = printable(detail).trim().chars().take(DETAIL_MAX).collect();
+    if line.len() < printable(detail).trim().len() {
+        line.push('\u{2026}');
+    }
+    (!line.is_empty()).then_some(line)
 }
 
 /// A variant name for logs (the payloads may hold server text).
@@ -976,7 +1003,16 @@ impl Controller {
     }
 
     fn on_disconnected(&mut self, reason: DisconnectReason) {
-        tracing::info!(reason = reason_name(&reason), "session ended");
+        match error_detail(&reason) {
+            Some(detail) => tracing::warn!(
+                reason = reason_name(&reason),
+                host = %self.connection.host,
+                port = self.settings.port,
+                detail = %detail,
+                "session ended"
+            ),
+            None => tracing::info!(reason = reason_name(&reason), "session ended"),
+        }
         let was_up = self.session_up;
         self.session_up = false;
         self.security = None;
@@ -1461,6 +1497,23 @@ mod tests {
         let commands = r.fake.take_commands();
         assert_eq!(commands.len(), 1);
         assert!(matches!(&commands[0], Cmd::ClipboardLocalText(t) if t == "changed"));
+    }
+
+    #[test]
+    fn errors_name_their_cause() {
+        let dns = DisconnectReason::Network("dns lookup failed for nohost.example".to_owned());
+        let text = describe(&dns).expect("text");
+        assert!(text.starts_with("The host name was not found"), "{text}");
+        assert!(
+            text.ends_with("Details: dns lookup failed for nohost.example"),
+            "{text}"
+        );
+
+        let long = DisconnectReason::Protocol(format!("a\nb{}", "x".repeat(400)));
+        let detail = error_detail(&long).expect("detail");
+        assert!(detail.starts_with("a b"), "{detail}");
+        assert_eq!(detail.chars().count(), DETAIL_MAX + 1);
+        assert_eq!(describe(&DisconnectReason::User), None);
     }
 
     #[test]
