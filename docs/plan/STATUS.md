@@ -9,7 +9,7 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | T-000 | Workspace scaffold | M0 | spike (Sonnet) | — | merged | task/T-000-scaffold | licence exceptions approved by owner; CI run is the open manual item |
 | T-001 | Contracts as code | M0 | spike (Sonnet) | T-000 | merged | task/T-001-contracts | |
 | S1 | Spike: IronRDP in winit/egui | M1a | spike (Sonnet) | T-000 | merged | task/S1-ironrdp | passed on review 4; Windows, GUI and Finder checks are open manual items |
-| S8 | Spike: Standard RDP Security (legacy servers) | M2 | spike (Sonnet) | S1 | blocked | task/S8-legacy-security | stopped by owner; partial: RC4 filter works on xrdp 128/40-bit, Windows untested, one crash under load unexplained |
+| S8 | Spike: Standard RDP Security (legacy servers) | M2 | spike (Sonnet) | S1 | merged | task/S8-legacy-security | stopped by owner, then superseded by T-035 (the real implementation); the spike files stay in main; branch and worktree deleted |
 | T-035 | Legacy servers: Standard RDP Security | M2 | spike (Sonnet) | S8 C-0 | merged | task/T-035-legacy-security | review PASS (7 minor, follow-ups in T-020/T-023/T-030); Windows server untested |
 | T-010 | Core model and resolve | M1a | Haiku | T-001 | merged | task/T-010-model | follow-up: stronger tests for folder order, field wiring, depth limit, host case |
 | T-011 | Store: files, locking, reload | M1b | Haiku | T-001 T-010 T-012 | merged | task/T-011-store | review PASS (4 minor); CI on Linux/Windows pending |
@@ -32,11 +32,11 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | T-027 | OS integration: .rdp file association | M3 | Haiku | T-026 | merged | task/T-027-os-integration | review PASS (minor: objc2 calls to verify on a real Mac, footer says Haiku). Manual: double-click a .rdp on macOS, Linux and Windows |
 | T-028 | /edit dialog and /l monitor list | M3 | Haiku | T-013 T-025 | merged | task/T-028-edit-monitors | review PASS. FOLLOW-UP before T-033: apps/ferrolink/src/main.rs must dispatch /edit to run_edit_dialog and /l to monitors::list. Also make spawn_process shared (pub(crate)). Manual: /edit x.rdp saves a file mstsc still opens |
 | T-029 | Session controller: wire window, session, store and secrets | M4 | spike (Sonnet) | T-015 T-019 T-020 T-021 T-022 T-023 T-026 | merged | task/T-029-controller | review PASS. FOLLOW-UP: WindowControl::set_title in window.rs (T-022 file) so the title shows Disconnected; test for pin on saved connection. Manual: lab checks in T-029 hand-off |
-| T-030 | Integration tests + lab guide | M4 | Haiku | T-020 T-021 | in-progress | task/T-030-t-030-run | |
+| T-030 | Integration tests + lab guide | M4 | Haiku | T-020 T-021 | merged | task/T-030-t-030-run | merged e1e9f71; first GitHub run: default tests pass on Linux and macOS; Windows failed on a Unix-only test (fixed in daca1ab); the xrdp lab job failed with no session event in 20 s, cause open (log is now printed on failure) |
 | T-031 | Secret-leak test | M4 | Haiku | T-026 T-029 | merged | task/T-031-t-031-run | review PASS (minor: binary logging and panic hook are private so the test uses its own; store scan could also check TOML). FOLLOW-UP in main.rs: parse-error branch ignores --config (main.rs:39) |
-| T-032 | Unsigned release builds | M4 | Haiku | T-026 T-027 | in-progress | task/T-032-t-032-run | |
+| T-032 | Unsigned release builds | M4 | Haiku | T-026 T-027 | merged | task/T-032-t-032-run | merged a1f4047 after review round 2 PASS; installs, test tag and release workflow run are open manual checks |
 | C-0 | Contract changes from S1 (only if S1 asks) | M1b | spike (Sonnet) | S1 | merged | task/C-0-contracts | crate switch and second unsafe module approved by PO |
-| T-033 | MVP acceptance run | M4 | spike (Sonnet) | all MVP | todo | | |
+| T-033 | MVP acceptance run | M4 | spike (Sonnet) | all MVP | todo | | all MVP tasks merged; open: manual checks (docs/OPEN-TASKS.md section B, docs/testing/macos-windows-test-set.md) and a green GitHub run on all three OSes |
 
 ## 1.0
 
