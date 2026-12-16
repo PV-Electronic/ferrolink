@@ -1,24 +1,24 @@
 # Open findings and task list: getting FerroLink working end to end
 
-Purpose: one list that the coordinator and the agents can work from. Status of each task is in `docs/plan/STATUS.md`. Each item says what is needed, who can do it, and whether it needs your decision. Nothing here is pushed to GitHub.
+Purpose: one list that the coordinator and the agents can work from. Status of each task is in `docs/plan/STATUS.md`. Each item says what is needed, who can do it, and whether it needs your decision. Last updated 2026-12-16 at main `963961b`. Everything is pushed to GitHub.
 
 Legend: **[code]** an agent can do it · **[lab]** needs a real server or machine · **[you]** needs your decision or action.
 
 ## A. Blockers for a releasable MVP
 
-Progress: A1 (T-032 release builds) merged in `a1f4047`. A2 (licence texts) done in the same merge. A3, A4, A5, A6 merged in `218f2c3`. A7 and A8 merged in `9e46dca` (contract task C-2; clean checkout 362 tests pass). A9 waits for your approval.
+Progress: A1 to A9 are done. A1/A2 merged in `a1f4047`; A3 to A6 in `218f2c3`; A7 and A8 in `9e46dca`; A9 (push) done on 2026-12-16.
 
 | # | Item | Type | Source |
 |---|---|---|---|
-| A1 | T-032 release builds: review and merge. Cargo sections are on `task/T-032-t-032-run` (`20518b6`). Review still to run. | [code] | T-032 hand-off |
-| A2 | Full third-party licence texts in every release archive. THIRD-PARTY-NOTICES.md only has a table. Needs a generator and an include-list change. Legal requirement. | [code] | T-032 hand-off |
-| A3 | Wire `/edit` to `run_edit_dialog` and `/l` to `monitors::list` in `apps/ferrolink/src/main.rs`. | [code] | T-028 review |
-| A4 | Parse-error branch in `main.rs` calls `logging::logs_dirs(None, false)`, which ignores `--config`. | [code] | T-031 review, T-026 |
-| A5 | `WindowControl::set_title` in `session/window.rs`; `LivePorts::window` ignores `WindowOp::Title`. Window title must show "Disconnected — name". | [code] | T-029 review |
-| A6 | Duplicate `connect_xrdp` in `crates/ferrolink-session/tests/connect.rs` panics without the lab variables. | [code] | T-030 review |
-| A7 | Contract C8 wording: `spawn_session` runs on its own thread and ignores `rt`; stage events differ (`tcp` with `dns`, `licensing` instead of `nla`, no `capabilities`); `legacy_security` overrides `require_nla`. Update the contract. | [code] contract change | T-020 review |
-| A8 | Contract C8b: `ClipboardState::set_enabled` returns `Option<ClipboardMessage>`, and the engine announces local text when redirection is turned back on. | [code] contract change | T-021 review |
-| A9 | Push local work to GitHub so the Linux and Windows CI runs. Currently only the single public commit is on origin. | [you] approval | — |
+| A1 | DONE: T-032 release builds: review and merge. Cargo sections are on `task/T-032-t-032-run` (`20518b6`). Review still to run. | [code] | T-032 hand-off |
+| A2 | DONE: Full third-party licence texts in every release archive. THIRD-PARTY-NOTICES.md only has a table. Needs a generator and an include-list change. Legal requirement. | [code] | T-032 hand-off |
+| A3 | DONE: Wire `/edit` to `run_edit_dialog` and `/l` to `monitors::list` in `apps/ferrolink/src/main.rs`. | [code] | T-028 review |
+| A4 | DONE: Parse-error branch in `main.rs` calls `logging::logs_dirs(None, false)`, which ignores `--config`. | [code] | T-031 review, T-026 |
+| A5 | DONE: `WindowControl::set_title` in `session/window.rs`; `LivePorts::window` ignores `WindowOp::Title`. Window title must show "Disconnected — name". | [code] | T-029 review |
+| A6 | DONE: Duplicate `connect_xrdp` in `crates/ferrolink-session/tests/connect.rs` panics without the lab variables. | [code] | T-030 review |
+| A7 | DONE: Contract C8 wording: `spawn_session` runs on its own thread and ignores `rt`; stage events differ (`tcp` with `dns`, `licensing` instead of `nla`, no `capabilities`); `legacy_security` overrides `require_nla`. Update the contract. | [code] contract change | T-020 review |
+| A8 | DONE: Contract C8b: `ClipboardState::set_enabled` returns `Option<ClipboardMessage>`, and the engine announces local text when redirection is turned back on. | [code] contract change | T-021 review |
+| A9 | DONE: Push local work to GitHub so the Linux and Windows CI runs. Currently only the single public commit is on origin. | [you] approval | — |
 
 ## B. Manual checks that need a real machine (cannot be done by an agent)
 
@@ -27,7 +27,7 @@ Progress: A1 (T-032 release builds) merged in `a1f4047`. A2 (licence texts) done
 | B1 | Launcher checklist steps 1–19 | T-024 | your Mac, `docs/handoff/T-024.md` |
 | B2 | Connection form checklist steps 1–11 | T-025 | your Mac, `docs/handoff/T-025.md` |
 | B3 | Keychain round trip: `cargo test -p ferrolink-secrets -- --ignored keyring_roundtrip` | T-015 | your Mac |
-| B4 | CI on Linux and Windows for the merged state | T-011, T-030 | push (A9) |
+| B4 | CI on Linux and Windows for the merged state | T-011, T-030 | DONE for `daca1ab`: CI passed on all three systems (after the Windows test fix) |
 | B5 | Windows lab server with NLA: first connect prompts, save works, second connect is instant, certificate-change warning | T-020, T-029 | lab Windows server |
 | B6 | Legacy Standard RDP Security path against a real server (xrdp with `security_layer=rdp`, or a Windows server that allows only it) | T-020, T-035 | lab |
 | B7 | Reactivation after resize; typing in US and DE layouts; mouse; wheel; Ctrl+Alt+Del; copy and paste both ways; live resize at 100% and 150% | T-021 | lab |
@@ -35,7 +35,7 @@ Progress: A1 (T-032 release builds) merged in `a1f4047`. A2 (licence texts) done
 | B9 | Session window: 60 fps moving square on three OSes; resize; full screen; HiDPI mouse mapping | T-022 | three OSes |
 | B10 | Double-click a `.rdp` on macOS, Linux and Windows opens a session window; check the UTI resolves to `com.microsoft.rdp` | T-027 | three OSes |
 | B11 | `ferrolink /edit x.rdp` saves a file that mstsc still opens | T-028 | Windows with mstsc |
-| B12 | GitHub Actions run of `integration.yml` and the Windows server matrix | T-030 | push (A9) |
+| B12 | GitHub Actions run of `integration.yml` and the Windows server matrix | T-030 | PARTLY: default tests pass on three OSes; the xrdp lab job fails (no first frame in 20 s). `963961b` waits 60 s and prints the events seen; read that run next |
 | B13 | Install each release artifact and launch it | T-032 | push a test tag on a fork |
 | B14 | Verify the objc2 calls in the macOS open-file handler against current docs | T-027 | Mac, Context7 access |
 | B15 | Acceptance run of the whole MVP | T-033 | all of the above |
@@ -78,16 +78,16 @@ Progress: A1 (T-032 release builds) merged in `a1f4047`. A2 (licence texts) done
 
 | # | Item | Needs |
 |---|---|---|
-| D1 | Remove merged worktrees and branches after the reviews are complete. Keep `wt-S8` (blocked), `wt-public` and anything unmerged. | your OK |
-| D2 | Rebuild space: `cargo clean` ran in the 16 merged worktrees on your approval; check disk again before large builds. | — |
+| D1 | DONE: all merged worktrees and branches removed (including `wt-S8` and `wt-public`); only `main` remains. Commits are reachable through main. | — |
+| D2 | Disk space: worktrees are gone; about 37 GiB free after the cleanup. | — |
 | D3 | `docs/plan/STATUS.md`: branch names for T-030 to T-032 are `task/T-03x-t-03x-run`; the workflow pattern is `task/<ID>-<slug>`. Cosmetic. | — |
 
 ## E. Order of work
 
-1. A3, A4, A5, A6 (small code fixes, one agent each, disjoint files) → Sonnet review → merge.
-2. A7, A8 (contract changes via a `C-n` spike task) → review → merge, then C1 and the clipboard re-announce.
-3. A2 (licence texts) then A1 (review and merge T-032).
-4. A9 push, when you approve it. Then B4 and B12 run on GitHub.
-5. B-items on your machines and the lab (B1–B3, B5–B11, B13–B14).
-6. B15 acceptance run (T-033), once all of the above is recorded.
-7. C-items as time allows; D items at the end.
+Done: steps 1 to 4 of the earlier plan (code fixes A1 to A8, licence texts, push A9, first GitHub run).
+
+1. Read the xrdp lab job of the run for `963961b` (B12). Fix it, or record it as a lab-setup issue.
+2. B-items on your machines and the lab (B1 to B3, B5 to B11, B13, B14). Use `docs/testing/macos-windows-test-set.md` and record the results there.
+3. B15 acceptance run (T-033), once the results are recorded.
+4. C-items as time allows; C28 needs your decision.
+5. After T-033: spikes S2, S3, S4, S6, S7, then contract task C-1 and the V1 tasks (`docs/plan/20-v1-tasks.md`).
