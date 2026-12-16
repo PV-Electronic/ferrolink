@@ -620,7 +620,10 @@ impl Controller {
             keyboard_layout: keymap::keyboard_layout_klid(),
             wake_ui: self.ports.waker(),
             require_nla: true,
-            legacy_security: self.settings.legacy_security && self.legacy_confirmed,
+            // Only the warning dialog sets `legacy_confirmed`, on every connect. The saved switch
+            // is not needed: a server that offers only Standard RDP Security is refused first and
+            // the warning then asks whether to connect anyway, for this attempt only.
+            legacy_security: self.legacy_confirmed,
         }
     }
 
@@ -967,7 +970,7 @@ impl Controller {
                 self.record(ConnectResult::AuthFailed);
                 self.reprompt();
             }
-            DisconnectReason::LegacySecurityRequired if self.settings.legacy_security => {
+            DisconnectReason::LegacySecurityRequired => {
                 self.phase = Phase::LegacyPrompt;
                 self.ports.window(WindowOp::Repaint);
             }
@@ -1023,6 +1026,38 @@ impl Controller {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_server_asks_even_without_the_switch_and_connects_once_when_allowed() {
+        let mut r = rig(Opts {
+            stored: true,
+            ..Opts::default()
+        });
+        assert_eq!(r.fake.started(), 1);
+        assert_eq!(r.fake.with_last_config(|c| c.legacy_security), Some(false));
+        r.event(SessionEvent::Disconnected(
+            DisconnectReason::LegacySecurityRequired,
+        ));
+        assert_eq!(r.ctrl.phase(), Phase::LegacyPrompt);
+        r.ctrl.decide_legacy(true);
+        assert_eq!(r.fake.started(), 2);
+        assert_eq!(r.fake.with_last_config(|c| c.legacy_security), Some(true));
+        // Not remembered: the saved settings still have the switch off.
+        assert!(!r.ctrl.settings.legacy_security);
+    }
+
+    #[test]
+    fn cancelling_the_legacy_warning_does_not_connect() {
+        let mut r = rig(Opts {
+            stored: true,
+            ..Opts::default()
+        });
+        r.event(SessionEvent::Disconnected(
+            DisconnectReason::LegacySecurityRequired,
+        ));
+        r.ctrl.decide_legacy(false);
+        assert_eq!(r.fake.started(), 1);
+    }
+
     #[test]
     fn legacy_error_names_the_real_switch_label() {
         let text = describe(&DisconnectReason::LegacySecurityRequired).expect("text");

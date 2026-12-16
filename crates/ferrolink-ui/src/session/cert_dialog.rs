@@ -103,7 +103,7 @@ pub fn legacy_warning(ctx: &Context, host: &str) -> Option<LegacyChoice> {
             "{host} offers only Standard RDP Security. FerroLink cannot verify this server, \
              and your password may be readable on the network."
         ));
-        ui.label("Connect only over a network you trust.");
+        ui.label("Connect only over a network you trust. This choice is not remembered; FerroLink asks again every time.");
         muted_label(ui, &format!("More: {LEGACY_HELP}"));
         chosen = choice_row(
             ui,

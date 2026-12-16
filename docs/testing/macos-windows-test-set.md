@@ -182,11 +182,11 @@ Only on a server that allows Standard RDP Security only.
 
 | ID | Steps | Expected | Result |
 |---|---|---|---|
-| G-1 | Connect without "old server" switched on | refused with a message that the server needs Standard RDP Security | |
-| G-2 | Switch "old server" on for this connection and connect | warning dialog appears on every connect; after Connect anyway the session starts | |
+| G-1 | Connect without the "Allow old, insecure RDP security" switch on | the warning "Connect to <host> without TLS?" appears (Cancel is the default); Cancel closes the window | |
+| G-2 | Choose "Connect anyway" in that warning | the session starts for this attempt only; the saved connection is unchanged | |
 | G-2b | In the launcher, type the host and tick "Old server (Standard RDP Security)" under the field, then press Enter | the host is saved as a connection with the old-server switch on; the warning appears on every connect | |
 | L-16 | Look at the bottom bar | slim bar: "N connections · M favorites" on the left (hidden when the window is narrow), "+ New connection" and "Settings" with their shortcut hints on the right | |
-| G-3 | Disconnect and connect again without switching it on | refused again (the choice is not remembered) | |
+| G-3 | Disconnect and connect again | the warning appears again (the choice is not remembered) | |
 
 ## 10. Keychain and secret safety (T-015, T-031)
 
