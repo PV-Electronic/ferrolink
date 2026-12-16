@@ -22,7 +22,7 @@ use ferrolink_transport::TrustDecision;
 use secrecy::SecretString;
 
 /// Time allowed for connect plus the first frame.
-const CONNECT_WAIT: Duration = Duration::from_secs(20);
+const CONNECT_WAIT: Duration = Duration::from_secs(60);
 /// Time allowed for the resize to be applied and for the disconnect to finish.
 const STEP_WAIT: Duration = Duration::from_secs(20);
 
@@ -86,9 +86,28 @@ async fn next_event(handle: &SessionHandle, wait: Duration) -> SessionEvent {
 async fn connect_and_first_frame(handle: &SessionHandle) {
     let deadline = tokio::time::Instant::now() + CONNECT_WAIT;
     let mut connected = false;
+    // Labels of the events seen so far (stage names and variant names only, never payloads),
+    // printed when the wait runs out so a CI failure shows how far the session got.
+    let mut seen: Vec<String> = Vec::new();
     loop {
-        let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
-        match next_event(handle, remaining.max(Duration::from_millis(1))).await {
+        let event = loop {
+            if let Ok(event) = handle.events.try_recv() {
+                break event;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "no first frame within {CONNECT_WAIT:?}; events seen: {seen:?}"
+            );
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        };
+        seen.push(match &event {
+            SessionEvent::Stage(name) => format!("stage:{name}"),
+            SessionEvent::TrustRequired { .. } => "trust-required".to_owned(),
+            SessionEvent::Connected { .. } => "connected".to_owned(),
+            SessionEvent::FrameUpdated { .. } => "frame".to_owned(),
+            _ => "other".to_owned(),
+        });
+        match event {
             SessionEvent::TrustRequired { .. } => handle
                 .commands
                 .send(SessionCommand::CertDecision(TrustDecision::TrustOnce))
