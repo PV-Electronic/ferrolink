@@ -21,6 +21,22 @@ pub fn push_recent(state: &mut StateFile, entry: RecentEntry) {
     state.recents.truncate(MAX_RECENTS);
 }
 
+/// Removes the recent entry for this connection id, host (case-insensitive) and port.
+/// Returns whether an entry was removed.
+pub fn remove_recent(
+    state: &mut StateFile,
+    connection_id: Option<ConnectionId>,
+    host: &str,
+    port: u16,
+) -> bool {
+    let host = host.to_lowercase();
+    let before = state.recents.len();
+    state.recents.retain(|old| {
+        !(old.connection_id == connection_id && old.port == port && old.host.to_lowercase() == host)
+    });
+    state.recents.len() != before
+}
+
 /// The first `n` recents, newest first.
 pub fn visible_recents(state: &StateFile, n: usize) -> Vec<&RecentEntry> {
     state.recents.iter().take(n).collect()
@@ -79,6 +95,22 @@ mod tests {
             at: DateTime::<Utc>::default(),
             result: ConnectResult::Connected,
         }
+    }
+
+    #[test]
+    fn remove_recent_drops_only_the_matching_entry() {
+        let mut state = StateFile::default();
+        push_recent(&mut state, entry(Some(id(1)), "alpha.example", 3389));
+        push_recent(&mut state, entry(None, "beta.example", 3389));
+        assert!(!remove_recent(&mut state, None, "alpha.example", 3389));
+        assert!(remove_recent(
+            &mut state,
+            Some(id(1)),
+            "ALPHA.example",
+            3389
+        ));
+        assert_eq!(state.recents.len(), 1);
+        assert_eq!(state.recents[0].host, "beta.example");
     }
 
     #[test]

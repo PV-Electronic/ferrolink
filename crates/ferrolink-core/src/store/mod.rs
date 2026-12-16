@@ -508,6 +508,27 @@ impl Store {
         })
     }
 
+    /// Removes one recent entry (matched by connection id, host and port).
+    pub fn remove_recent(
+        &mut self,
+        connection_id: Option<ConnectionId>,
+        host: &str,
+        port: u16,
+    ) -> Result<(), StoreError> {
+        self.mutate_state(|st| {
+            state::remove_recent(st, connection_id, host, port);
+            Ok(())
+        })
+    }
+
+    /// Empties the recent list.
+    pub fn clear_recents(&mut self) -> Result<(), StoreError> {
+        self.mutate_state(|st| {
+            st.recents.clear();
+            Ok(())
+        })
+    }
+
     /// Replaces the favorites order.
     pub fn set_favorites_order(&mut self, order: Vec<ConnectionId>) -> Result<(), StoreError> {
         self.mutate_state(|st| {

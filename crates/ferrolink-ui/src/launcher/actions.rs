@@ -43,6 +43,14 @@ pub enum Action {
     Delete(ConnectionId),
     /// Flip the favorite flag.
     ToggleFavorite(ConnectionId),
+    /// Remove one entry from the recent list.
+    RemoveRecent {
+        connection_id: Option<ConnectionId>,
+        host: String,
+        port: u16,
+    },
+    /// Empty the recent list.
+    ClearRecents,
     /// Open the connection form for a new connection.
     New,
     /// Open the defaults page.
@@ -81,6 +89,22 @@ impl Launcher {
             Action::New | Action::Settings if self.dialog_open() => {}
             Action::New => {
                 self.form = Some(ConnectionForm::new_with_defaults(&self.store.defaults()));
+            }
+            Action::RemoveRecent {
+                connection_id,
+                host,
+                port,
+            } => {
+                if let Err(err) = self.store.remove_recent(connection_id, &host, port) {
+                    tracing::warn!(error = %err, "could not remove the recent entry");
+                    self.toasts.push(format!("Could not remove: {err}"), None);
+                }
+            }
+            Action::ClearRecents => {
+                if let Err(err) = self.store.clear_recents() {
+                    tracing::warn!(error = %err, "could not clear the recent list");
+                    self.toasts.push(format!("Could not clear: {err}"), None);
+                }
             }
             Action::Settings => {
                 self.defaults = Some(DefaultsPage::new(default_overrides(&self.store)));
@@ -257,6 +281,38 @@ mod tests {
         assert!(launcher.defaults.is_some());
         launcher.apply(&ctx, Action::New);
         assert!(launcher.form.is_none(), "the form must wait");
+    }
+
+    #[test]
+    fn recent_entries_can_be_removed_one_by_one_or_all() {
+        use ferrolink_core::model::{ConnectResult, RecentEntry};
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        for host in ["a.example", "b.example"] {
+            launcher
+                .store
+                .record_recent(RecentEntry {
+                    connection_id: None,
+                    host: host.to_owned(),
+                    port: 3389,
+                    at: chrono::Utc::now(),
+                    result: ConnectResult::Connected,
+                })
+                .expect("record");
+        }
+        launcher.apply(
+            &ctx,
+            Action::RemoveRecent {
+                connection_id: None,
+                host: "a.example".to_owned(),
+                port: 3389,
+            },
+        );
+        assert_eq!(launcher.store.state().recents.len(), 1);
+        assert_eq!(launcher.store.state().recents[0].host, "b.example");
+        launcher.apply(&ctx, Action::ClearRecents);
+        assert!(launcher.store.state().recents.is_empty());
     }
 
     #[test]

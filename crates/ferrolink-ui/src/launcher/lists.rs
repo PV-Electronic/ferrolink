@@ -27,6 +27,11 @@ pub struct RecentRow {
     pub at: DateTime<Utc>,
     /// Whether the last attempt did not connect.
     pub failed: bool,
+    /// The stored entry this row shows, to remove it.
+    pub connection_id: Option<ConnectionId>,
+    /// Host and port of the stored entry.
+    pub host: String,
+    pub port: u16,
 }
 
 /// Saved favorites, in the stored order; those missing from the order follow, by name.
@@ -61,6 +66,9 @@ pub fn recent_rows(store: &Store) -> Vec<RecentRow> {
                 target,
                 at: entry.at,
                 failed: entry.result != ConnectResult::Connected,
+                connection_id: entry.connection_id,
+                host: entry.host.clone(),
+                port: entry.port,
             }
         })
         .collect()
@@ -89,14 +97,27 @@ pub fn recents(ui: &mut Ui, store: &Store, actions: &mut Vec<Action>) {
         muted_label(ui, "No recent connections.");
     }
     let now = Utc::now();
+    let any = !rows.is_empty();
     for row in rows {
+        let remove = Action::RemoveRecent {
+            connection_id: row.connection_id,
+            host: row.host.clone(),
+            port: row.port,
+        };
         ui.horizontal(|ui| {
-            if ui.selectable_label(false, &row.label).clicked() {
+            let label = ui.selectable_label(false, &row.label);
+            if label.clicked() {
                 actions.push(Action::Connect {
                     target: row.target.clone(),
                     admin: false,
                 });
             }
+            label.context_menu(|ui| {
+                if ui.button("Remove from recent").clicked() {
+                    actions.push(remove.clone());
+                    ui.close();
+                }
+            });
             let when = relative_time(now, row.at);
             if row.failed {
                 let danger = palette(ui.visuals().dark_mode).danger;
@@ -105,7 +126,16 @@ pub fn recents(ui: &mut Ui, store: &Store, actions: &mut Vec<Action>) {
             } else {
                 muted_label(ui, &when);
             }
+            let x = ui
+                .small_button("\u{2715}")
+                .on_hover_text("Remove from recent");
+            if x.clicked() {
+                actions.push(remove.clone());
+            }
         });
+    }
+    if any && ui.small_button("Clear recent").clicked() {
+        actions.push(Action::ClearRecents);
     }
 }
 
