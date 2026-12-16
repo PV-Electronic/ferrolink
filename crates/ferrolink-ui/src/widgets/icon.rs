@@ -6,7 +6,7 @@ use crate::theme::palette;
 
 /// Every icon glyph the widgets and the gallery use. Each must exist in egui's bundled fonts;
 /// the test `icon_glyphs_in_bundled_fonts` checks that.
-pub const ICON_GLYPHS: [&str; 8] = ["⟳", "✖", "✏", "⚙", "+", "⏏", "★", "☆"];
+pub const ICON_GLYPHS: [&str; 9] = ["⟳", "✖", "✏", "⚙", "+", "⏏", "★", "☆", "🗑"];
 
 /// Square icon-only button. `icon` is a Unicode symbol such as "⟳"; `tooltip` is shown on
 /// hover and is the name a screen reader says.

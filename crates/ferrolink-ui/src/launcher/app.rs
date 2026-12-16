@@ -37,6 +37,7 @@ pub struct Launcher {
     pub(super) undo: Vec<(ToastId, Connection)>,
     applied_theme: Theme,
     last_poll: Instant,
+    was_focused: bool,
 }
 
 impl Launcher {
@@ -61,12 +62,17 @@ impl Launcher {
             undo: Vec::new(),
             applied_theme,
             last_poll: Instant::now(),
+            was_focused: false,
         }
     }
 
     /// Reloads the files every `POLL_INTERVAL` and applies a changed theme.
     fn poll_store(&mut self, ctx: &Context) {
-        if self.last_poll.elapsed() < POLL_INTERVAL {
+        // Timers of a covered window may be late: look at once when it comes to the front.
+        let focused = ctx.input(|i| i.viewport().focused.unwrap_or(false));
+        let gained_focus = focused && !std::mem::replace(&mut self.was_focused, focused);
+        self.was_focused = focused;
+        if !gained_focus && self.last_poll.elapsed() < POLL_INTERVAL {
             return;
         }
         self.last_poll = Instant::now();

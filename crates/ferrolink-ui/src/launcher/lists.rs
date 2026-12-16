@@ -11,7 +11,7 @@ use super::spawn::{LaunchTarget, DEFAULT_PORT};
 use super::time::relative_time;
 use crate::dialogs::connection_form::HostInput;
 use crate::theme::palette;
-use crate::widgets::{muted_label, star_toggle};
+use crate::widgets::{icon_button, muted_label, star_toggle};
 
 /// Most recent connections listed.
 const RECENT_ROWS: usize = 10;
@@ -21,6 +21,8 @@ const RECENT_ROWS: usize = 10;
 pub struct RecentRow {
     /// Saved connection name, or the host when the connection is not saved.
     pub label: String,
+    /// The saved connection behind the row and whether it is a favorite.
+    pub saved: Option<(ConnectionId, bool)>,
     /// What a click starts.
     pub target: LaunchTarget,
     /// Time of the attempt.
@@ -48,12 +50,30 @@ pub fn favorite_rows(store: &Store) -> Vec<&Connection> {
     rows
 }
 
+/// "name (host)", or the name alone when it is the host.
+fn row_label(conn: &Connection) -> String {
+    if conn.name.eq_ignore_ascii_case(&conn.host) {
+        conn.name.clone()
+    } else {
+        format!("{} ({})", conn.name, conn.host)
+    }
+}
+
 /// The newest recent entries, as rows.
 pub fn recent_rows(store: &Store) -> Vec<RecentRow> {
     visible_recents(store.state(), RECENT_ROWS)
         .into_iter()
         .map(|entry| {
-            let saved = entry.connection_id.and_then(|id| store.get(id));
+            // A host that was tried before it was saved belongs to the saved connection too.
+            let saved = entry
+                .connection_id
+                .and_then(|id| store.get(id))
+                .or_else(|| {
+                    store.connections().iter().find(|c| {
+                        c.host.eq_ignore_ascii_case(&entry.host)
+                            && c.settings.port.unwrap_or(DEFAULT_PORT) == entry.port
+                    })
+                });
             let target = match saved {
                 Some(conn) => LaunchTarget::Saved(conn.id),
                 None => LaunchTarget::Host(HostInput {
@@ -62,7 +82,8 @@ pub fn recent_rows(store: &Store) -> Vec<RecentRow> {
                 }),
             };
             RecentRow {
-                label: saved.map_or_else(|| entry.host.clone(), |c| c.name.clone()),
+                label: saved.map_or_else(|| entry.host.clone(), row_label),
+                saved: saved.map(|c| (c.id, c.favorite)),
                 target,
                 at: entry.at,
                 failed: entry.result != ConnectResult::Connected,
@@ -126,10 +147,26 @@ pub fn recents(ui: &mut Ui, store: &Store, actions: &mut Vec<Action>) {
             } else {
                 muted_label(ui, &when);
             }
-            let x = ui
-                .small_button("\u{2715}")
-                .on_hover_text("Remove from recent");
-            if x.clicked() {
+            let mut favorite = row.saved.is_some_and(|(_, favorite)| favorite);
+            if star_toggle(ui, &mut favorite).clicked() {
+                actions.push(match row.saved {
+                    Some((id, _)) => Action::ToggleFavorite(id),
+                    None => Action::FavoriteHost {
+                        host: row.host.clone(),
+                        port: row.port,
+                    },
+                });
+            }
+            if icon_button(ui, "\u{270f}", "Edit").clicked() {
+                actions.push(match row.saved {
+                    Some((id, _)) => Action::Edit(id),
+                    None => Action::EditHost {
+                        host: row.host.clone(),
+                        port: row.port,
+                    },
+                });
+            }
+            if icon_button(ui, "\u{1f5d1}", "Remove from recent").clicked() {
                 actions.push(remove.clone());
             }
         });
@@ -148,6 +185,9 @@ fn saved_row(ui: &mut Ui, conn: &Connection, selected: bool, actions: &mut Vec<A
         }
         let row = ui.selectable_label(selected, &conn.name);
         muted_label(ui, &conn.host);
+        if icon_button(ui, "\u{270f}", "Edit").clicked() {
+            actions.push(Action::Edit(conn.id));
+        }
         if row.clicked() {
             actions.push(Action::Connect {
                 target: LaunchTarget::Saved(conn.id),
@@ -261,7 +301,7 @@ mod tests {
             ))
             .expect("record recent");
         let rows = recent_rows(&store);
-        assert_eq!(rows[0].label, "srv01");
+        assert_eq!(rows[0].label, "srv01 (srv01.example)");
         assert_eq!(rows[0].target, LaunchTarget::Saved(saved_id));
         assert!(!rows[0].failed);
         assert_eq!(rows[1].label, "lab.example");

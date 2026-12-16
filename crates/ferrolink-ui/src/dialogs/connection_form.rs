@@ -697,6 +697,14 @@ impl ConnectionForm {
         }
     }
 
+    /// A form for a new connection with the host and port already filled in.
+    pub fn for_host(defaults: &ResolvedSettings, host: &str, port: u16, default_port: u16) -> Self {
+        let mut form = Self::new_with_defaults(defaults);
+        form.draft = Connection::new(host);
+        form.draft.settings.port = (port != default_port).then_some(port);
+        form
+    }
+
     /// A form that edits `conn`. The name is kept as it is.
     pub fn edit(conn: &Connection) -> Self {
         Self {

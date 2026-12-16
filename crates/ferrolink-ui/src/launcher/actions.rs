@@ -11,7 +11,7 @@ use ferrolink_core::store::Store;
 use uuid::Uuid;
 
 use super::app::Launcher;
-use super::spawn::{file_args, spawn_args, spawn_process, LaunchTarget};
+use super::spawn::{file_args, spawn_args, spawn_process, LaunchTarget, DEFAULT_PORT};
 use crate::dialogs::connection_form::{parse_host, store_overrides, ConnectionForm};
 use crate::dialogs::defaults_page::DefaultsPage;
 use crate::widgets::ToastId;
@@ -43,6 +43,10 @@ pub enum Action {
     Delete(ConnectionId),
     /// Flip the favorite flag.
     ToggleFavorite(ConnectionId),
+    /// Save a host from the recent list as a favorite connection.
+    FavoriteHost { host: String, port: u16 },
+    /// Open the connection form, filled in with a host that is not saved yet.
+    EditHost { host: String, port: u16 },
     /// Remove one entry from the recent list.
     RemoveRecent {
         connection_id: Option<ConnectionId>,
@@ -89,6 +93,22 @@ impl Launcher {
             Action::New | Action::Settings if self.dialog_open() => {}
             Action::New => {
                 self.form = Some(ConnectionForm::new_with_defaults(&self.store.defaults()));
+            }
+            Action::FavoriteHost { host, port } => {
+                let mut conn = Connection::new(&host);
+                conn.settings.port = (port != DEFAULT_PORT).then_some(port);
+                conn.favorite = true;
+                self.write(conn);
+            }
+            Action::EditHost { .. } if self.dialog_open() => {}
+            Action::EditHost { host, port } => {
+                let defaults = self.store.defaults();
+                self.form = Some(ConnectionForm::for_host(
+                    &defaults,
+                    &host,
+                    port,
+                    DEFAULT_PORT,
+                ));
             }
             Action::RemoveRecent {
                 connection_id,
@@ -313,6 +333,32 @@ mod tests {
         assert_eq!(launcher.store.state().recents[0].host, "b.example");
         launcher.apply(&ctx, Action::ClearRecents);
         assert!(launcher.store.state().recents.is_empty());
+    }
+
+    #[test]
+    fn a_recent_host_can_be_made_a_favorite_or_edited() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        launcher.apply(
+            &ctx,
+            Action::FavoriteHost {
+                host: "srv.example".to_owned(),
+                port: 3389,
+            },
+        );
+        let saved = launcher.store.connections();
+        assert_eq!(saved.len(), 1);
+        assert!(saved[0].favorite);
+        assert_eq!(saved[0].settings.port, None);
+        launcher.apply(
+            &ctx,
+            Action::EditHost {
+                host: "other.example".to_owned(),
+                port: 3390,
+            },
+        );
+        assert!(launcher.form.is_some());
     }
 
     #[test]

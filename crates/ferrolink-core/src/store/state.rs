@@ -8,14 +8,16 @@ const MAX_RECENTS: usize = 50;
 
 /// Puts an entry at the front of the recents.
 ///
-/// An existing entry with the same connection id, host (compared case-insensitively) and port
-/// is removed first, so each target appears once. The list is capped at 50 entries.
+/// An existing entry with the same host (compared case-insensitively) and port is removed first
+/// when it has the same connection id, or none (the host was tried before it was saved), so each
+/// target appears once. The list is capped at 50 entries.
 pub fn push_recent(state: &mut StateFile, entry: RecentEntry) {
     let host = entry.host.to_lowercase();
     state.recents.retain(|old| {
-        !(old.connection_id == entry.connection_id
-            && old.port == entry.port
-            && old.host.to_lowercase() == host)
+        // A saved connection also replaces the attempt made before its host was saved.
+        let same_connection =
+            old.connection_id == entry.connection_id || old.connection_id.is_none();
+        !(same_connection && old.port == entry.port && old.host.to_lowercase() == host)
     });
     state.recents.insert(0, entry);
     state.recents.truncate(MAX_RECENTS);
@@ -111,6 +113,15 @@ mod tests {
         ));
         assert_eq!(state.recents.len(), 1);
         assert_eq!(state.recents[0].host, "beta.example");
+    }
+
+    #[test]
+    fn a_saved_host_replaces_its_unsaved_attempt() {
+        let mut state = StateFile::default();
+        push_recent(&mut state, entry(None, "alpha.example", 3389));
+        push_recent(&mut state, entry(Some(id(1)), "alpha.example", 3389));
+        assert_eq!(state.recents.len(), 1);
+        assert_eq!(state.recents[0].connection_id, Some(id(1)));
     }
 
     #[test]
