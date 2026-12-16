@@ -232,6 +232,16 @@ pub fn describe(reason: &DisconnectReason) -> Option<String> {
         DisconnectReason::PqRequired => {
             "The server does not support the post-quantum key exchange this connection requires"
         }
+        DisconnectReason::Protocol(detail)
+            if detail.starts_with("tls: server ended the handshake") =>
+        {
+            "The server ended the connection while encryption was being set up. Usually it \
+             supports only older encryption, which FerroLink does not offer. Your password \
+             was not sent"
+        }
+        DisconnectReason::Protocol(detail) if detail.starts_with("tls: ") => {
+            "The secure (TLS) connection could not be set up. Your password was not sent"
+        }
         DisconnectReason::Protocol(_) => "The server sent data FerroLink could not process",
         DisconnectReason::LegacySecurityRequired => {
             "This server offers only Standard RDP Security. Edit the connection, turn \
@@ -1525,6 +1535,17 @@ mod tests {
         let commands = r.fake.take_commands();
         assert_eq!(commands.len(), 1);
         assert!(matches!(&commands[0], Cmd::ClipboardLocalText(t) if t == "changed"));
+    }
+
+    #[test]
+    fn tls_failures_are_not_reported_as_bad_server_data() {
+        let ended = DisconnectReason::Protocol("tls: server ended the handshake: reset".to_owned());
+        let text = describe(&ended).expect("text");
+        assert!(text.contains("only older encryption"), "{text}");
+        assert!(text.contains("Details: tls: "), "{text}");
+        let other = DisconnectReason::Protocol("tls: bad certificate".to_owned());
+        let text = describe(&other).expect("text");
+        assert!(text.starts_with("The secure (TLS) connection"), "{text}");
     }
 
     #[test]

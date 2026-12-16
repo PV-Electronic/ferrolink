@@ -119,6 +119,23 @@ fn no_common_parameters(error: &rustls::Error) -> bool {
     )
 }
 
+/// Whether the server broke off the handshake. A server with no cipher suite in common with us
+/// answers with an alert or, as Windows does, just resets the connection.
+fn server_ended(error: &io::Error, cause: Option<&rustls::Error>) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::ConnectionReset
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::BrokenPipe
+            | io::ErrorKind::UnexpectedEof
+    ) || matches!(
+        cause,
+        Some(rustls::Error::AlertReceived(
+            AlertDescription::HandshakeFailure
+        ))
+    )
+}
+
 /// Maps a failed handshake to a `TransportError`.
 pub(crate) fn map_error(error: &io::Error, policy: PqPolicy) -> TransportError {
     let cause = error
@@ -127,6 +144,10 @@ pub(crate) fn map_error(error: &io::Error, policy: PqPolicy) -> TransportError {
     match cause {
         Some(cause) if policy == PqPolicy::Require && no_common_parameters(cause) => {
             TransportError::PqRequired
+        }
+        // The UI knows this prefix and explains it.
+        _ if server_ended(error, cause) => {
+            TransportError::Tls(format!("server ended the handshake: {error}"))
         }
         _ => TransportError::Tls(error.to_string()),
     }
@@ -222,6 +243,24 @@ mod tests {
             let mapped = map_handshake_error(&error, PqPolicy::Require);
             assert!(matches!(mapped, TransportError::Tls(_)), "{mapped:?}");
         }
+    }
+
+    #[test]
+    fn a_handshake_the_server_ends_is_marked() {
+        let alert = rustls::Error::AlertReceived(AlertDescription::HandshakeFailure);
+        let alert = io::Error::new(io::ErrorKind::InvalidData, alert);
+        let reset = io::Error::from(io::ErrorKind::ConnectionReset);
+        let eof = io::Error::from(io::ErrorKind::UnexpectedEof);
+        for error in [alert, reset, eof] {
+            let mapped = map_handshake_error(&error, PqPolicy::Prefer).to_string();
+            assert!(
+                mapped.starts_with("tls: server ended the handshake: "),
+                "{mapped}"
+            );
+        }
+        let other = io::Error::other("something else");
+        let mapped = map_handshake_error(&other, PqPolicy::Prefer).to_string();
+        assert_eq!(mapped, "tls: something else");
     }
 
     #[tokio::test]
