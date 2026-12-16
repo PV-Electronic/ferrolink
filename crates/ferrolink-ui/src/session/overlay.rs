@@ -20,6 +20,9 @@ pub const REVEAL_EDGE: f32 = 4.0;
 /// Seconds the toolbar stays visible after the pointer leaves it in full screen.
 pub const HIDE_DELAY_SECS: f64 = 1.5;
 
+/// Distance of the panel from the top of the window until the user drags it (the owner's choice).
+const TOOLBAR_TOP: f32 = 50.0;
+
 /// What the toolbar shows. Built by the session controller for every frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolbarInfo {
@@ -110,7 +113,7 @@ impl Toolbar {
         let width = ctx.content_rect().width();
         let area = Area::new(self.panel_id)
             .pivot(Align2::CENTER_TOP)
-            .default_pos(Pos2::new(width / 2.0, 6.0))
+            .default_pos(Pos2::new(width / 2.0, TOOLBAR_TOP))
             .movable(true)
             .order(Order::Foreground)
             .show(ctx, |ui| {

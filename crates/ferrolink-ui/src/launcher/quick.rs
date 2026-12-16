@@ -76,7 +76,7 @@ pub fn show(ui: &mut Ui, state: &mut QuickState, store: &Store, actions: &mut Ve
         ui.checkbox(
             &mut state.old_server,
             format!(
-                "{}: saves this host as a connection; a warning shows on every connect",
+                "{}: saves this host as a connection; it then connects without a warning",
                 crate::dialogs::connection_form::LEGACY_SWITCH
             ),
         );

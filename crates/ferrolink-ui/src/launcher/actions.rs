@@ -141,7 +141,7 @@ impl Launcher {
     }
 
     /// Saves `host` as a connection with Standard RDP Security switched on and connects to it.
-    /// The session still shows the security warning on every connect; nothing is remembered
+    /// The saved switch is the consent, so no warning follows; nothing is remembered
     /// beyond this one saved connection, which the user can edit or delete like any other.
     fn connect_old_server(
         &mut self,

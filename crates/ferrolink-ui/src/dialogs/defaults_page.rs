@@ -75,7 +75,7 @@ impl DefaultsPage {
         );
         muted_label(
             ui,
-            "Old, insecure RDP security is never a default: turn it on per connection under Advanced.",
+            "Old, insecure RDP security is never a default: turn it on in the connection itself.",
         );
         let inherit = Inherit {
             source: None,
@@ -90,7 +90,7 @@ impl DefaultsPage {
             Grid::new("defaults-advanced")
                 .num_columns(3)
                 .spacing(spacing)
-                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit, false));
+                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit));
         });
         if ui.button("Reset to Microsoft RDP direct").clicked() {
             self.settings = ConnectionSettings::default();

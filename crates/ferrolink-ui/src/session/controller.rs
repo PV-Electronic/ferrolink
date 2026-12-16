@@ -234,8 +234,8 @@ pub fn describe(reason: &DisconnectReason) -> Option<String> {
         }
         DisconnectReason::Protocol(_) => "The server sent data FerroLink could not process",
         DisconnectReason::LegacySecurityRequired => {
-            "This server offers only Standard RDP Security. Edit the connection, open \
-             Advanced and turn on \"Allow old, insecure RDP security\" (in quick connect, \
+            "This server offers only Standard RDP Security. Edit the connection, turn \
+             on \"Allow old, insecure RDP security\" (in quick connect, \
              tick the box under the field), then connect again"
         }
     };
@@ -680,10 +680,11 @@ impl Controller {
             keyboard_layout: keymap::keyboard_layout_klid(),
             wake_ui: self.ports.waker(),
             require_nla: true,
-            // Only the warning dialog sets `legacy_confirmed`, on every connect. The saved switch
-            // is not needed: a server that offers only Standard RDP Security is refused first and
-            // the warning then asks whether to connect anyway, for this attempt only.
-            legacy_security: self.legacy_confirmed,
+            // The owner's decision: the switch saved on this connection is the consent, without
+            // a warning. Only the connection itself counts, never a default, a profile or a
+            // .rdp file. Without it the warning dialog decides for one attempt.
+            legacy_security: self.legacy_confirmed
+                || self.connection.settings.legacy_security == Some(true),
         }
     }
 
@@ -1125,6 +1126,20 @@ mod tests {
         ));
         r.ctrl.decide_legacy(false);
         assert_eq!(r.fake.started(), 1);
+    }
+
+    #[test]
+    fn the_saved_switch_allows_legacy_security_without_a_warning() {
+        let mut r = rig(Opts {
+            stored: true,
+            ..Opts::default()
+        });
+        r.ctrl.connection.settings.legacy_security = Some(true);
+        r.event(SessionEvent::Disconnected(DisconnectReason::Network(
+            "gone".to_owned(),
+        )));
+        r.ctrl.reconnect();
+        assert_eq!(r.fake.with_last_config(|c| c.legacy_security), Some(true));
     }
 
     #[test]

@@ -42,7 +42,7 @@ pub(crate) const USERNAME_FIELD: &str = "field-username";
 pub(crate) const DOMAIN_FIELD: &str = "field-domain";
 const TEXT_FIELDS: [&str; 4] = [HOST_FIELD, NAME_FIELD, USERNAME_FIELD, DOMAIN_FIELD];
 
-/// Label of the legacy security switch under Advanced.
+/// Label of the legacy security switch.
 pub(crate) const LEGACY_SWITCH: &str = "Allow old, insecure RDP security";
 
 // ---------------------------------------------------------------------------------------------
@@ -370,15 +370,19 @@ pub(crate) fn main_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inheri
     });
 }
 
-/// The rows under "Advanced": port, clipboard, credentials, the 1.0 rows, and, when
-/// `with_legacy` is set, the legacy security switch. The switch is per connection only, so the
-/// defaults page does not draw it.
-pub(crate) fn advanced_rows(
-    ui: &mut Ui,
-    eff: &mut ResolvedSettings,
-    inherit: Inherit<'_>,
-    with_legacy: bool,
-) {
+/// The legacy security switch. It is per connection only, so the defaults page has none.
+fn legacy_row(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
+    grid_row(ui, eff, inherit, Field::LegacySecurity, "", |ui, eff| {
+        ui.vertical(|ui| {
+            let switch = ui.checkbox(&mut eff.legacy_security, LEGACY_SWITCH);
+            record(ui, LEGACY_SWITCH, switch.id);
+            muted_label(ui, "Unsafe. Ticked: connects without asking.");
+        });
+    });
+}
+
+/// The rows under "Advanced": port, clipboard, credentials and the 1.0 rows.
+pub(crate) fn advanced_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
     grid_row(ui, eff, inherit, Field::Port, "Port", |ui, eff| {
         ui.add(DragValue::new(&mut eff.port).range(1..=65535));
     });
@@ -400,18 +404,6 @@ pub(crate) fn advanced_rows(
             ui.checkbox(&mut eff.prompt_for_credentials, "Prompt for credentials");
         },
     );
-    if with_legacy {
-        grid_row(ui, eff, inherit, Field::LegacySecurity, "", |ui, eff| {
-            ui.vertical(|ui| {
-                let switch = ui.checkbox(&mut eff.legacy_security, LEGACY_SWITCH);
-                record(ui, LEGACY_SWITCH, switch.id);
-                muted_label(
-                    ui,
-                    "For servers that offer nothing newer. You confirm it at every connect.",
-                );
-            });
-        });
-    }
     later_row(ui, "Gateway", gateway_label(&eff.gateway));
     later_row(ui, "PQ policy", pq_label(eff.pq_policy));
 }
@@ -781,12 +773,15 @@ impl ConnectionForm {
         Grid::new("connection-fields")
             .num_columns(3)
             .spacing(spacing)
-            .show(ui, |ui| main_rows(ui, &mut eff, inherit));
+            .show(ui, |ui| {
+                main_rows(ui, &mut eff, inherit);
+                legacy_row(ui, &mut eff, inherit);
+            });
         let advanced = CollapsingHeader::new("Advanced").show(ui, |ui| {
             Grid::new("connection-advanced")
                 .num_columns(3)
                 .spacing(spacing)
-                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit, true));
+                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit));
         });
         record(ui, "Advanced", advanced.header_response.id);
         store_overrides(&eff, defaults, &mut self.draft.settings);
@@ -1109,7 +1104,7 @@ mod tests {
             .unwrap_or_else(|| panic!("{name} was not drawn"))
     }
 
-    /// Opens a new connection for `srv01.corp.example`, opens Advanced, toggles the legacy
+    /// Opens a new connection for `srv01.corp.example`, toggles the legacy
     /// switch `presses` times, saves, and returns the saved connection.
     fn save_with_legacy_presses(presses: usize) -> Connection {
         let ctx = egui::Context::default();
@@ -1118,14 +1113,10 @@ mod tests {
         let mut form = ConnectionForm::new_with_defaults(&defaults);
         form.draft.host = "srv01.corp.example".to_owned();
         step(&ctx, &mut form, &defaults, None, &[]);
-        step(
-            &ctx,
-            &mut form,
-            &defaults,
-            Some("Advanced"),
-            &[egui::Key::Space],
-        );
-        step(&ctx, &mut form, &defaults, None, &[]);
+        // A dialog takes some frames to get its size and place.
+        for _ in 0..3 {
+            step(&ctx, &mut form, &defaults, None, &[]);
+        }
         for _ in 0..presses {
             step(
                 &ctx,

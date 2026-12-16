@@ -665,3 +665,10 @@ pub fn take_opened_files() -> Vec<PathBuf>;
 #[derive(Debug, Clone)] pub struct MonitorInfo { pub id: u32, pub name: String, pub x: i32, pub y: i32,
                                                  pub width: u32, pub height: u32, pub scale: f32, pub primary: bool }
 ```
+
+## Change 2026-12-16: the per-connection switch is consent (owner decision)
+
+A connection whose own `legacy_security` is `Some(true)` connects to a Standard-RDP-Security-only
+server without the warning dialog. Defaults, profiles and .rdp files never count. Without the
+switch the warning shows and "Connect anyway" applies to that attempt only. This replaces "the
+warning appears on every connect" wherever the plan and review documents say so.

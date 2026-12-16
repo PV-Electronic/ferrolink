@@ -27,7 +27,7 @@ FerroLink is a cross-platform RDP client and connection manager in Rust, built o
 
 **Connecting**
 - TCP, TLS, certificate pinning. A pin always decides; a pin change always asks, even when the system trusts the certificate.
-- Legacy servers that only support Standard RDP Security: opt-in per connection, a warning on every connect, never remembered, never a silent downgrade. Verified against xrdp only; Windows is untested.
+- Legacy servers that only support Standard RDP Security: opt-in per connection; a connection with the switch on connects without a warning, otherwise each attempt is confirmed; never a silent downgrade. Verified against xrdp only; Windows is untested.
 - Session engine: connect and active stage, including reactivation and resize handling.
 - Input (scancode table, Ctrl+Alt+Del), clipboard (text, 4 MiB cap, redirection can be turned off), and display resize with debounce.
 - Session window with fit-window, smart sizing and full screen (Ctrl+Alt+Enter; Cmd+Ctrl+F on macOS).
