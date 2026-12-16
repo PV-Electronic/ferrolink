@@ -260,10 +260,23 @@ pub fn client_name_from(host: &str) -> String {
     }
 }
 
-/// Window title for a connection.
-pub fn window_title(name: &str, admin: bool) -> String {
-    let suffix = if admin { " (admin)" } else { "" };
-    format!("{name} \u{2014} FerroLink{suffix}")
+/// Window title for a connection: `name: host (info)`. `info` is the security of the session
+/// once known; an admin session adds "admin".
+pub fn window_title(name: &str, host: &str, info: Option<&str>, admin: bool) -> String {
+    let mut parts: Vec<&str> = info.into_iter().collect();
+    if admin {
+        parts.push("admin");
+    }
+    let detail = if parts.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", parts.join(", "))
+    };
+    if host.trim().is_empty() || host == name {
+        format!("{name}{detail}")
+    } else {
+        format!("{name}: {host}{detail}")
+    }
 }
 
 fn hash_text(text: &str) -> u64 {
@@ -389,7 +402,16 @@ impl Controller {
         if self.phase == Phase::Disconnected {
             return format!("Disconnected \u{2014} {}", self.connection.name);
         }
-        window_title(&self.connection.name, self.settings.admin_session)
+        let info = self
+            .security
+            .as_ref()
+            .map(|s| crate::session::overlay::security_badge(s).0);
+        window_title(
+            &self.connection.name,
+            &self.connection.host,
+            info.as_deref(),
+            self.settings.admin_session,
+        )
     }
 
     /// Error text for the credential prompt.
@@ -450,8 +472,6 @@ impl Controller {
     /// What the toolbar shows.
     pub fn toolbar_info(&self, fullscreen: bool) -> ToolbarInfo {
         ToolbarInfo {
-            title: self.connection.name.clone(),
-            host: self.connection.host.clone(),
             security: self.security.clone(),
             rtt: self.rtt,
             clipboard_on: self.clipboard_on,
@@ -1450,7 +1470,26 @@ mod tests {
             "a-very-long-hos"
         );
         assert_eq!(client_name_from(""), "FerroLink");
-        assert_eq!(window_title("srv", false), "srv \u{2014} FerroLink");
-        assert_eq!(window_title("srv", true), "srv \u{2014} FerroLink (admin)");
+        assert_eq!(
+            window_title("srv", "h.example", None, false),
+            "srv: h.example"
+        );
+        assert_eq!(
+            window_title(
+                "sms000",
+                "sms000.example",
+                Some("Standard RDP security"),
+                false
+            ),
+            "sms000: sms000.example (Standard RDP security)"
+        );
+        assert_eq!(
+            window_title("srv", "h.example", Some("TLS 1.3"), true),
+            "srv: h.example (TLS 1.3, admin)"
+        );
+        assert_eq!(
+            window_title("h.example", "h.example", None, false),
+            "h.example"
+        );
     }
 }

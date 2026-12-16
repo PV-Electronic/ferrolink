@@ -1,4 +1,4 @@
-//! Session toolbar: title, host, security badge, round-trip time and the session actions.
+//! Session toolbar: security badge, round-trip time and the session actions.
 //! In full screen it hides itself until the pointer reaches the top edge, and hides again
 //! `HIDE_DELAY_SECS` after the pointer leaves it. `show` reads the time and the pointer from
 //! the egui context; the rule itself is `Toolbar::update_visibility`, which takes the time as
@@ -7,8 +7,7 @@
 use std::time::Duration;
 
 use egui::{
-    Align2, Area, Context, CornerRadius, Frame, Id, Margin, Order, Pos2, Rect, Response, RichText,
-    Stroke, Ui,
+    Align2, Area, Context, CornerRadius, Frame, Id, Margin, Order, Pos2, Rect, Response, Stroke, Ui,
 };
 use ferrolink_session::api::SecurityInfo;
 use ferrolink_transport::TlsInfo;
@@ -24,10 +23,6 @@ pub const HIDE_DELAY_SECS: f64 = 1.5;
 /// What the toolbar shows. Built by the session controller for every frame.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ToolbarInfo {
-    /// Connection name.
-    pub title: String,
-    /// Host as typed.
-    pub host: String,
     /// Security of the session; `None` until connected.
     pub security: Option<SecurityInfo>,
     /// Latest round-trip time, if the server reported one.
@@ -68,18 +63,26 @@ pub enum ToolbarAction {
 pub struct Toolbar {
     /// Whether the toolbar is drawn this frame.
     pub visible: bool,
+    /// Whether the user hid the panel with the corner button.
+    pub panel_hidden: bool,
     /// Time at which the toolbar hides, while the pointer is away from it in full screen.
     hide_at: Option<f64>,
     /// Where the toolbar was drawn last frame, to tell whether the pointer is over it.
     last_rect: Option<Rect>,
+    /// Fixed ids, so egui remembers where the user dragged the panel.
+    panel_id: Id,
+    toggle_id: Id,
 }
 
 impl Default for Toolbar {
     fn default() -> Self {
         Self {
             visible: true,
+            panel_hidden: false,
             hide_at: None,
             last_rect: None,
+            panel_id: Id::unique("ferrolink-session-toolbar"),
+            toggle_id: Id::unique("ferrolink-session-panel-toggle"),
         }
     }
 }
@@ -95,9 +98,17 @@ impl Toolbar {
             self.last_rect = None;
             return None;
         }
+        self.toggle_button(ctx);
+        if self.panel_hidden {
+            self.last_rect = None;
+            return None;
+        }
         let mut action = None;
-        let area = Area::new(Id::unique("ferrolink-session-toolbar"))
-            .anchor(Align2::CENTER_TOP, egui::vec2(0.0, 0.0))
+        let width = ctx.content_rect().width();
+        let area = Area::new(self.panel_id)
+            .pivot(Align2::CENTER_TOP)
+            .default_pos(Pos2::new(width / 2.0, 6.0))
+            .movable(true)
             .order(Order::Foreground)
             .show(ctx, |ui| {
                 let p = palette(ui.visuals().dark_mode);
@@ -113,6 +124,19 @@ impl Toolbar {
             });
         self.last_rect = Some(area.response.rect);
         action
+    }
+
+    /// The small button in the top right corner that hides or shows the action panel.
+    fn toggle_button(&mut self, ctx: &Context) {
+        let label = toggle_label(self.panel_hidden);
+        let clicked = Area::new(self.toggle_id)
+            .anchor(Align2::RIGHT_TOP, egui::vec2(-6.0, 6.0))
+            .order(Order::Foreground)
+            .show(ctx, |ui| ui.small_button(label).clicked())
+            .inner;
+        if clicked {
+            self.panel_hidden = !self.panel_hidden;
+        }
     }
 
     /// Whether the pointer at `p` counts as "on the toolbar": at the top edge, or over the
@@ -139,8 +163,6 @@ impl Toolbar {
 /// One row of toolbar widgets, left to right.
 fn toolbar_row(ui: &mut Ui, info: &ToolbarInfo) -> Option<ToolbarAction> {
     let mut action = None;
-    ui.label(RichText::new(&info.title).strong());
-    muted_label(ui, &info.host);
     if let Some(security) = &info.security {
         let (text, kind) = security_badge(security);
         badge(ui, &text, kind);
@@ -181,6 +203,15 @@ fn toolbar_row(ui: &mut Ui, info: &ToolbarInfo) -> Option<ToolbarAction> {
     let response = ui.button("Disconnect");
     pick(&mut action, response, ToolbarAction::Disconnect);
     action
+}
+
+/// Text of the corner button: what a click does.
+pub fn toggle_label(panel_hidden: bool) -> &'static str {
+    if panel_hidden {
+        "Show action panel"
+    } else {
+        "Hide action panel"
+    }
 }
 
 /// Records `value` when `response` was clicked this frame.
@@ -255,6 +286,12 @@ mod tests {
             tls_badge(&tls("TLSv1.1", false)),
             ("TLS 1.1".to_owned(), BadgeKind::Warning)
         );
+    }
+
+    #[test]
+    fn toggle_label_says_what_a_click_does() {
+        assert_eq!(toggle_label(false), "Hide action panel");
+        assert_eq!(toggle_label(true), "Show action panel");
     }
 
     #[test]

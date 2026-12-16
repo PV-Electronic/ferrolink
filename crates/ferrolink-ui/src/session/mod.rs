@@ -421,7 +421,12 @@ pub fn run_window(deps: SessionWindowDeps) -> anyhow::Result<i32> {
     }));
     let slot: Slot = Rc::default();
     let options = WindowOptions {
-        title: controller::window_title(&deps.connection.name, deps.settings.admin_session),
+        title: controller::window_title(
+            &deps.connection.name,
+            &deps.connection.host,
+            None,
+            deps.settings.admin_session,
+        ),
         theme: deps.store.settings().theme,
         initial_client: None,
         smart_sizing: true,

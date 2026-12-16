@@ -106,8 +106,6 @@ impl Demo {
 
     fn toolbar(&mut self, ctx: &egui::Context) {
         let info = ToolbarInfo {
-            title: "Lab server".to_owned(),
-            host: "rdp01.lab.example".to_owned(),
             security: Some(self.security()),
             rtt: Some(Duration::from_millis(23)),
             clipboard_on: self.clipboard_on,
