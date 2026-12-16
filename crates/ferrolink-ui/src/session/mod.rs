@@ -46,6 +46,7 @@ use self::credential_prompt::{CredentialPrompt, PromptOutcome};
 use self::overlay::{ToolbarAction, HIDE_DELAY_SECS};
 use self::window::{build_event_loop, FrameSource, SessionWindow, WindowControl, WindowOptions};
 use crate::api::SessionWindowDeps;
+use crate::session_state::{SessionState, REPORT_VAR};
 use crate::widgets::centered_window;
 use crate::widgets::{inline_bar, BarKind};
 
@@ -188,6 +189,9 @@ struct Overlay {
     prompt: Option<(u32, CredentialPrompt)>,
     dialog: Option<DialogKey>,
     show_details: bool,
+    /// Whether the launcher asked for state reports, and the last one sent.
+    report_state: bool,
+    reported: SessionState,
 }
 
 impl Overlay {
@@ -221,6 +225,19 @@ impl Overlay {
             let _ = crate::platform::take_details_request();
         }
         self.bars(ctx, ctrl);
+        if self.report_state {
+            let state = if ctrl.phase() == Phase::Connected {
+                SessionState::Connected
+            } else if ctrl.phase() == Phase::Disconnected {
+                SessionState::Failed
+            } else {
+                SessionState::Pending
+            };
+            if self.reported != state {
+                self.reported = state;
+                state.report();
+            }
+        }
         if ctrl.phase() == Phase::Connecting {
             status(ctx, ctrl);
         }
@@ -508,6 +525,8 @@ fn connect_callbacks(window: &mut SessionWindow, slot: &Slot, shared: &Rc<RefCel
         prompt: None,
         dialog: None,
         show_details: false,
+        report_state: std::env::var_os(REPORT_VAR).is_some(),
+        reported: SessionState::default(),
     };
     window.draw_overlay = Some(Box::new(move |ctx| overlay.draw(ctx)));
 }

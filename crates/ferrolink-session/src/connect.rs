@@ -217,20 +217,18 @@ async fn secure(
         decide_certificate(Arc::clone(&cfg), cmds, out.clone(), pin_state, info.clone()).await?;
     let public_key = server_public_key(&cert.der).map_err(transport_reason)?;
 
-    let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
+    let _upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
     let nla = connector.should_perform_credssp();
     out.emit(SessionEvent::Stage(if nla { "nla" } else { "licensing" }));
     let boxed: BoxStream = Box::new(tls);
     let mut framed: Framed = TokioFramed::new(boxed);
     let mut network = NoNetwork;
-    let finalize = ironrdp_tokio::connect_finalize(
-        upgraded,
+    let finalize = crate::finalize::connect_finalize(
         connector,
         &mut framed,
         &mut network,
         cfg.host.as_str().into(),
         public_key,
-        None,
     );
     let outcome = guard(cmds, finalize)
         .await?
@@ -413,18 +411,16 @@ async fn legacy_sequence(
     )
     .await?;
     let should_upgrade = begin.map_err(|e| map_connector(&e))?;
-    let upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
+    let _upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
     out.emit(SessionEvent::Stage("licensing"));
     // There is no server key to bind to: the legacy layer has no CredSSP.
     let mut network = NoNetwork;
-    let finalize = ironrdp_tokio::connect_finalize(
-        upgraded,
+    let finalize = crate::finalize::connect_finalize(
         connector,
         &mut framed,
         &mut network,
         cfg.host.as_str().into(),
         Vec::new(),
-        None,
     );
     let outcome = guard(cmds, finalize)
         .await?

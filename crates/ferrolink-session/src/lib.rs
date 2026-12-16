@@ -7,6 +7,7 @@ mod channels;
 mod clipboard;
 mod connect;
 mod engine;
+mod finalize;
 mod framebuffer;
 mod input;
 mod resize;

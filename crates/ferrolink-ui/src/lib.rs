@@ -13,6 +13,7 @@ mod platform;
 mod resolve;
 #[doc(hidden)]
 pub mod session;
+mod session_state;
 #[doc(hidden)]
 pub mod theme;
 #[doc(hidden)]

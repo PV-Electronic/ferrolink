@@ -4,14 +4,16 @@
 //! process; it reaps the child in a background thread so that no zombie is left on Unix.
 
 use std::ffi::OsString;
+use std::io::{BufRead as _, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::Arc;
 
 use ferrolink_core::model::ConnectionId;
 
 use crate::dialogs::connection_form::HostInput;
+use crate::session_state::{SessionState, REPORT_VAR};
 
 /// Port of a connection that does not name one.
 pub const DEFAULT_PORT: u16 = 3389;
@@ -77,6 +79,7 @@ pub struct SessionProcess {
     /// Process id, to bring its window to the front.
     pub pid: u32,
     running: Arc<AtomicBool>,
+    state: Arc<AtomicU8>,
 }
 
 impl SessionProcess {
@@ -84,25 +87,46 @@ impl SessionProcess {
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
     }
+
+    /// What the session last reported.
+    pub(crate) fn state(&self) -> SessionState {
+        SessionState::from_u8(self.state.load(Ordering::SeqCst))
+    }
 }
 
-/// Starts `exe` with `args`, stdin, stdout and stderr closed. The child is waited for in a
-/// background thread.
-pub fn spawn_process(exe: &Path, args: &[OsString]) -> std::io::Result<SessionProcess> {
+/// Starts `exe` with `args`, stdin and stderr closed. A background thread reads the state the
+/// session reports on stdout and waits for the child; `changed` runs on every change.
+pub fn spawn_process(
+    exe: &Path,
+    args: &[OsString],
+    changed: impl Fn() + Send + 'static,
+) -> std::io::Result<SessionProcess> {
     let mut child = Command::new(exe)
         .args(args)
         .stdin(Stdio::null())
-        .stdout(Stdio::null())
+        .env(REPORT_VAR, "1")
+        .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()?;
     let process = SessionProcess {
         pid: child.id(),
         running: Arc::new(AtomicBool::new(true)),
+        state: Arc::default(),
     };
     let running = Arc::clone(&process.running);
+    let state = Arc::clone(&process.state);
+    let output = child.stdout.take();
     std::thread::spawn(move || {
+        let lines = output
+            .into_iter()
+            .flat_map(|out| BufReader::new(out).lines().map_while(Result::ok));
+        for reported in lines.filter_map(|line| SessionState::from_line(&line)) {
+            state.store(reported as u8, Ordering::SeqCst);
+            changed();
+        }
         let _ = child.wait();
         running.store(false, Ordering::SeqCst);
+        changed();
     });
     Ok(process)
 }
@@ -141,7 +165,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_process_is_running_until_it_ends() {
-        let process = spawn_process(Path::new("/bin/sleep"), &["0.3".into()]).expect("start sleep");
+        let process =
+            spawn_process(Path::new("/bin/sleep"), &["0.3".into()], || {}).expect("start sleep");
         assert!(process.is_running());
         for _ in 0..500 {
             if !process.is_running() {
@@ -150,6 +175,24 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert!(!process.is_running());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_reported_state_is_read() {
+        let process = spawn_process(
+            Path::new("/bin/sh"),
+            &["-c".into(), "echo connected; echo noise; sleep 0.5".into()],
+            || {},
+        )
+        .expect("start sh");
+        for _ in 0..500 {
+            if process.state() == SessionState::Connected {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(process.state(), SessionState::Connected);
     }
 
     #[test]

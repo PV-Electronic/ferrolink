@@ -10,6 +10,7 @@ use ferrolink_core::store::{Store, StorePaths, Theme};
 
 use super::actions::Action;
 use super::lists;
+use super::lists::OpenStates;
 use super::quick::{self, QuickState};
 use super::spawn::SessionProcess;
 use super::spawn::{config_override, LaunchTarget};
@@ -45,6 +46,8 @@ pub struct Launcher {
     checks: Vec<HostCheck>,
     /// Session processes by server (host, port).
     pub(super) sessions: HashMap<(String, u16), SessionProcess>,
+    /// To repaint when a session changes its state.
+    pub(super) ctx: Context,
 }
 
 impl Launcher {
@@ -72,6 +75,7 @@ impl Launcher {
             was_focused: false,
             checks: Vec::new(),
             sessions: HashMap::new(),
+            ctx: ctx.clone(),
         }
     }
 
@@ -101,11 +105,21 @@ impl Launcher {
         ScrollArea::vertical()
             .auto_shrink([false, false])
             .show(ui, |ui| {
+                let open = self.open_states();
                 section_header(ui, "Favorites");
-                lists::favorites(ui, &self.store, self.selected, actions);
+                lists::favorites(ui, &self.store, &open, self.selected, actions);
                 section_header(ui, "Recent");
-                lists::recents(ui, &self.store, actions);
+                lists::recents(ui, &self.store, &open, actions);
             });
+    }
+
+    /// The state of every server with a running session.
+    fn open_states(&self) -> OpenStates {
+        self.sessions
+            .iter()
+            .filter(|(_, process)| process.is_running())
+            .map(|(server, process)| (server.clone(), process.state()))
+            .collect()
     }
 
     /// Draws the connection form and the defaults page while they are open.

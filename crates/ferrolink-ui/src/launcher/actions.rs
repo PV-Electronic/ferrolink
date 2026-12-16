@@ -178,7 +178,8 @@ impl Launcher {
             return;
         }
         let args = spawn_args(target, admin, self.config_dir.as_deref());
-        match spawn_process(&self.exe, &args) {
+        let ctx = self.ctx.clone();
+        match spawn_process(&self.exe, &args, move || ctx.request_repaint()) {
             Ok(process) => {
                 if let Some(key) = server {
                     self.sessions.insert(key, process);
@@ -207,7 +208,8 @@ impl Launcher {
     pub(super) fn open_files(&mut self, files: Vec<PathBuf>) {
         for path in files {
             let args = file_args(&path, self.config_dir.as_deref());
-            if let Err(err) = spawn_process(&self.exe, &args) {
+            let ctx = self.ctx.clone();
+            if let Err(err) = spawn_process(&self.exe, &args, move || ctx.request_repaint()) {
                 tracing::warn!(error = %err, "could not start the session process");
                 self.toasts.push("Could not open the file", None);
             }

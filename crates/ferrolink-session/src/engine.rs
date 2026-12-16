@@ -23,9 +23,7 @@ use ironrdp_session::image::DecodedImage;
 use ironrdp_session::{
     ActiveStage, ActiveStageBuilder, ActiveStageOutput, GracefulDisconnectReason,
 };
-use ironrdp_tokio::{
-    single_sequence_step_read, FramedWrite as _, MovableTokioFramed as TokioFramed,
-};
+use ironrdp_tokio::{FramedWrite as _, MovableTokioFramed as TokioFramed};
 use parking_lot::Mutex;
 use tokio::io::{AsyncWriteExt as _, ReadHalf, WriteHalf};
 use tokio::sync::mpsc::UnboundedReceiver;
@@ -317,7 +315,7 @@ impl Session {
         let mut sequence = self.activation.create();
         let mut buf = WriteBuf::new();
         loop {
-            let written = single_sequence_step_read(reader, &mut sequence, &mut buf)
+            let written = crate::finalize::activation_step(reader, &mut sequence, &mut buf)
                 .await
                 .map_err(|e| connect::map_connector(&e))?;
             if written.size().is_some() {

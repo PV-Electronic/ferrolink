@@ -1,5 +1,7 @@
 //! The Favorites and Recent sections, and the footer row of the launcher.
 
+use std::collections::HashMap;
+
 use chrono::{DateTime, Utc};
 use egui::{RichText, Ui};
 use ferrolink_core::model::{ConnectResult, Connection, ConnectionId};
@@ -10,8 +12,26 @@ use super::actions::Action;
 use super::spawn::{LaunchTarget, DEFAULT_PORT};
 use super::time::relative_time;
 use crate::dialogs::connection_form::HostInput;
+use crate::session_state::SessionState;
 use crate::theme::palette;
 use crate::widgets::{icon_button, muted_label, star_toggle};
+
+/// The reported state of the servers that have a running session, by (host in lower case, port).
+pub type OpenStates = HashMap<(String, u16), SessionState>;
+
+/// The dot in front of a row: green connected, red error, gray not connected.
+fn state_dot(ui: &mut Ui, open: &OpenStates, host: &str, port: u16, last_failed: bool) {
+    let p = palette(ui.visuals().dark_mode);
+    let (colour, text) = match open.get(&(host.to_lowercase(), port)) {
+        Some(SessionState::Connected) => (p.success, "Connected"),
+        Some(SessionState::Failed) => (p.danger, "Error"),
+        Some(SessionState::Pending) => (p.muted, "Connecting"),
+        None if last_failed => (p.danger, "Last attempt failed"),
+        None => (p.muted, "Not connected"),
+    };
+    ui.label(RichText::new("\u{25cf}").color(colour))
+        .on_hover_text(text);
+}
 
 /// Most recent connections listed.
 const RECENT_ROWS: usize = 10;
@@ -99,6 +119,7 @@ pub fn recent_rows(store: &Store) -> Vec<RecentRow> {
 pub fn favorites(
     ui: &mut Ui,
     store: &Store,
+    open: &OpenStates,
     selected: Option<ConnectionId>,
     actions: &mut Vec<Action>,
 ) {
@@ -107,12 +128,12 @@ pub fn favorites(
         muted_label(ui, "No favorites yet.");
     }
     for conn in rows {
-        saved_row(ui, conn, selected == Some(conn.id), actions);
+        saved_row(ui, conn, open, selected == Some(conn.id), actions);
     }
 }
 
 /// Draws the recent connections, newest first. A click connects.
-pub fn recents(ui: &mut Ui, store: &Store, actions: &mut Vec<Action>) {
+pub fn recents(ui: &mut Ui, store: &Store, open: &OpenStates, actions: &mut Vec<Action>) {
     let rows = recent_rows(store);
     if rows.is_empty() {
         muted_label(ui, "No recent connections.");
@@ -126,6 +147,7 @@ pub fn recents(ui: &mut Ui, store: &Store, actions: &mut Vec<Action>) {
             port: row.port,
         };
         ui.horizontal(|ui| {
+            state_dot(ui, open, &row.host, row.port, row.failed);
             let label = ui.selectable_label(false, &row.label);
             if label.clicked() {
                 actions.push(Action::Connect {
@@ -141,8 +163,6 @@ pub fn recents(ui: &mut Ui, store: &Store, actions: &mut Vec<Action>) {
             });
             let when = relative_time(now, row.at);
             if row.failed {
-                let danger = palette(ui.visuals().dark_mode).danger;
-                ui.label(RichText::new("●").color(danger));
                 muted_label(ui, &format!("{when}, last attempt failed"));
             } else {
                 muted_label(ui, &when);
@@ -177,8 +197,16 @@ pub fn recents(ui: &mut Ui, store: &Store, actions: &mut Vec<Action>) {
 }
 
 /// One saved connection in the favorites: star, name, host, and the context menu.
-fn saved_row(ui: &mut Ui, conn: &Connection, selected: bool, actions: &mut Vec<Action>) {
+fn saved_row(
+    ui: &mut Ui,
+    conn: &Connection,
+    open: &OpenStates,
+    selected: bool,
+    actions: &mut Vec<Action>,
+) {
     ui.horizontal(|ui| {
+        let port = conn.settings.port.unwrap_or(DEFAULT_PORT);
+        state_dot(ui, open, &conn.host, port, false);
         let mut favorite = conn.favorite;
         if star_toggle(ui, &mut favorite).clicked() {
             actions.push(Action::ToggleFavorite(conn.id));
