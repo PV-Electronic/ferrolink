@@ -48,8 +48,10 @@ plutil -lint "$app/Contents/Info.plist" >/dev/null
 
 cp "$repo_root/LICENSE" "$repo_root/THIRD-PARTY-NOTICES.md" "$licenses" "$stage/$name/"
 
-# Ad-hoc signature (no developer identity). See the header comment.
-codesign --force --sign - "$app"
+# Ad-hoc signature unless CODESIGN_IDENTITY names a certificate in the keychain. An ad-hoc
+# signature changes with every build, so macOS asks again for access to saved passwords; a
+# fixed identity keeps the answer "Always Allow" across builds.
+codesign --force --sign "${CODESIGN_IDENTITY:--}" "$app"
 codesign --verify --verbose=2 "$app"
 
 mkdir -p "$out_dir"

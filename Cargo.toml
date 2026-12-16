@@ -113,7 +113,7 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "NSURL",
     "objc2-core-services",
 ] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSImage", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSResponder", "NSStackView", "NSTitlebarAccessoryViewController", "NSView", "NSViewController", "NSWindow"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSDockTile", "NSImage", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSResponder", "NSStackView", "NSTitlebarAccessoryViewController", "NSView", "NSViewController", "NSWindow"] }
 
 # 1.0 (declared now, used later)
 # Does NOT resolve together with ironrdp-connector 0.12 (picky pins pre-release crypto crates

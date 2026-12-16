@@ -40,7 +40,7 @@ pub fn run(deps: LauncherDeps) -> anyhow::Result<()> {
     let options = eframe::NativeOptions {
         viewport: ViewportBuilder::default()
             .with_icon(Arc::new(icon))
-            .with_title("FerroLink")
+            .with_title(concat!("FerroLink ", env!("CARGO_PKG_VERSION")))
             .with_inner_size([760.0, 600.0])
             .with_min_inner_size([560.0, 480.0]),
         ..Default::default()

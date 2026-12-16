@@ -206,6 +206,13 @@ impl Overlay {
         if ctx.egui_wants_keyboard_input() {
             ctrl.release_held();
         }
+        if crate::platform::take_disconnect_request() {
+            if ctrl.phase() == Phase::Connected {
+                ctrl.on_toolbar(ToolbarAction::Disconnect);
+            } else {
+                ctrl.request_close();
+            }
+        }
         self.dialogs(ctx, ctrl);
         if ctrl.phase() == Phase::Connected {
             self.connected(ctx, ctrl, fullscreen, focused);
@@ -411,6 +418,14 @@ fn security_details(ctx: &Context, security: &SecurityInfo, open: &mut bool) {
         });
 }
 
+/// What the Dock icon of a session says: the first label of a host name, or the whole address.
+fn badge_text(host: &str) -> String {
+    if host.parse::<std::net::IpAddr>().is_ok() {
+        return host.to_owned();
+    }
+    host.split('.').next().unwrap_or(host).to_owned()
+}
+
 /// Runs the session window and returns the process exit code.
 pub fn run_window(deps: SessionWindowDeps) -> anyhow::Result<i32> {
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -428,6 +443,7 @@ pub fn run_window(deps: SessionWindowDeps) -> anyhow::Result<i32> {
         dirty: Vec::new(),
     }));
     let slot: Slot = Rc::default();
+    let badge = badge_text(&deps.connection.host);
     let options = WindowOptions {
         title: controller::window_title(
             &deps.connection.name,
@@ -438,6 +454,7 @@ pub fn run_window(deps: SessionWindowDeps) -> anyhow::Result<i32> {
         theme: deps.store.settings().theme,
         initial_client: None,
         smart_sizing: true,
+        badge: Some(badge),
     };
     let source = LiveSource {
         shared: Rc::clone(&shared),
@@ -498,6 +515,13 @@ fn connect_callbacks(window: &mut SessionWindow, slot: &Slot, shared: &Rc<RefCel
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn badge_names_the_host_without_the_domain() {
+        assert_eq!(badge_text("CLMGMT1.mail2.example"), "CLMGMT1");
+        assert_eq!(badge_text("10.0.0.5"), "10.0.0.5");
+        assert_eq!(badge_text("srv"), "srv");
+    }
 
     #[test]
     fn security_lines_name_every_property() {

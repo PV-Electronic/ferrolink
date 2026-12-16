@@ -69,6 +69,13 @@ impl Launcher {
                 if let LaunchTarget::Saved(id) = target {
                     self.selected = Some(id);
                 }
+                let host = match &target {
+                    LaunchTarget::Saved(id) => self.store.get(*id).map(|c| c.host.clone()),
+                    LaunchTarget::Host(input) => Some(input.host.clone()),
+                };
+                if let Some(host) = host {
+                    self.check_host(ctx, &host);
+                }
                 self.launch(&target, admin);
             }
             Action::ConnectText {

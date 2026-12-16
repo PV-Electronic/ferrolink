@@ -10,6 +10,7 @@ mod launcher;
 mod monitors;
 pub mod os_integration;
 mod platform;
+mod resolve;
 #[doc(hidden)]
 pub mod session;
 #[doc(hidden)]

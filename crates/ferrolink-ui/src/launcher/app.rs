@@ -15,6 +15,7 @@ use super::status_bar::{self, StatusInfo};
 use crate::dialogs::connection_form::{ConnectionForm, FormOutcome};
 use crate::dialogs::defaults_page::{DefaultsOutcome, DefaultsPage};
 use crate::os_integration;
+use crate::resolve::HostCheck;
 use crate::theme;
 use crate::widgets::{section_header, ToastAction, ToastId, ToastQueue};
 
@@ -38,6 +39,8 @@ pub struct Launcher {
     applied_theme: Theme,
     last_poll: Instant,
     was_focused: bool,
+    /// Host name lookups still to report.
+    checks: Vec<HostCheck>,
 }
 
 impl Launcher {
@@ -63,6 +66,7 @@ impl Launcher {
             applied_theme,
             last_poll: Instant::now(),
             was_focused: false,
+            checks: Vec::new(),
         }
     }
 
@@ -117,6 +121,7 @@ impl Launcher {
         }
         match outcome {
             Some(FormOutcome::Save(conn)) => {
+                self.check_host(ctx, &conn.host);
                 self.write(conn);
             }
             Some(FormOutcome::SaveAndConnect(conn)) => {
@@ -130,6 +135,23 @@ impl Launcher {
             }
             Some(FormOutcome::Cancel) | None => {}
         }
+    }
+
+    /// Looks the name up in the background; `poll_checks` reports one that does not exist.
+    pub(super) fn check_host(&mut self, ctx: &Context, host: &str) {
+        self.checks.push(HostCheck::start(host, ctx));
+    }
+
+    fn poll_checks(&mut self) {
+        let toasts = &mut self.toasts;
+        self.checks.retain_mut(|check| match check.found() {
+            Some(true) => false,
+            Some(false) => {
+                toasts.push(HostCheck::warning(&check.host), None);
+                false
+            }
+            None => true,
+        });
     }
 
     fn defaults_dialog(&mut self, ctx: &Context) {
@@ -153,6 +175,7 @@ impl Launcher {
 impl eframe::App for Launcher {
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.poll_store(ctx);
+        self.poll_checks();
         // Files the OS handed over (macOS "open documents") arrive while the loop runs.
         let files = os_integration::take_opened_files();
         self.open_files(files);

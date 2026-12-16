@@ -16,6 +16,7 @@ use ferrolink_core::model::{
     Gateway, PqPolicy, ResolvedSettings,
 };
 
+use crate::resolve::HostCheck;
 use crate::theme::{metrics, Platform};
 use crate::widgets::{
     dialog, dialog_title, inline_bar, muted_label, primary_button, star_toggle, BarKind,
@@ -695,6 +696,8 @@ pub struct ConnectionForm {
     name_edited: bool,
     /// Whether the Host field still has to take focus (it does on the first frame).
     focus_host: bool,
+    /// The lookup of the host name, to warn about one that does not exist.
+    check: Option<HostCheck>,
 }
 
 impl ConnectionForm {
@@ -707,6 +710,7 @@ impl ConnectionForm {
             errors: Vec::new(),
             name_edited: false,
             focus_host: true,
+            check: None,
         }
     }
 
@@ -727,6 +731,7 @@ impl ConnectionForm {
             errors: Vec::new(),
             name_edited: true,
             focus_host: true,
+            check: None,
         }
     }
 
@@ -760,6 +765,11 @@ impl ConnectionForm {
         let mut eff = resolve_settings(&self.draft.settings, defaults);
         dialog_title(ui, self.title());
         self.identity(ui);
+        if let Some(check) = self.check.as_mut() {
+            if check.found() == Some(false) {
+                inline_bar(ui, BarKind::Warning, &HostCheck::warning(&check.host), &[]);
+            }
+        }
         if !self.errors.is_empty() {
             inline_bar(ui, BarKind::Error, &self.errors.join("; "), &[]);
         }
@@ -819,6 +829,14 @@ impl ConnectionForm {
                 }
                 if response.changed() {
                     follow_host(&mut self.draft, self.name_edited);
+                    // The warning is about the old text.
+                    self.check = None;
+                }
+                // When the dialog opens, and when the user leaves the field.
+                if self.check.is_none() && (!response.has_focus() || response.gained_focus()) {
+                    if let Ok(input) = parse_host(&self.draft.host) {
+                        self.check = Some(HostCheck::start(&input.host, ui.ctx()));
+                    }
                 }
                 ui.end_row();
                 let name_label = label_cell(ui, "Display name");

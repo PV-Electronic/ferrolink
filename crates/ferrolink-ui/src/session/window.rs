@@ -49,6 +49,8 @@ pub struct WindowOptions {
     pub initial_client: Option<(u16, u16)>,
     /// Scale the remote image to the window (aspect kept) instead of drawing it 1:1.
     pub smart_sizing: bool,
+    /// Text on the Dock icon (macOS).
+    pub badge: Option<String>,
 }
 
 impl Default for WindowOptions {
@@ -58,6 +60,7 @@ impl Default for WindowOptions {
             theme: Theme::System,
             initial_client: None,
             smart_sizing: false,
+            badge: None,
         }
     }
 }
@@ -435,6 +438,9 @@ impl SessionWindow {
         self.mapper.set_client((size.width, size.height));
         // macOS has no window icons: the session process shows its own icon in the Dock.
         crate::platform::set_dock_icon(crate::icons::SESSION_PNG);
+        if let Some(badge) = &self.options.badge {
+            crate::platform::set_dock_badge(badge);
+        }
         let control = self.control.clone();
         crate::platform::install_title_buttons(&gfx.window, move || control.request_repaint());
         self.gfx = Some(gfx);

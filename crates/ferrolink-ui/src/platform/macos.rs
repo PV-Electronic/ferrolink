@@ -4,11 +4,12 @@
 #![allow(unsafe_code)]
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicPtr, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use objc2::ffi::class_addMethod;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyObject, NSObject, Sel};
+use objc2::runtime::{AnyClass, AnyObject, Imp, NSObject, Sel};
 use objc2::{define_class, msg_send, sel, AnyThread, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
     NSApplication, NSButton, NSImage, NSLayoutAttribute, NSMenu, NSMenuItem, NSStackView,
@@ -213,6 +214,9 @@ pub(crate) fn take_menu_requests() -> (bool, bool) {
 static PANEL_TOGGLE: AtomicBool = AtomicBool::new(false);
 static DETAILS_REQUESTED: AtomicBool = AtomicBool::new(false);
 static PANEL_WAKE: OnceLock<Wake> = OnceLock::new();
+static DISCONNECT_REQUESTED: AtomicBool = AtomicBool::new(false);
+/// The Dock menu, built once and never released.
+static DOCK_MENU: AtomicPtr<NSMenu> = AtomicPtr::new(std::ptr::null_mut());
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements and this class does not implement Drop.
@@ -224,6 +228,12 @@ define_class!(
         #[unsafe(method(togglePanel:))]
         fn toggle_panel(&self, _sender: Option<&AnyObject>) {
             PANEL_TOGGLE.store(true, Ordering::SeqCst);
+            wake_panel();
+        }
+
+        #[unsafe(method(disconnect:))]
+        fn disconnect(&self, _sender: Option<&AnyObject>) {
+            DISCONNECT_REQUESTED.store(true, Ordering::SeqCst);
             wake_panel();
         }
 
@@ -297,7 +307,8 @@ pub(crate) fn install_title_buttons(
     controller.setView(&stack);
     controller.setLayoutAttribute(NSLayoutAttribute::Trailing);
     ns_window.addTitlebarAccessoryViewController(&controller);
-    // The buttons do not retain their target.
+    install_dock_menu(mtm, &target);
+    // The buttons and the menu item do not retain their target.
     std::mem::forget(target);
 }
 
@@ -322,4 +333,64 @@ pub(crate) fn set_dock_icon(png: &[u8]) {
     };
     // SAFETY: the image is a valid NSImage; AppKit retains it.
     unsafe { NSApplication::sharedApplication(mtm).setApplicationIconImage(Some(&image)) };
+}
+
+/// Answers AppKit's question for the Dock menu.
+extern "C-unwind" fn dock_menu(_this: &AnyObject, _cmd: Sel, _app: &AnyObject) -> *mut NSMenu {
+    DOCK_MENU.load(Ordering::SeqCst)
+}
+
+/// Adds "Disconnect" to the Dock icon's right-click menu. winit owns the application delegate,
+/// so the method is added to its class.
+fn install_dock_menu(mtm: MainThreadMarker, target: &PanelTarget) {
+    let app = NSApplication::sharedApplication(mtm);
+    // SAFETY: `delegate` returns an object or nil.
+    let delegate: Option<Retained<AnyObject>> = unsafe { msg_send![&*app, delegate] };
+    let Some(delegate) = delegate else {
+        return;
+    };
+    let menu = NSMenu::initWithTitle(NSMenu::alloc(mtm), &NSString::from_str(""));
+    // SAFETY: `PanelTarget` implements the selector with one argument and is leaked.
+    let item = unsafe {
+        NSMenuItem::initWithTitle_action_keyEquivalent(
+            NSMenuItem::alloc(mtm),
+            &NSString::from_str("Disconnect"),
+            Some(sel!(disconnect:)),
+            &NSString::from_str(""),
+        )
+    };
+    let target: &AnyObject = target;
+    // SAFETY: the target is leaked, so it outlives the item.
+    unsafe { item.setTarget(Some(target)) };
+    menu.addItem(&item);
+    DOCK_MENU.store(Retained::into_raw(menu), Ordering::SeqCst);
+    let class: *const AnyClass = delegate.class();
+    type DockMenu = extern "C-unwind" fn(&AnyObject, Sel, &AnyObject) -> *mut NSMenu;
+    // SAFETY: the function has the signature of `applicationDockMenu:` and the type string
+    // says so (object result; self, selector and one object). Adding fails if the class has
+    // the method already, which changes nothing.
+    unsafe {
+        let imp: Imp = std::mem::transmute::<DockMenu, Imp>(dock_menu);
+        class_addMethod(
+            class.cast_mut(),
+            sel!(applicationDockMenu:),
+            imp,
+            c"@@:@".as_ptr(),
+        );
+    }
+}
+
+/// Whether "Disconnect" was chosen in the Dock menu since the last call.
+pub(crate) fn take_disconnect_request() -> bool {
+    DISCONNECT_REQUESTED.swap(false, Ordering::SeqCst)
+}
+
+/// Writes `text` on this process's Dock icon.
+pub(crate) fn set_dock_badge(text: &str) {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    NSApplication::sharedApplication(mtm)
+        .dockTile()
+        .setBadgeLabel(Some(&NSString::from_str(text)));
 }

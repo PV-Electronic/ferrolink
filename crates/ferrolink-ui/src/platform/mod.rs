@@ -4,8 +4,9 @@
 mod macos;
 #[cfg(target_os = "macos")]
 pub(crate) use macos::{
-    install_menu, install_open_handler, install_title_buttons, set_dock_icon, take_details_request,
-    take_menu_requests, take_opened_files, take_panel_toggle,
+    install_menu, install_open_handler, install_title_buttons, set_dock_badge, set_dock_icon,
+    take_details_request, take_disconnect_request, take_menu_requests, take_opened_files,
+    take_panel_toggle,
 };
 
 /// Off macOS the session window draws its own corner button.
@@ -49,5 +50,15 @@ pub(crate) fn set_dock_icon(_png: &[u8]) {}
 /// Always false off macOS, where the panel has the button.
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn take_details_request() -> bool {
+    false
+}
+
+/// The Dock is a macOS matter.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn set_dock_badge(_text: &str) {}
+
+/// Always false off macOS.
+#[cfg(not(target_os = "macos"))]
+pub(crate) fn take_disconnect_request() -> bool {
     false
 }
