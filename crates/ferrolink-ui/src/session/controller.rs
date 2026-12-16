@@ -227,8 +227,9 @@ pub fn describe(reason: &DisconnectReason) -> Option<String> {
         }
         DisconnectReason::Protocol(_) => "The server sent data FerroLink could not process",
         DisconnectReason::LegacySecurityRequired => {
-            "This server offers only Standard RDP Security. Allow it in the connection's \
-             settings to connect"
+            "This server offers only Standard RDP Security. Edit the connection, open \
+             Advanced and turn on \"Allow old, insecure RDP security\" (in quick connect, \
+             tick the box under the field), then connect again"
         }
     };
     Some(text.to_owned())
@@ -1022,6 +1023,15 @@ impl Controller {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn legacy_error_names_the_real_switch_label() {
+        let text = describe(&DisconnectReason::LegacySecurityRequired).expect("text");
+        assert!(
+            text.contains(crate::dialogs::connection_form::LEGACY_SWITCH),
+            "{text}"
+        );
+    }
+
     use super::*;
     use crate::session::testing::FakeSession;
     use ferrolink_core::store::StorePaths;

@@ -75,7 +75,10 @@ pub fn show(ui: &mut Ui, state: &mut QuickState, store: &Store, actions: &mut Ve
     if rows.iter().any(|row| matches!(row, QuickRow::ConnectTo(_))) {
         ui.checkbox(
             &mut state.old_server,
-            "Old server (Standard RDP Security): save as a connection and warn on every connect",
+            format!(
+                "{}: saves this host as a connection; a warning shows on every connect",
+                crate::dialogs::connection_form::LEGACY_SWITCH
+            ),
         );
     }
     if response.has_focus() || response.lost_focus() {

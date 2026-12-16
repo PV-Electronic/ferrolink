@@ -73,6 +73,10 @@ impl DefaultsPage {
             ui,
             "Every connection uses these values unless it sets its own.",
         );
+        muted_label(
+            ui,
+            "Old, insecure RDP security is never a default: turn it on per connection under Advanced.",
+        );
         let inherit = Inherit {
             source: None,
             from: &preset,

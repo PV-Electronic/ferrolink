@@ -38,7 +38,7 @@ pub(crate) const DOMAIN_FIELD: &str = "field-domain";
 const TEXT_FIELDS: [&str; 4] = [HOST_FIELD, NAME_FIELD, USERNAME_FIELD, DOMAIN_FIELD];
 
 /// Label of the legacy security switch under Advanced.
-const LEGACY_SWITCH: &str = "Allow old, insecure RDP security";
+pub(crate) const LEGACY_SWITCH: &str = "Allow old, insecure RDP security";
 
 // ---------------------------------------------------------------------------------------------
 // Host text: validation and the port split-off.
