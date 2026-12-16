@@ -21,6 +21,7 @@ use crate::os_integration;
 use crate::resolve::HostCheck;
 use crate::theme;
 use crate::widgets::{section_header, ToastAction, ToastId, ToastQueue};
+use ferrolink_secrets::Credentials;
 
 /// How often the connection files are checked for changes made by another process.
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -48,6 +49,8 @@ pub struct Launcher {
     pub(super) sessions: HashMap<(String, u16), SessionProcess>,
     /// To repaint when a session changes its state.
     pub(super) ctx: Context,
+    /// Credentials that worked, kept in memory for this run of the application.
+    pub(super) credentials: HashMap<ConnectionId, Credentials>,
 }
 
 impl Launcher {
@@ -76,6 +79,7 @@ impl Launcher {
             checks: Vec::new(),
             sessions: HashMap::new(),
             ctx: ctx.clone(),
+            credentials: HashMap::new(),
         }
     }
 
@@ -140,11 +144,14 @@ impl Launcher {
         }
         match outcome {
             Some(FormOutcome::Save(conn)) => {
+                // The user name may have changed.
+                self.credentials.remove(&conn.id);
                 self.check_host(ctx, &conn.host);
                 self.write(conn);
             }
             Some(FormOutcome::SaveAndConnect(conn)) => {
                 let id = conn.id;
+                self.credentials.remove(&id);
                 if self.write(conn) {
                     actions.push(Action::Connect {
                         target: LaunchTarget::Saved(id),
@@ -195,6 +202,11 @@ impl eframe::App for Launcher {
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.poll_store(ctx);
         self.poll_checks();
+        for process in self.sessions.values() {
+            if let Some((id, creds)) = process.take_credentials() {
+                self.credentials.insert(id, creds);
+            }
+        }
         // Files the OS handed over (macOS "open documents") arrive while the loop runs.
         let files = os_integration::take_opened_files();
         self.open_files(files);

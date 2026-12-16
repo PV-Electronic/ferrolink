@@ -4,15 +4,18 @@
 //! process; it reaps the child in a background thread so that no zombie is left on Unix.
 
 use std::ffi::OsString;
-use std::io::{BufRead as _, BufReader};
+use std::io::{BufRead as _, BufReader, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use ferrolink_core::model::ConnectionId;
+use ferrolink_secrets::Credentials;
+use zeroize::Zeroizing;
 
 use crate::dialogs::connection_form::HostInput;
+use crate::handoff::{self, HANDOFF_VAR};
 use crate::session_state::{SessionState, REPORT_VAR};
 
 /// Port of a connection that does not name one.
@@ -80,12 +83,18 @@ pub struct SessionProcess {
     pub pid: u32,
     running: Arc<AtomicBool>,
     state: Arc<AtomicU8>,
+    credentials: Arc<Mutex<Option<(ConnectionId, Credentials)>>>,
 }
 
 impl SessionProcess {
     /// Whether the process has not ended yet.
     pub fn is_running(&self) -> bool {
         self.running.load(Ordering::SeqCst)
+    }
+
+    /// The credentials the session reported, once.
+    pub(crate) fn take_credentials(&self) -> Option<(ConnectionId, Credentials)> {
+        self.credentials.lock().ok()?.take()
     }
 
     /// What the session last reported.
@@ -99,29 +108,51 @@ impl SessionProcess {
 pub fn spawn_process(
     exe: &Path,
     args: &[OsString],
+    handed: Option<&str>,
     changed: impl Fn() + Send + 'static,
 ) -> std::io::Result<SessionProcess> {
-    let mut child = Command::new(exe)
+    let mut command = Command::new(exe);
+    command
         .args(args)
         .stdin(Stdio::null())
         .env(REPORT_VAR, "1")
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()?;
+        .stderr(Stdio::null());
+    if handed.is_some() {
+        command.env(HANDOFF_VAR, "1").stdin(Stdio::piped());
+    } else {
+        command.env_remove(HANDOFF_VAR);
+    }
+    let mut child = command.spawn()?;
+    if let (Some(line), Some(mut input)) = (handed, child.stdin.take()) {
+        // A session that ended already asks for the password itself next time.
+        let _ = writeln!(input, "{line}");
+    }
     let process = SessionProcess {
         pid: child.id(),
         running: Arc::new(AtomicBool::new(true)),
         state: Arc::default(),
+        credentials: Arc::default(),
     };
     let running = Arc::clone(&process.running);
     let state = Arc::clone(&process.state);
+    let credentials = Arc::clone(&process.credentials);
     let output = child.stdout.take();
     std::thread::spawn(move || {
         let lines = output
             .into_iter()
             .flat_map(|out| BufReader::new(out).lines().map_while(Result::ok));
-        for reported in lines.filter_map(|line| SessionState::from_line(&line)) {
-            state.store(reported as u8, Ordering::SeqCst);
+        for line in lines {
+            let line = Zeroizing::new(line);
+            if let Some(reported) = SessionState::from_line(&line) {
+                state.store(reported as u8, Ordering::SeqCst);
+            } else if let Some(working) = handoff::decode(&line) {
+                if let Ok(mut slot) = credentials.lock() {
+                    *slot = Some(working);
+                }
+            } else {
+                continue;
+            }
             changed();
         }
         let _ = child.wait();
@@ -165,8 +196,8 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_process_is_running_until_it_ends() {
-        let process =
-            spawn_process(Path::new("/bin/sleep"), &["0.3".into()], || {}).expect("start sleep");
+        let process = spawn_process(Path::new("/bin/sleep"), &["0.3".into()], None, || {})
+            .expect("start sleep");
         assert!(process.is_running());
         for _ in 0..500 {
             if !process.is_running() {
@@ -182,7 +213,11 @@ mod tests {
     fn the_reported_state_is_read() {
         let process = spawn_process(
             Path::new("/bin/sh"),
-            &["-c".into(), "echo connected; echo noise; sleep 0.5".into()],
+            &[
+                "-c".into(),
+                "read line; echo \"$line\"; echo connected; sleep 0.5".into(),
+            ],
+            Some("credentials 00000000-0000-0000-0000-000000000007 x75 - x70"),
             || {},
         )
         .expect("start sh");
@@ -193,6 +228,10 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         assert_eq!(process.state(), SessionState::Connected);
+        let (id, creds) = process.take_credentials().expect("handed back");
+        assert_eq!(id, ConnectionId::from_u128(7));
+        assert_eq!(creds.username, "u");
+        assert!(process.take_credentials().is_none());
     }
 
     #[test]

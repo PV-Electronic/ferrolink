@@ -14,6 +14,7 @@ use super::app::Launcher;
 use super::spawn::{file_args, spawn_args, spawn_process, LaunchTarget, DEFAULT_PORT};
 use crate::dialogs::connection_form::{parse_host, store_overrides, ConnectionForm};
 use crate::dialogs::defaults_page::DefaultsPage;
+use crate::handoff;
 use crate::widgets::ToastId;
 
 /// Most removed connections kept for Undo.
@@ -178,8 +179,16 @@ impl Launcher {
             return;
         }
         let args = spawn_args(target, admin, self.config_dir.as_deref());
+        let handed = match target {
+            LaunchTarget::Saved(id) => self
+                .credentials
+                .get(id)
+                .map(|creds| handoff::encode(*id, creds)),
+            LaunchTarget::Host(_) => None,
+        };
         let ctx = self.ctx.clone();
-        match spawn_process(&self.exe, &args, move || ctx.request_repaint()) {
+        let handed = handed.as_ref().map(|line| line.as_str());
+        match spawn_process(&self.exe, &args, handed, move || ctx.request_repaint()) {
             Ok(process) => {
                 if let Some(key) = server {
                     self.sessions.insert(key, process);
@@ -209,7 +218,7 @@ impl Launcher {
         for path in files {
             let args = file_args(&path, self.config_dir.as_deref());
             let ctx = self.ctx.clone();
-            if let Err(err) = spawn_process(&self.exe, &args, move || ctx.request_repaint()) {
+            if let Err(err) = spawn_process(&self.exe, &args, None, move || ctx.request_repaint()) {
                 tracing::warn!(error = %err, "could not start the session process");
                 self.toasts.push("Could not open the file", None);
             }
@@ -257,6 +266,7 @@ impl Launcher {
     pub(super) fn delete(&mut self, id: ConnectionId) {
         match self.store.delete_connection(id) {
             Ok(conn) => {
+                self.credentials.remove(&id);
                 if self.selected == Some(id) {
                     self.selected = None;
                 }

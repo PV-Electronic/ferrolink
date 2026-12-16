@@ -5,6 +5,7 @@
 pub mod api;
 #[doc(hidden)]
 pub mod dialogs;
+mod handoff;
 mod icons;
 mod launcher;
 mod monitors;

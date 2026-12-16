@@ -424,6 +424,19 @@ impl Controller {
         &self.store
     }
 
+    /// What the launcher may keep for the next session of this connection: the credentials
+    /// that just worked. `None` in public mode and when the user wants to be asked.
+    pub fn handoff(&self) -> Option<(ferrolink_core::model::ConnectionId, Credentials)> {
+        if self.public_mode
+            || self.settings.prompt_for_credentials
+            || self.phase != Phase::Connected
+        {
+            return None;
+        }
+        let creds = self.creds.clone()?;
+        Some((self.connection.id, creds))
+    }
+
     /// Window title for the current phase.
     pub fn title(&self) -> String {
         if self.phase == Phase::Disconnected {

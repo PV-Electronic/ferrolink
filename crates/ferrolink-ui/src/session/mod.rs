@@ -46,7 +46,8 @@ use self::credential_prompt::{CredentialPrompt, PromptOutcome};
 use self::overlay::{ToolbarAction, HIDE_DELAY_SECS};
 use self::window::{build_event_loop, FrameSource, SessionWindow, WindowControl, WindowOptions};
 use crate::api::SessionWindowDeps;
-use crate::session_state::{SessionState, REPORT_VAR};
+use crate::handoff;
+use crate::session_state::{report_line, SessionState, REPORT_VAR};
 use crate::widgets::centered_window;
 use crate::widgets::{inline_bar, BarKind};
 
@@ -236,6 +237,9 @@ impl Overlay {
             if self.reported != state {
                 self.reported = state;
                 state.report();
+                if let Some((id, creds)) = ctrl.handoff() {
+                    report_line(&handoff::encode(id, &creds));
+                }
             }
         }
         if ctrl.phase() == Phase::Connecting {
@@ -444,7 +448,8 @@ fn badge_text(host: &str) -> String {
 }
 
 /// Runs the session window and returns the process exit code.
-pub fn run_window(deps: SessionWindowDeps) -> anyhow::Result<i32> {
+pub fn run_window(mut deps: SessionWindowDeps) -> anyhow::Result<i32> {
+    deps.secrets = handoff::receive(deps.secrets);
     let runtime = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)
         .thread_name("ferrolink-rt")

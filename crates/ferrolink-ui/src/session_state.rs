@@ -41,11 +41,16 @@ impl SessionState {
         }
     }
 
-    /// Tells the launcher. A launcher that has gone away is not an error.
+    /// Tells the launcher.
     pub fn report(self) {
-        let mut out = std::io::stdout().lock();
-        let _ = writeln!(out, "{}", self.word()).and_then(|()| out.flush());
+        report_line(self.word());
     }
+}
+
+/// Writes one line to the launcher. A launcher that has gone away is not an error.
+pub(crate) fn report_line(line: &str) {
+    let mut out = std::io::stdout().lock();
+    let _ = writeln!(out, "{line}").and_then(|()| out.flush());
 }
 
 #[cfg(test)]
