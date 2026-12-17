@@ -3,8 +3,9 @@
 #
 # Usage: packaging/macos/build-app.sh <ferrolink-binary> <version> <target-triple> <output-dir>
 #
-# The bundle is signed ad hoc (`codesign -s -`), which is not a developer signature: Gatekeeper
-# still blocks the first start. Developer ID signing and notarisation are task V-040.
+# The bundle is signed with a Developer ID certificate if the keychain has one, otherwise ad hoc
+# (see below). Without notarisation Gatekeeper still blocks the first start of a downloaded copy;
+# notarisation is task V-040.
 # The zip holds one folder, FerroLink-<version>-<target>/, with FerroLink.app, LICENSE and
 # THIRD-PARTY-NOTICES.md and THIRD-PARTY-LICENSES.txt beside it.
 set -euo pipefail
@@ -48,10 +49,27 @@ plutil -lint "$app/Contents/Info.plist" >/dev/null
 
 cp "$repo_root/LICENSE" "$repo_root/THIRD-PARTY-NOTICES.md" "$licenses" "$stage/$name/"
 
-# Ad-hoc signature unless CODESIGN_IDENTITY names a certificate in the keychain. An ad-hoc
-# signature changes with every build, so macOS asks again for access to saved passwords; a
-# fixed identity keeps the answer "Always Allow" across builds.
-codesign --force --sign "${CODESIGN_IDENTITY:--}" "$app"
+# Signing decides whether "Always Allow" on a saved password survives the next build. macOS keeps
+# that answer per Team ID, which only an Apple-issued certificate has; an ad-hoc or self-signed
+# build is remembered by its code hash, so every new build asks again.
+# CODESIGN_IDENTITY wins ("-" forces ad hoc). Otherwise a "Developer ID Application" certificate
+# in the keychain is used if there is exactly one kind of it, else the signature is ad hoc.
+identity="${CODESIGN_IDENTITY:-}"
+timestamp=()
+if [ -z "$identity" ]; then
+    found="$(security find-identity -v -p codesigning |
+        sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | sort -u)"
+    if [ -n "$found" ] && [ "$(printf '%s\n' "$found" | wc -l)" -eq 1 ]; then
+        identity="$found"
+        # A local build needs no trusted time stamp, which would mean a call to Apple.
+        timestamp=(--timestamp=none)
+        echo "signing with the Developer ID certificate from the keychain"
+    else
+        identity="-"
+        echo "signing ad hoc: macOS will ask for saved passwords again after each build"
+    fi
+fi
+codesign --force --sign "$identity" ${timestamp[@]+"${timestamp[@]}"} "$app"
 codesign --verify --verbose=2 "$app"
 
 mkdir -p "$out_dir"

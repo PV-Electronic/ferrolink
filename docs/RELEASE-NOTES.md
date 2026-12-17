@@ -51,7 +51,7 @@ FerroLink is a cross-platform RDP client and connection manager in Rust, built o
 - **Parse-error logs** go beside the program instead of under `--config`.
 - **Window title** does not change to "Disconnected"; the bar under the image shows it instead (`WindowControl::set_title` missing).
 - **Release archives** do not yet include the full text of every third-party licence. This is a legal requirement that is not met yet, so the release must not be published until it is.
-- **Signing and installers:** none. macOS app is ad-hoc signed; no .deb or MSI.
+- **Signing and installers:** no installers (.deb, MSI) and no notarisation. A macOS build made on a Mac with a Developer ID certificate is signed with it, so "Always Allow" on saved passwords survives updates; other builds (including the CI release build) are ad-hoc signed and macOS asks again after each update.
 - **Multi-monitor listing** works only once per process (winit allows one event loop per process).
 - **Trackpad scroll** in the session window is slow (pixel deltas are passed through unscaled).
 - Not implemented (1.0 scope): gateways, proxies, Kerberos, encrypted vault, import tools, tabs, manager mode, SSH jump host, audio, drive redirection.
