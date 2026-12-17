@@ -40,11 +40,45 @@ pub fn executable_dir() -> Option<PathBuf> {
         .map(Path::to_path_buf)
 }
 
+/// The folder that holds `config` (and, for development, `logs`): the program folder, except for
+/// a macOS app bundle. A bundle is replaced as a whole on update and its signature covers its
+/// content, so nothing may be written inside it. There a `config` folder beside the bundle wins
+/// (a portable copy), else `~/Library/Application Support/FerroLink` (owner decision 2026-12-17).
+pub fn program_home() -> Option<PathBuf> {
+    let exe_dir = executable_dir()?;
+    if !cfg!(target_os = "macos") {
+        return Some(exe_dir);
+    }
+    let home = std::env::var_os("HOME").map(PathBuf::from);
+    home_for(&exe_dir, home.as_deref())
+}
+
+/// [`program_home`] for a program in `exe_dir`; `None` for a bundle when there is no home folder.
+fn home_for(exe_dir: &Path, user_home: Option<&Path>) -> Option<PathBuf> {
+    let Some(bundle) = bundle_of(exe_dir) else {
+        return Some(exe_dir.to_path_buf());
+    };
+    match bundle.parent() {
+        Some(beside) if beside.join("config").is_dir() => Some(beside.to_path_buf()),
+        _ => user_home.map(|home| home.join("Library/Application Support/FerroLink")),
+    }
+}
+
+/// The `.app` folder when `exe_dir` is its `Contents/MacOS`.
+fn bundle_of(exe_dir: &Path) -> Option<&Path> {
+    let contents = exe_dir.parent()?;
+    let bundle = contents.parent()?;
+    let is_bundle = exe_dir.file_name()? == "MacOS"
+        && contents.file_name()? == "Contents"
+        && bundle.extension()? == "app";
+    is_bundle.then_some(bundle)
+}
+
 impl StorePaths {
     /// Paths in `config` beside the program file, so copying the program folder copies the
-    /// settings with it.
+    /// settings with it. For a macOS app bundle see [`program_home`].
     pub fn beside_executable() -> Result<Self, StoreError> {
-        let dir = executable_dir().ok_or(StoreError::NoConfigDir)?;
+        let dir = program_home().ok_or(StoreError::NoConfigDir)?;
         Ok(Self::in_dir(&dir.join("config")))
     }
 
@@ -862,6 +896,33 @@ mod tests {
         assert_eq!(
             defaults.ssh_port,
             ResolvedSettings::microsoft_rdp_direct().ssh_port
+        );
+    }
+}
+
+#[cfg(test)]
+mod home_tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_program_keeps_its_files_beside_it() {
+        let dir = Path::new("/opt/ferrolink");
+        assert_eq!(home_for(dir, None).as_deref(), Some(dir));
+    }
+
+    #[test]
+    fn an_app_bundle_never_writes_inside_itself() {
+        let folder = tempfile::tempdir().expect("tempdir");
+        let exe_dir = folder.path().join("FerroLink.app/Contents/MacOS");
+        let user = Path::new("/Users/someone");
+        assert_eq!(
+            home_for(&exe_dir, Some(user)),
+            Some(user.join("Library/Application Support/FerroLink"))
+        );
+        std::fs::create_dir(folder.path().join("config")).expect("config");
+        assert_eq!(
+            home_for(&exe_dir, Some(user)).as_deref(),
+            Some(folder.path())
         );
     }
 }

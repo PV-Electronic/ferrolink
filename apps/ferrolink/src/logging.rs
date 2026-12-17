@@ -8,7 +8,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, SystemTime};
 
 use chrono::{Local, NaiveDate};
-use ferrolink_core::store::executable_dir;
+use ferrolink_core::store::program_home;
 use tracing::{Level, Metadata};
 use tracing_appender::non_blocking::{NonBlocking, WorkerGuard};
 use tracing_subscriber::filter::{filter_fn, EnvFilter};
@@ -72,7 +72,7 @@ pub fn logs_dirs(config_dir: Option<&Path>, debug: bool) -> Vec<PathBuf> {
 
 /// `logs` beside the program file.
 fn beside_program() -> Option<PathBuf> {
-    executable_dir().map(|dir| dir.join("logs"))
+    program_home().map(|dir| dir.join("logs"))
 }
 
 /// The production log folder of the operating system (see [`logs_dirs`]).
