@@ -31,10 +31,10 @@ pub(crate) fn install_open_handler(_wake: impl Fn() + Send + Sync + 'static) {}
 #[cfg(not(target_os = "macos"))]
 pub(crate) fn install_menu(_wake: impl Fn() + Send + Sync + 'static) {}
 
-/// Always (false, false) off macOS.
+/// Always all false off macOS.
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn take_menu_requests() -> (bool, bool) {
-    (false, false)
+pub(crate) fn take_menu_requests() -> (bool, bool, bool) {
+    (false, false, false)
 }
 
 /// Always empty off macOS.

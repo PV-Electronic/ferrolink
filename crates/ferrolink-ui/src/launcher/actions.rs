@@ -12,6 +12,7 @@ use uuid::Uuid;
 
 use super::app::Launcher;
 use super::spawn::{file_args, spawn_args, spawn_process, LaunchTarget, DEFAULT_PORT};
+use crate::dialogs::about::AboutPage;
 use crate::dialogs::connection_form::{parse_host, store_overrides, ConnectionForm};
 use crate::dialogs::defaults_page::DefaultsPage;
 use crate::handoff;
@@ -58,6 +59,8 @@ pub enum Action {
     ClearRecents,
     /// Open the connection form for a new connection.
     New,
+    /// Show the About page.
+    About,
     /// Open the defaults page.
     Settings,
 }
@@ -98,7 +101,8 @@ impl Launcher {
             Action::Delete(id) => self.delete(id),
             Action::ToggleFavorite(id) => self.toggle_favorite(id),
             // One dialog at a time: two dialogs share field ids, which egui rejects.
-            Action::New | Action::Settings if self.dialog_open() => {}
+            Action::New | Action::Settings | Action::About if self.dialog_open() => {}
+            Action::About => self.about = Some(AboutPage::default()),
             Action::New => {
                 self.form = Some(ConnectionForm::new_with_defaults(&self.store.defaults()));
             }
@@ -160,7 +164,7 @@ impl Launcher {
 
     /// Whether the connection form or the defaults page is open.
     fn dialog_open(&self) -> bool {
-        self.form.is_some() || self.defaults.is_some()
+        self.form.is_some() || self.defaults.is_some() || self.about.is_some()
     }
 
     /// Starts one session process. Failures are shown as a toast.

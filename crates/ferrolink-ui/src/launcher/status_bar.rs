@@ -19,9 +19,9 @@ const TEXT_SIZE: f32 = 12.0;
 /// On macOS the actions live in the menu bar, not in the window.
 const NATIVE_MENU: bool = cfg!(target_os = "macos");
 /// Below this width the shortcut hints are hidden.
-const HINTS_MIN_WIDTH: f32 = 380.0;
+const HINTS_MIN_WIDTH: f32 = 440.0;
 /// Below this width the information text is hidden as well.
-const INFO_MIN_WIDTH: f32 = 520.0;
+const INFO_MIN_WIDTH: f32 = 580.0;
 
 /// What the left side of the bar says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -67,7 +67,7 @@ pub fn show(ui: &mut Ui, info: StatusInfo, actions: &mut Vec<Action>) {
     Panel::bottom("footer").frame(frame).show(ui, |ui| {
         compact_style(ui);
         if NATIVE_MENU {
-            // macOS: New connection and Settings are in the menu bar.
+            // macOS: New connection, Settings and About are in the menu bar.
             muted_label(ui, &info.text());
             return;
         }
@@ -75,6 +75,9 @@ pub fn show(ui: &mut Ui, info: StatusInfo, actions: &mut Vec<Action>) {
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // Right side first, so the information on the left takes the room that is left.
             let hints = width >= HINTS_MIN_WIDTH;
+            if ui.button("About").clicked() {
+                actions.push(Action::About);
+            }
             if hints {
                 kbd_hint(ui, "Ctrl+,");
             }

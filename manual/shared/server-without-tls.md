@@ -4,8 +4,9 @@ This server offers only the old RDP encryption. It cannot prove its identity to 
 the encryption is weak: anyone between you and the server may be able to read your password and
 everything you do. Use it only on a network you trust, and prefer changing the server.
 
-FerroLink cannot connect to such a server yet. Support is being investigated; when it exists it will
-be off by default, allowed per connection, and shown with a warning.
+To connect anyway, edit the connection and tick **Allow old, insecure RDP security**. It is off by
+default. A connection with the switch saved connects without asking; otherwise FerroLink warns on
+every attempt.
 
 ## Fix the server (recommended)
 

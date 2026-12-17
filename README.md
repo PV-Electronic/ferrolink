@@ -50,3 +50,7 @@ P. Groner, with support from Claude Code. See [AUTHORS.md](AUTHORS.md).
 - Dependencies and their licences: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
 - [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 - Microsoft, Windows, Remote Desktop and `mstsc` are trademarks of the Microsoft group of companies. Apple and macOS are trademarks of Apple Inc. Linux is a trademark of Linus Torvalds. Other names belong to their owners and are used only to describe compatibility. FerroLink is an independent project, not affiliated with or endorsed by any of them.
+
+## Manual
+
+User documentation, help and FAQ: [manual/](manual/README.md).

@@ -13,6 +13,10 @@ FerroLink is a cross-platform RDP client and connection manager in Rust, built o
 - Connection form and defaults page.
 - Connection store with file locking and atomic writes. Secrets go to the OS keychain (memory store for tests).
 
+**About, updates, manual**
+- About page (team, author, contact, manual, version and build) with **Check for updates**, which runs only when pressed and reads `version.json` of the latest GitHub release.
+- User manual in `manual/`, by operating system.
+
 **Command line**
 - mstsc-style options (`/v:`, `/w:`, `/h:`, `/f`, `/admin`, and others) and GNU-style options.
 - `ferrolink /edit <file.rdp>` opens the edit dialog for an `.rdp` file (code merged; dispatch still open, see below).

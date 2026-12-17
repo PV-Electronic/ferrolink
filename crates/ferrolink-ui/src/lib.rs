@@ -17,6 +17,7 @@ pub mod session;
 mod session_state;
 #[doc(hidden)]
 pub mod theme;
+pub mod update;
 #[doc(hidden)]
 pub mod widgets;
 

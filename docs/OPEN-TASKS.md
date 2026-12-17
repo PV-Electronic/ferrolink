@@ -66,7 +66,6 @@ Progress: A1 to A9 are done. A1/A2 merged in `a1f4047`; A3 to A6 in `218f2c3`; A
 | C20 | `run-tests.sh` for the xrdp lab is not run in CI. | T-030 review |
 | C21 | `docs/testing/lab.md` section 7 title does not match its content. | T-030 review |
 | C22 | `docs/ONBOARDING.md` should link to `docs/testing/lab.md`. | T-030 review |
-| C23 | `docs/help/server-without-tls.md` still says the client cannot connect to such a server. Update it. | T-020 review |
 | C24 | Unused-dependency manifest warnings (`ferrolink-session`: cpal, ironrdp-rdpdr, ironrdp-rdpsnd, tempfile; `ferrolink-ui`: fluent-bundle, gethostname, rfd; others). Remove or justify. | clippy output |
 | C25 | T-011 review: temp file not removed when write or sync fails; sync failure leaves memory stale; untested reload failure and future-schema refusal; contract comment says "mtime or size", code uses length and SHA-256. | T-011 review |
 | C26 | T-013/T-014/T-024/T-025 minor review items: toast on repeated reload failure; more shortcut tests; `--` guard for file args; footer hints; drop-down labels (V-035). | T-024, T-025 reviews |

@@ -113,6 +113,7 @@ pub(crate) fn take_opened_files() -> Vec<PathBuf> {
 
 static NEW_REQUESTED: AtomicBool = AtomicBool::new(false);
 static SETTINGS_REQUESTED: AtomicBool = AtomicBool::new(false);
+static ABOUT_REQUESTED: AtomicBool = AtomicBool::new(false);
 static MENU_WAKE: OnceLock<Wake> = OnceLock::new();
 
 define_class!(
@@ -125,6 +126,12 @@ define_class!(
         #[unsafe(method(newConnection:))]
         fn new_connection(&self, _sender: Option<&AnyObject>) {
             NEW_REQUESTED.store(true, Ordering::SeqCst);
+            wake_menu();
+        }
+
+        #[unsafe(method(showAbout:))]
+        fn show_about(&self, _sender: Option<&AnyObject>) {
+            ABOUT_REQUESTED.store(true, Ordering::SeqCst);
             wake_menu();
         }
 
@@ -178,6 +185,14 @@ pub(crate) fn install_menu(wake: impl Fn() + Send + Sync + 'static) {
 
     // App menu (the first item): About, separator, Settings..., separator, the rest.
     if let Some(app_menu) = main_menu.itemAtIndex(0).and_then(|first| first.submenu()) {
+        // The system's About panel is replaced by our page.
+        if let Some(about) = app_menu.itemAtIndex(0) {
+            // SAFETY: `MenuTarget` implements the selector and is leaked below.
+            unsafe {
+                about.setTarget(Some(target_object));
+                about.setAction(Some(sel!(showAbout:)));
+            }
+        }
         app_menu.insertItem_atIndex(&item("Settings\u{2026}", sel!(openSettings:), ","), 2);
         app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 3);
     }
@@ -201,11 +216,12 @@ pub(crate) fn install_menu(wake: impl Fn() + Send + Sync + 'static) {
     std::mem::forget(target);
 }
 
-/// Which menu items were chosen since the last call: (New Connection, Settings).
-pub(crate) fn take_menu_requests() -> (bool, bool) {
+/// Which menu items were chosen since the last call: (New Connection, Settings, About).
+pub(crate) fn take_menu_requests() -> (bool, bool, bool) {
     (
         NEW_REQUESTED.swap(false, Ordering::SeqCst),
         SETTINGS_REQUESTED.swap(false, Ordering::SeqCst),
+        ABOUT_REQUESTED.swap(false, Ordering::SeqCst),
     )
 }
 

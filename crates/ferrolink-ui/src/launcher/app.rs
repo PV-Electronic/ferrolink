@@ -15,6 +15,7 @@ use super::quick::{self, QuickState};
 use super::spawn::SessionProcess;
 use super::spawn::{config_override, LaunchTarget};
 use super::status_bar::{self, StatusInfo};
+use crate::dialogs::about::AboutPage;
 use crate::dialogs::connection_form::{ConnectionForm, FormOutcome};
 use crate::dialogs::defaults_page::{DefaultsOutcome, DefaultsPage};
 use crate::os_integration;
@@ -37,6 +38,7 @@ pub struct Launcher {
     pub(super) selected: Option<ConnectionId>,
     pub(super) form: Option<ConnectionForm>,
     pub(super) defaults: Option<DefaultsPage>,
+    pub(super) about: Option<AboutPage>,
     pub(super) toasts: ToastQueue,
     /// Removed connections, keyed by the toast that offers to bring them back.
     pub(super) undo: Vec<(ToastId, Connection)>,
@@ -71,6 +73,7 @@ impl Launcher {
             selected: None,
             form: None,
             defaults: None,
+            about: None,
             toasts: ToastQueue::default(),
             undo: Vec::new(),
             applied_theme,
@@ -130,6 +133,9 @@ impl Launcher {
     fn dialogs(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
         self.form_dialog(ctx, actions);
         self.defaults_dialog(ctx);
+        if self.about.as_mut().is_some_and(|page| !page.show(ctx)) {
+            self.about = None;
+        }
     }
 
     fn form_dialog(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
@@ -210,12 +216,15 @@ impl eframe::App for Launcher {
         // Files the OS handed over (macOS "open documents") arrive while the loop runs.
         let files = os_integration::take_opened_files();
         self.open_files(files);
-        let (new_connection, settings) = crate::platform::take_menu_requests();
+        let (new_connection, settings, about) = crate::platform::take_menu_requests();
         if new_connection {
             self.apply(ctx, Action::New);
         }
         if settings {
             self.apply(ctx, Action::Settings);
+        }
+        if about {
+            self.apply(ctx, Action::About);
         }
         for action in self.shortcuts(ctx) {
             self.apply(ctx, action);

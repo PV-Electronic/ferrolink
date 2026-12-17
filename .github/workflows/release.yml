@@ -129,6 +129,17 @@ jobs:
           path: artifacts
           merge-multiple: true
 
+      # Read by the app's "Check for updates" button. Never edited by hand.
+      - name: Write version.json
+        env:
+          REPOSITORY_URL: ${{ github.server_url }}/${{ github.repository }}
+        run: |
+          set -euo pipefail
+          jq -n --arg version "${GITHUB_REF_NAME#v}" --arg released "$(date -u +%F)" \
+            --arg url "$REPOSITORY_URL/releases/tag/$GITHUB_REF_NAME" \
+            '{version: $version, released: $released, release_url: $url}' > artifacts/version.json
+          cat artifacts/version.json
+
       - name: List release files
         run: ls -la artifacts
 

@@ -12,7 +12,7 @@ use crate::widgets::{destructive_button, dialog, dialog_title, muted_label, prim
 /// Width of the dialogs, in points.
 const DIALOG_WIDTH: f32 = 460.0;
 /// Where the legacy warning points for more detail.
-const LEGACY_HELP: &str = "docs/help/server-without-tls.md";
+const LEGACY_HELP: &str = "manual/shared/server-without-tls.md";
 
 /// The answer to the warning shown before credentials go over a legacy connection.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
