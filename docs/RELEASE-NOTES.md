@@ -1,8 +1,16 @@
 # FerroLink release notes
 
-## 0.1.0 (MVP build, not yet released)
+## 0.1.1 (2026-12-17)
 
-Status: the MVP is built and merged on the local `main` branch. It is not pushed, not tagged, and not signed. The end-to-end checks on a real server are still open (see `docs/OPEN-TASKS.md`).
+First published release. Early software: the end-to-end checks on real Windows servers and by hand on Windows and Linux are still open (see `docs/OPEN-TASKS.md`).
+
+### New since the 0.1.0 MVP build (which was never published)
+
+- About page with **Check for updates**, and a user manual in `manual/`.
+- Quick connect to old servers, passwords asked once per program run, one window per server with a state dot, centred dialogs, movable action panel, new icons.
+- A TLS handshake the server ends is explained as such.
+- An installed macOS app keeps its settings in `~/Library/Application Support/FerroLink`.
+- Fixes: "capabilities exchange" error on some servers; window titles and connection details.
 
 FerroLink is a cross-platform RDP client and connection manager in Rust, built on IronRDP. Product: FerroLink by PV-Electronic. Licence: MIT.
 
@@ -49,17 +57,16 @@ FerroLink is a cross-platform RDP client and connection manager in Rust, built o
 ### Known limitations in this build
 
 - **Not verified on a real Windows server.** Only xrdp was tested. NLA, the legacy path and reactivation are open lab checks.
-- **Not verified on Windows or Linux by hand.** Only macOS has been run locally. CI on Windows and Linux has not run yet (not pushed).
+- **Not verified on Windows or Linux by hand.** Only macOS has been run locally; CI builds and tests all three.
 - **Clipboard:** text that exists while redirection is off is not announced when it is turned back on. An engine and contract change is needed (C8b).
 - **`/edit` and `/l` are not dispatched** in `main.rs`, so the commands do nothing yet.
 - **Parse-error logs** go beside the program instead of under `--config`.
 - **Window title** does not change to "Disconnected"; the bar under the image shows it instead (`WindowControl::set_title` missing).
-- **Release archives** do not yet include the full text of every third-party licence. This is a legal requirement that is not met yet, so the release must not be published until it is.
-- **Signing and installers:** no installers (.deb, MSI) and no notarisation. A macOS build made on a Mac with a Developer ID certificate is signed with it, so "Always Allow" on saved passwords survives updates; other builds (including the CI release build) are ad-hoc signed and macOS asks again after each update.
+- **Signing and installers:** this release has archives only (no disk image, setup program, .deb or MSI) and no notarisation. A macOS build made on a Mac with a Developer ID certificate is signed with it, so "Always Allow" on saved passwords survives updates; other builds (including the CI release build) are ad-hoc signed and macOS asks again after each update.
 - **Multi-monitor listing** works only once per process (winit allows one event loop per process).
 - **Trackpad scroll** in the session window is slow (pixel deltas are passed through unscaled).
 - Not implemented (1.0 scope): gateways, proxies, Kerberos, encrypted vault, import tools, tabs, manager mode, SSH jump host, audio, drive redirection.
 
 ### Upgrade and install notes
 
-Not applicable yet: there is no published build. Build from source with `cargo run -p ferrolink`.
+Download the archive for your system from the Releases page, or build from source with `cargo run -p ferrolink`. See `manual/`.

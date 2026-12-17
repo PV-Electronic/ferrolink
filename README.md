@@ -2,11 +2,11 @@
 
 by PV-Electronic. Cross-platform RDP client and connection manager for sysadmins — pure Rust, built on [IronRDP](https://github.com/Devolutions/IronRDP). macOS, Windows, Linux. Drop-in `mstsc` command-line replacement.
 
-**Status: early development (0.1.0). No release is published yet.** See the [release notes](docs/RELEASE-NOTES.md) for what works and what does not.
+**Status: early development.** See the [release notes](docs/RELEASE-NOTES.md) for what works and what does not.
 
 ## Download
 
-Release binaries are on the **[Releases page](https://github.com/PVAutomationAndAI/ferrolink/releases)**; the newest one is always at [releases/latest](https://github.com/PVAutomationAndAI/ferrolink/releases/latest) once the first release is out.
+Release binaries are on the **[Releases page](https://github.com/PVAutomationAndAI/ferrolink/releases)**; the newest one is always at [releases/latest](https://github.com/PVAutomationAndAI/ferrolink/releases/latest).
 
 | System | File |
 |---|---|
