@@ -2,7 +2,21 @@
 
 by PV-Electronic. Cross-platform RDP client and connection manager for sysadmins — pure Rust, built on [IronRDP](https://github.com/Devolutions/IronRDP). macOS, Windows, Linux. Drop-in `mstsc` command-line replacement.
 
-**Status: early development. There is no usable application or release yet.** The foundations are being built (data model, TLS transport, UI widgets); progress is in [docs/plan/STATUS.md](docs/plan/STATUS.md).
+**Status: early development (0.1.0). No release is published yet.** See the [release notes](docs/RELEASE-NOTES.md) for what works and what does not.
+
+## Download
+
+Release binaries are on the **[Releases page](https://github.com/PVAutomationAndAI/ferrolink/releases)**; the newest one is always at [releases/latest](https://github.com/PVAutomationAndAI/ferrolink/releases/latest) once the first release is out.
+
+| System | File |
+|---|---|
+| macOS, Apple silicon | `FerroLink-<version>-aarch64-apple-darwin.zip` |
+| macOS, Intel | `FerroLink-<version>-x86_64-apple-darwin.zip` |
+| Windows, x64 | `ferrolink-x86_64-pc-windows-msvc.zip` |
+| Windows, ARM64 | `ferrolink-aarch64-pc-windows-msvc.zip` |
+| Linux, x64 | `ferrolink-x86_64-unknown-linux-gnu.tar.gz` |
+
+Each file comes with a `.sha256` checksum. The builds are not notarised or signed by a publisher, so macOS and Windows warn at the first start. How to install: [manual](manual/README.md).
 
 - **New here? Start with [docs/ONBOARDING.md](docs/ONBOARDING.md)** — prerequisites, setup, how we work, where the open tasks are.
 - Open tasks: [docs/plan/STATUS.md](docs/plan/STATUS.md)
@@ -15,7 +29,7 @@ Needs Rust (pinned in `rust-toolchain.toml`) and the system tools listed in [doc
 
 ```sh
 cargo build --workspace
-cargo run -p ferrolink    # prints the version for now
+cargo run -p ferrolink
 ```
 
 Checks (also run by CI on Linux, Windows and macOS):

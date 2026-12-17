@@ -2,6 +2,9 @@
 
 ## Install
 
+The [Releases page](https://github.com/PVAutomationAndAI/ferrolink/releases) has a zip with the program: unpack it into a folder you can write to and start
+`ferrolink.exe`; `config` is then beside it. The setup program below is not on that page yet.
+
 Run `FerroLink-<version>-setup-x64.exe`. No administrator rights are needed. The setup is not
 signed yet, so Windows SmartScreen may warn: choose **More info**, then **Run anyway**, if you got
 the file from a source you trust.
