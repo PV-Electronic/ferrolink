@@ -22,7 +22,9 @@ Unicode true
 !endif
 
 ; makensis works from the folder of this script.
-!define ROOT "../.."
+!ifndef ROOT
+  !define ROOT "../.."
+!endif
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\FerroLink"
 !define CLASSES "Software\Classes"
 !define PROGID "FerroLink.rdp"

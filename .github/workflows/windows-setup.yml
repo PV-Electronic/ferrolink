@@ -1,0 +1,34 @@
+name: Windows setup
+
+# Checks the Windows setup build in about two minutes, without compiling FerroLink: it takes the
+# ferrolink.exe from the latest published release. Run by hand (Actions > Windows setup > Run workflow).
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  setup:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Get ferrolink.exe from the latest release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download --repo $env:GITHUB_REPOSITORY --pattern 'ferrolink-x86_64-pc-windows-msvc.zip' --dir exe-zip
+          Expand-Archive exe-zip/ferrolink-x86_64-pc-windows-msvc.zip -DestinationPath exe
+          Get-ChildItem exe -Recurse -Filter ferrolink.exe | Select-Object -First 1 | ForEach-Object { Copy-Item $_.FullName ferrolink.exe }
+
+      - name: Build the Windows setup
+        shell: pwsh
+        run: packaging/windows/build-setup.ps1 -Version 0.0.0-check -Exe ferrolink.exe -OutDir out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-setup-check
+          path: out/*
+          if-no-files-found: error

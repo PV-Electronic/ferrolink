@@ -98,37 +98,15 @@ jobs:
         run: packaging/macos/build-universal.sh "${GITHUB_REF_NAME#v}" target/app
 
       # The standalone exe is in the cargo-dist zip. The setup is a second file, zipped alone.
-      - name: Install NSIS
-        if: matrix.target == 'x86_64-pc-windows-msvc'
-        shell: pwsh
-        run: |
-          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
-
       - name: Build the Windows setup
         if: matrix.target == 'x86_64-pc-windows-msvc'
         shell: pwsh
         run: |
-          $version = $env:GITHUB_REF_NAME.TrimStart('v')
-          $number = ($version -split '-')[0]
           # cargo-dist builds with its own "dist" profile, so the exe is in target/<triple>/dist.
           $exe = @("dist", "release") | ForEach-Object { "target/x86_64-pc-windows-msvc/$_/ferrolink.exe" } |
             Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $exe) { Get-ChildItem target -Recurse -Filter ferrolink.exe | Select-Object -ExpandProperty FullName; Write-Error "ferrolink.exe not found"; exit 1 }
-          $exe = (Resolve-Path $exe).Path
-          $out = Join-Path (Get-Location) "target/distrib"
-          New-Item -ItemType Directory -Force $out | Out-Null
-          $setup = Join-Path $out "FerroLink-$version-setup-x64.exe"
-          # The script uses paths relative to its own folder, so run makensis from there.
-          Push-Location packaging/windows
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" -V2 "-DVERSION=$version" "-DVERSION_NUMBER=$number" "-DEXE=$exe" "-DOUTFILE=$setup" ferrolink.nsi
-          $code = $LASTEXITCODE
-          Pop-Location
-          if ($code -ne 0) { exit $code }
-          $zip = Join-Path $out "FerroLink-$version-windows-x64-setup.zip"
-          Compress-Archive -Path $setup -DestinationPath $zip
-          Remove-Item $setup
-          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          "$hash  $(Split-Path $zip -Leaf)" | Set-Content -Encoding ascii "$zip.sha256"
+          packaging/windows/build-setup.ps1 -Version ($env:GITHUB_REF_NAME.TrimStart('v')) -Exe $exe -OutDir target/distrib
 
       - name: Upload archives
         if: matrix.package == 'dist'
