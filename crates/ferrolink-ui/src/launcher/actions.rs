@@ -422,8 +422,13 @@ mod tests {
         let dir = tempfile::tempdir().expect("temp dir");
         let ctx = Context::default();
         let store = Store::open(StorePaths::in_dir(dir.path())).expect("open temp store");
-        // `yes` ignores the arguments as text to repeat and runs until it is stopped.
-        let mut launcher = Launcher::new(&ctx, store, PathBuf::from("/usr/bin/yes"));
+        // A script that ignores its arguments and runs until it is stopped. (GNU `yes` exits at
+        // once on an option it does not know, which made the test fail on Linux.)
+        let program = dir.path().join("fake-session.sh");
+        std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").expect("write the script");
+        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .expect("make it executable");
+        let mut launcher = Launcher::new(&ctx, store, program);
         let target = |host: &str| {
             LaunchTarget::Host(crate::dialogs::connection_form::HostInput {
                 host: host.to_owned(),

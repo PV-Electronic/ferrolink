@@ -35,7 +35,7 @@ Progress: A1 to A9 are done. A1/A2 merged in `a1f4047`; A3 to A6 in `218f2c3`; A
 | B9 | Session window: 60 fps moving square on three OSes; resize; full screen; HiDPI mouse mapping | T-022 | three OSes |
 | B10 | Double-click a `.rdp` on macOS, Linux and Windows opens a session window; check the UTI resolves to `com.microsoft.rdp` | T-027 | three OSes |
 | B11 | `ferrolink /edit x.rdp` saves a file that mstsc still opens | T-028 | Windows with mstsc |
-| B12 | GitHub Actions run of `integration.yml` and the Windows server matrix | T-030 | PARTLY: default tests pass on three OSes; the xrdp lab job fails (no first frame in 20 s). `963961b` waits 60 s and prints the events seen; read that run next |
+| B12 | GitHub Actions run of `integration.yml` and the Windows server matrix | T-030 | PARTLY: default tests pass on three OSes (the Linux-only failure of `a_server_gets_only_one_session_process` is fixed). The xrdp lab job gets no first frame on the GitHub runner (the session connects, no frame in 60 s) but passes against the same container on a Mac, amd64 and arm64, so it now runs by hand only (workflow_dispatch) |
 | B13 | Install each release artifact and launch it | T-032 | push a test tag on a fork |
 | B14 | Verify the objc2 calls in the macOS open-file handler against current docs | T-027 | Mac, Context7 access |
 | B15 | Acceptance run of the whole MVP | T-033 | all of the above |

@@ -118,8 +118,12 @@ jobs:
           $out = Join-Path (Get-Location) "target/distrib"
           New-Item -ItemType Directory -Force $out | Out-Null
           $setup = Join-Path $out "FerroLink-$version-setup-x64.exe"
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" -V2 "-DVERSION=$version" "-DVERSION_NUMBER=$number" "-DEXE=$exe" "-DOUTFILE=$setup" packaging/windows/ferrolink.nsi
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # The script uses paths relative to its own folder, so run makensis from there.
+          Push-Location packaging/windows
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" -V2 "-DVERSION=$version" "-DVERSION_NUMBER=$number" "-DEXE=$exe" "-DOUTFILE=$setup" ferrolink.nsi
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($code -ne 0) { exit $code }
           $zip = Join-Path $out "FerroLink-$version-windows-x64-setup.zip"
           Compress-Archive -Path $setup -DestinationPath $zip
           Remove-Item $setup
