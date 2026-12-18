@@ -1,8 +1,11 @@
 # Unsigned release builds (task T-032). Runs on a version tag such as v0.1.0.
 #
 # Linux and Windows archives come from cargo-dist (dist-workspace.toml).
-# macOS ships FerroLink.app in a zip, built by packaging/macos/build-app.sh, because cargo-dist
-# would produce a bare binary tarball for the macOS targets. The cargo-dist plan still lists them.
+# macOS ships one universal build (Apple silicon and Intel) as a zipped FerroLink.app and as a disk
+# image, made by packaging/macos/build-universal.sh, because cargo-dist would produce a bare binary
+# tarball for the macOS targets. The cargo-dist plan still lists them.
+# Windows x64 ships the standalone exe (cargo-dist zip) and the setup exe in its own zip, because
+# many companies block direct .exe downloads. The setup is built by packaging/windows/ferrolink.nsi.
 # Nothing here is signed or notarised: signing is task V-040. No secrets are used.
 name: Release
 
@@ -48,10 +51,8 @@ jobs:
           - target: aarch64-pc-windows-msvc
             runner: windows-11-arm
             package: dist
-          - target: aarch64-apple-darwin
-            runner: macos-latest
-            package: app
-          - target: x86_64-apple-darwin
+          - target: universal-apple-darwin
+            rust_targets: aarch64-apple-darwin x86_64-apple-darwin
             runner: macos-latest
             package: app
     runs-on: ${{ matrix.runner }}
@@ -78,7 +79,9 @@ jobs:
         run: rustup toolchain install
 
       - name: Add target
-        run: rustup target add ${{ matrix.target }}
+        shell: bash
+        run: |
+          for t in ${{ matrix.rust_targets || matrix.target }}; do rustup target add "$t"; done
 
       - uses: taiki-e/install-action@v2
         if: matrix.package == 'dist'
@@ -89,17 +92,35 @@ jobs:
         if: matrix.package == 'dist'
         run: dist build --artifacts=local --target ${{ matrix.target }}
 
-      - name: Build FerroLink.app
+      - name: Build the universal app and disk image
         if: matrix.package == 'app'
         shell: bash
-        env:
-          TARGET: ${{ matrix.target }}
+        run: packaging/macos/build-universal.sh "${GITHUB_REF_NAME#v}" target/app
+
+      # The standalone exe is in the cargo-dist zip. The setup is a second file, zipped alone.
+      - name: Install NSIS
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
         run: |
-          set -euo pipefail
-          version="${GITHUB_REF_NAME#v}"
-          cargo build --locked --release -p ferrolink --target "$TARGET"
-          packaging/macos/build-app.sh "target/$TARGET/release/ferrolink" "$version" "$TARGET" target/app
-          (cd target/app && shasum -a 256 ./*.zip > "FerroLink-$version-$TARGET.zip.sha256")
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\NSIS\makensis.exe")) { choco install nsis -y --no-progress }
+
+      - name: Build the Windows setup
+        if: matrix.target == 'x86_64-pc-windows-msvc'
+        shell: pwsh
+        run: |
+          $version = $env:GITHUB_REF_NAME.TrimStart('v')
+          $number = ($version -split '-')[0]
+          $exe = (Resolve-Path "target/x86_64-pc-windows-msvc/release/ferrolink.exe").Path
+          $out = Join-Path (Get-Location) "target/distrib"
+          New-Item -ItemType Directory -Force $out | Out-Null
+          $setup = Join-Path $out "FerroLink-$version-setup-x64.exe"
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" -V2 "-DVERSION=$version" "-DVERSION_NUMBER=$number" "-DEXE=$exe" "-DOUTFILE=$setup" packaging/windows/ferrolink.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $zip = Join-Path $out "FerroLink-$version-windows-x64-setup.zip"
+          Compress-Archive -Path $setup -DestinationPath $zip
+          Remove-Item $setup
+          $hash = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
+          "$hash  $(Split-Path $zip -Leaf)" | Set-Content -Encoding ascii "$zip.sha256"
 
       - name: Upload archives
         if: matrix.package == 'dist'
