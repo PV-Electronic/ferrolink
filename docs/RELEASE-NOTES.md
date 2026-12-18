@@ -1,6 +1,6 @@
 # FerroLink release notes
 
-## 0.5.161 (2026-12-18)
+## 0.5.163 (2026-12-18)
 
 - **Version scheme:** the version is now `0.5.<build>`; the build number goes up by 1 on every commit (`BUILD`, `scripts/bump-build.py`, `.githooks/pre-commit`).
 - **macOS:** one universal build for Apple silicon and Intel, as a disk image (`.dmg`) and as a zipped app.
