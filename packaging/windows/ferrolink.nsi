@@ -23,7 +23,7 @@ Unicode true
 
 ; makensis works from the folder of this script.
 !ifndef ROOT
-  !define ROOT "../.."
+  !define ROOT "..\.."
 !endif
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\FerroLink"
 !define CLASSES "Software\Classes"
@@ -51,7 +51,7 @@ VIAddVersionKey "LegalCopyright" "PV-Electronic, MIT licence"
 !define MUI_FINISHPAGE_RUN "$INSTDIR\ferrolink.exe"
 
 !insertmacro MUI_PAGE_WELCOME
-!insertmacro MUI_PAGE_LICENSE "${ROOT}/LICENSE"
+!insertmacro MUI_PAGE_LICENSE "${ROOT}\LICENSE"
 !insertmacro MUI_PAGE_COMPONENTS
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
@@ -81,9 +81,9 @@ Section "FerroLink (required)" SecProgram
   File "/oname=ferrolink.exe" "${EXE}"
   File "ferrolink.ico"
   File "path.ps1"
-  File "${ROOT}/LICENSE"
-  File "${ROOT}/THIRD-PARTY-NOTICES.md"
-  File "${ROOT}/packaging/licenses/THIRD-PARTY-LICENSES.txt"
+  File "${ROOT}\LICENSE"
+  File "${ROOT}\THIRD-PARTY-NOTICES.md"
+  File "${ROOT}\packaging\licenses\THIRD-PARTY-LICENSES.txt"
   WriteUninstaller "$INSTDIR\uninstall.exe"
 
   WriteRegStr HKCU "${UNINSTALL_KEY}" "DisplayName" "FerroLink"
