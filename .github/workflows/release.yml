@@ -110,7 +110,11 @@ jobs:
         run: |
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
           $number = ($version -split '-')[0]
-          $exe = (Resolve-Path "target/x86_64-pc-windows-msvc/release/ferrolink.exe").Path
+          # cargo-dist may build into target/release or target/<triple>/release.
+          $exe = @("target/x86_64-pc-windows-msvc/release/ferrolink.exe", "target/release/ferrolink.exe") |
+            Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $exe) { Write-Error "ferrolink.exe not found"; exit 1 }
+          $exe = (Resolve-Path $exe).Path
           $out = Join-Path (Get-Location) "target/distrib"
           New-Item -ItemType Directory -Force $out | Out-Null
           $setup = Join-Path $out "FerroLink-$version-setup-x64.exe"
