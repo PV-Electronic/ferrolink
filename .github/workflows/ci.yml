@@ -1,9 +1,17 @@
 name: CI
 
+# Runs on a version tag (v*) and by hand (Actions > Run workflow), not on every commit.
+# Run the same checks locally before tagging: cargo fmt --all --check, cargo clippy --locked
+# --workspace --all-targets -- -D warnings, cargo test --locked --workspace.
+
 on:
   push:
-    branches: [main]
-  pull_request:
+    tags: ["v*"]
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

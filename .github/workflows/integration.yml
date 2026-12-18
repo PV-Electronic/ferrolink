@@ -3,12 +3,16 @@ name: Integration
 # Default tests on three OSes (no secrets), and the xrdp lab test on Linux.
 # The xrdp job makes its own throwaway credentials per run; it uses no repository secrets.
 # See docs/testing/lab.md.
+# Runs on a version tag (v*) and by hand, not on every commit.
 
 on:
   push:
-    branches: [main]
-  pull_request:
+    tags: ["v*"]
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
