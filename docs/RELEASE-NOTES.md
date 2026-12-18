@@ -1,5 +1,12 @@
 # FerroLink release notes
 
+## 0.5.161 (2026-12-18)
+
+- **Version scheme:** the version is now `0.5.<build>`; the build number goes up by 1 on every commit (`BUILD`, `scripts/bump-build.py`, `.githooks/pre-commit`).
+- **macOS:** one universal build for Apple silicon and Intel, as a disk image (`.dmg`) and as a zipped app.
+- **Windows x64:** a setup (installer) in its own zip, next to the standalone exe zip. The exe carries its C runtime, so no Visual C++ redistributable is needed.
+- Linux and Windows ARM64 archives are unchanged. Release files are built by GitHub and are not notarised; the macOS app is signed ad hoc there, so saved passwords prompt again after each update.
+
 ## 0.1.1 (2026-12-17)
 
 First published release. Early software: the end-to-end checks on real Windows servers and by hand on Windows and Linux are still open (see `docs/OPEN-TASKS.md`).

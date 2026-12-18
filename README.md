@@ -10,9 +10,8 @@ Release binaries are on the **[Releases page](https://github.com/PVAutomationAnd
 
 | System | File |
 |---|---|
-| macOS, Apple silicon | `FerroLink-<version>-aarch64-apple-darwin.zip` |
-| macOS, Intel | `FerroLink-<version>-x86_64-apple-darwin.zip` |
-| Windows, x64 | `ferrolink-x86_64-pc-windows-msvc.zip` |
+| macOS (Apple silicon and Intel) | `FerroLink-<version>-macos-universal.dmg` (disk image) or `FerroLink-<version>-macos-universal.zip` (the app) |
+| Windows, x64 | `FerroLink-<version>-windows-x64-setup.zip` (the setup) or `ferrolink-x86_64-pc-windows-msvc.zip` (standalone exe) |
 | Windows, ARM64 | `ferrolink-aarch64-pc-windows-msvc.zip` |
 | Linux, x64 | `ferrolink-x86_64-unknown-linux-gnu.tar.gz` |
 

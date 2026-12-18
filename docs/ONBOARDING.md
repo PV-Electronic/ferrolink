@@ -115,6 +115,14 @@ export RUSTC_WRAPPER=sccache                          # optional, recommended
 cargo build --workspace                               # first build downloads and compiles dependencies
 ```
 
+Once per clone, turn on the commit hook that adds 1 to the build number (the third part of the version, `0.5.<build>`, kept in `BUILD`):
+
+```sh
+git config core.hooksPath .githooks
+```
+
+`python3 scripts/bump-build.py --show` prints the version; `--set N` sets the build number. Skip the bump for one commit with `FERROLINK_NO_BUMP=1 git commit ...`. A release tag `v0.5.<build>` must match the version in `Cargo.toml`.
+
 Useful commands after M2:
 
 ```sh

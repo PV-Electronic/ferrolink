@@ -1,0 +1,7 @@
+#!/bin/sh
+# Adds 1 to the build number on every commit and stages the files it changes.
+# Turn on once per clone: git config core.hooksPath .githooks
+# Skip for one commit: FERROLINK_NO_BUMP=1 git commit ...
+[ -n "$FERROLINK_NO_BUMP" ] && exit 0
+python3 scripts/bump-build.py >/dev/null || exit 1
+git add BUILD Cargo.toml Cargo.lock packaging/macos/Info.plist
