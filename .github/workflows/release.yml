@@ -110,10 +110,10 @@ jobs:
         run: |
           $version = $env:GITHUB_REF_NAME.TrimStart('v')
           $number = ($version -split '-')[0]
-          # cargo-dist may build into target/release or target/<triple>/release.
-          $exe = @("target/x86_64-pc-windows-msvc/release/ferrolink.exe", "target/release/ferrolink.exe") |
+          # cargo-dist builds with its own "dist" profile, so the exe is in target/<triple>/dist.
+          $exe = @("dist", "release") | ForEach-Object { "target/x86_64-pc-windows-msvc/$_/ferrolink.exe" } |
             Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $exe) { Write-Error "ferrolink.exe not found"; exit 1 }
+          if (-not $exe) { Get-ChildItem target -Recurse -Filter ferrolink.exe | Select-Object -ExpandProperty FullName; Write-Error "ferrolink.exe not found"; exit 1 }
           $exe = (Resolve-Path $exe).Path
           $out = Join-Path (Get-Location) "target/distrib"
           New-Item -ItemType Directory -Force $out | Out-Null
