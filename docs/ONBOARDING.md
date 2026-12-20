@@ -109,7 +109,7 @@ cargo test --workspace
 ## 4. First-time repository setup
 
 ```sh
-git clone https://github.com/PVAutomationAndAI/ferrolink.git && cd ferrolink
+git clone https://github.com/PV-Electronic/ferrolink.git && cd ferrolink
 mkdir -p .claude/agents && cp docs/agents/*.md .claude/agents/   # only if you use Claude Code agents
 export RUSTC_WRAPPER=sccache                          # optional, recommended
 cargo build --workspace                               # first build downloads and compiles dependencies

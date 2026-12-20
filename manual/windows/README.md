@@ -2,7 +2,7 @@
 
 ## Install
 
-The [Releases page](https://github.com/PVAutomationAndAI/ferrolink/releases) has a zip with the program: unpack it into a folder you can write to and start
+The [Releases page](https://github.com/PV-Electronic/ferrolink/releases) has a zip with the program: unpack it into a folder you can write to and start
 `ferrolink.exe`; `config` is then beside it. The setup program below is not on that page yet.
 
 Run `FerroLink-<version>-setup-x64.exe`. No administrator rights are needed. The setup is not

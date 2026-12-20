@@ -2,7 +2,7 @@
 
 ## Install
 
-The [Releases page](https://github.com/PVAutomationAndAI/ferrolink/releases) has a zip: unpack it and move **FerroLink.app** to **Applications**. The disk image is
+The [Releases page](https://github.com/PV-Electronic/ferrolink/releases) has a zip: unpack it and move **FerroLink.app** to **Applications**. The disk image is
 not on that page yet.
 
 Open the disk image and drag **FerroLink** onto **Applications**. The app is not notarised yet: at

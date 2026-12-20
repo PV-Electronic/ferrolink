@@ -8,7 +8,7 @@ use semver::Version;
 use serde::Deserialize;
 
 /// The repository on GitHub.
-pub const REPOSITORY_URL: &str = "https://github.com/PVAutomationAndAI/ferrolink";
+pub const REPOSITORY_URL: &str = "https://github.com/PV-Electronic/ferrolink";
 
 const TIMEOUT: Duration = Duration::from_secs(10);
 /// The version file is a few lines; anything bigger is not it.
@@ -153,9 +153,9 @@ mod tests {
     fn a_link_elsewhere_is_refused() {
         for url in [
             "https://example.com/releases/",
-            "https://github.com/PVAutomationAndAI/ferrolink-evil/releases/x",
-            "https://github.com/PVAutomationAndAI/ferrolink/releases/../../../other",
-            "https://github.com/PVAutomationAndAI/ferrolink/releases/%2e%2e",
+            "https://github.com/PV-Electronic/ferrolink-evil/releases/x",
+            "https://github.com/PV-Electronic/ferrolink/releases/../../../other",
+            "https://github.com/PV-Electronic/ferrolink/releases/%2e%2e",
         ] {
             let outcome = evaluate("0.1.0", &file("0.2.0", url));
             assert!(matches!(outcome, Outcome::Failed(_)), "{url}: {outcome:?}");

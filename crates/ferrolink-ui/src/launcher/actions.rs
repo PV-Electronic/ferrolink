@@ -426,8 +426,11 @@ mod tests {
         // once on an option it does not know, which made the test fail on Linux.)
         let program = dir.path().join("fake-session.sh");
         std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").expect("write the script");
-        std::fs::set_permissions(&program, std::os::unix::fs::PermissionsExt::from_mode(0o755))
-            .expect("make it executable");
+        std::fs::set_permissions(
+            &program,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("make it executable");
         let mut launcher = Launcher::new(&ctx, store, program);
         let target = |host: &str| {
             LaunchTarget::Host(crate::dialogs::connection_form::HostInput {
