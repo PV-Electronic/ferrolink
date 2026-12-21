@@ -36,7 +36,7 @@ Progress: A1 to A9 are done. A1/A2 merged in `a1f4047`; A3 to A6 in `218f2c3`; A
 | B10 | Double-click a `.rdp` on macOS, Linux and Windows opens a session window; check the UTI resolves to `com.microsoft.rdp` | T-027 | three OSes |
 | B11 | `ferrolink /edit x.rdp` saves a file that mstsc still opens | T-028 | Windows with mstsc |
 | B12 | GitHub Actions run of `integration.yml` and the Windows server matrix | T-030 | PARTLY: default tests pass on three OSes (the Linux-only failure of `a_server_gets_only_one_session_process` is fixed). The xrdp lab job gets no first frame on the GitHub runner (the session connects, no frame in 60 s) but passes against the same container on a Mac, amd64 and arm64, so it now runs by hand only (workflow_dispatch) |
-| B13 | Install each release artifact and launch it | T-032 | push a test tag on a fork |
+| B13 | Checklist ready: `docs/testing/release-check.md`. Install each release artifact and launch it | T-032 | push a test tag on a fork |
 | B14 | Verify the objc2 calls in the macOS open-file handler against current docs | T-027 | Mac, Context7 access |
 | B15 | Acceptance run of the whole MVP | T-033 | all of the above |
 
@@ -47,14 +47,14 @@ Progress: A1 to A9 are done. A1/A2 merged in `a1f4047`; A3 to A6 in `218f2c3`; A
 | C1 | Stuck keys: release events are dropped while egui wants input. Controller follow-up says handled; verify on the lab. | T-022 review, T-029 |
 | C2 | Toolbar must request a repaint at its hide time on an idle pointer. Controller follow-up says handled; verify. | T-023 review, T-029 |
 | C3 | Dialogs opened from controller state, not from the Enter key. Verify on the lab. | T-023 review, T-029 |
-| C4 | Pinned-certificate decision on a saved connection has no test (replace on "Trust and remember", keep on "Connect once"); profile-key fallback untested. | T-029 review |
-| C5 | `stored_creds_used_without_prompt` does not assert scale or keyboard layout. | T-029 review |
+| C4 | DONE (2026-12-21): controller tests `trust_and_remember_replaces_the_pin_of_a_saved_connection`, `connect_once_keeps_the_saved_pin`, `profile_credentials_are_used_when_the_connection_has_none`, `connection_credentials_win_over_the_profile`. Pinned-certificate decision on a saved connection has no test (replace on "Trust and remember", keep on "Connect once"); profile-key fallback untested. | T-029 review |
+| C5 | DONE (2026-12-21): the test now asserts scale and keyboard layout. `stored_creds_used_without_prompt` does not assert scale or keyboard layout. | T-029 review |
 | C6 | Cursor reapply after hovering the toolbar; initial size uses the monitor, not the work area. | T-022 review |
 | C7 | Trackpad scroll speed in the session window. | T-022 review |
 | C8 | Asymmetric clipboard cap (UTF-8 before CRLF expansion, UTF-16 incoming); incoming exact-cap boundary untested. | T-021 review |
 | C9 | `wheel_skips_zero_axes` only checks the event count. | T-021 review |
-| C10 | Pin of an untrusted-but-unpinned certificate is compared by fingerprint only; add a session-level test where possible. | T-020 review |
-| C11 | Legacy path has an integration test for refusal only; add a test for `legacy_security: true` with a fake server. | T-020 review |
+| C10 | DONE (2026-12-21): `effective_check` is covered by unit tests in `connect.rs` (no pin, matching pin with colons and case, differing pin even when the system trusts the certificate), and the session tests cover match, mismatch and reject. Pin of an untrusted-but-unpinned certificate is compared by fingerprint only; add a session-level test where possible. | T-020 review |
+| C11 | DONE (2026-12-21): `legacy_security_switch_connects_to_a_standard_security_only_server` (fake server, three connections, MCS frame arrives, no refusal). Legacy path has an integration test for refusal only; add a test for `legacy_security: true` with a fake server. | T-020 review |
 | C12 | `spawn_session` in `edit_rdp.rs` duplicates `launcher::spawn::spawn_process`; share it (`pub(crate)`). | T-028 review |
 | C13 | Or-insert in `edit_rdp.rs` means a key can never be deleted by saving. Fine until an extra-key editor exists. | T-028 review |
 | C14 | Lossy cast `scale_factor() as f32`. | T-028 review |
@@ -66,7 +66,7 @@ Progress: A1 to A9 are done. A1/A2 merged in `a1f4047`; A3 to A6 in `218f2c3`; A
 | C20 | `run-tests.sh` for the xrdp lab is not run in CI. | T-030 review |
 | C21 | `docs/testing/lab.md` section 7 title does not match its content. | T-030 review |
 | C22 | `docs/ONBOARDING.md` should link to `docs/testing/lab.md`. | T-030 review |
-| C24 | Unused-dependency manifest warnings (`ferrolink-session`: cpal, ironrdp-rdpdr, ironrdp-rdpsnd, tempfile; `ferrolink-ui`: fluent-bundle, gethostname, rfd; others). Remove or justify. | clippy output |
+| C24 | DONE (2026-12-21): 12 unused dependencies removed (`321635e`); clippy has no manifest warnings. Unused-dependency manifest warnings (`ferrolink-session`: cpal, ironrdp-rdpdr, ironrdp-rdpsnd, tempfile; `ferrolink-ui`: fluent-bundle, gethostname, rfd; others). Remove or justify. | clippy output |
 | C25 | T-011 review: temp file not removed when write or sync fails; sync failure leaves memory stale; untested reload failure and future-schema refusal; contract comment says "mtime or size", code uses length and SHA-256. | T-011 review |
 | C26 | T-013/T-014/T-024/T-025 minor review items: toast on repeated reload failure; more shortcut tests; `--` guard for file args; footer hints; drop-down labels (V-035). | T-024, T-025 reviews |
 | C27 | T-015: `default_store` probe not zeroized; serde_json buffers; `from_input("CORP\\")` returns an empty username. | T-015 review |

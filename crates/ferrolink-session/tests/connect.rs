@@ -393,6 +393,44 @@ async fn standard_security_only_server_ends_with_legacy_security_required() {
     assert_eq!(server.await.expect("server"), 0);
 }
 
+/// With `legacy_security` set the same server is not refused: after the probe the client opens a
+/// third connection and starts the Standard RDP Security sequence (the MCS Connect Initial follows
+/// the X.224 confirm), and it never reports `LegacySecurityRequired`.
+#[tokio::test]
+async fn legacy_security_switch_connects_to_a_standard_security_only_server() {
+    let (listener, port) = bind().await;
+    let server = tokio::spawn(async move {
+        // 1: the secure attempt, 2: the probe, 3: the legacy attempt.
+        let (mut first, _) = listener.accept().await.expect("accept");
+        read_tpkt(&mut first).await;
+        confirm(&mut first, 0).await;
+        let (mut second, _) = listener.accept().await.expect("accept probe");
+        read_tpkt(&mut second).await;
+        confirm(&mut second, 0).await;
+        let (mut third, _) = listener.accept().await.expect("accept legacy");
+        read_tpkt(&mut third).await;
+        confirm(&mut third, 0).await;
+        // The next frame is the client's MCS Connect Initial; the sequence has started.
+        let next_frame = read_tpkt(&mut third).await;
+        next_frame.len()
+    });
+    let handle = start(config(port, None, true));
+    let mut stages = Vec::new();
+    let reason = loop {
+        match next(&handle).await {
+            SessionEvent::Stage(stage) => stages.push(stage),
+            SessionEvent::Disconnected(reason) => break reason,
+            _ => {}
+        }
+    };
+    assert_ne!(reason, DisconnectReason::LegacySecurityRequired);
+    assert!(
+        stages.contains(&"licensing"),
+        "the legacy sequence did not start: {stages:?}"
+    );
+    assert!(server.await.expect("server") > 4, "no MCS frame arrived");
+}
+
 /// Needs the xrdp container from `docs/testing/lab.md`:
 /// `FERROLINK_XRDP_HOST`, `FERROLINK_XRDP_PORT`, `FERROLINK_XRDP_USER`, `FERROLINK_XRDP_PASSWORD`.
 /// Skips (passes with a message) when one of them is missing.

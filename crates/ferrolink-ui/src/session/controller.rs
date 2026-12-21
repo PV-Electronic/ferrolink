@@ -1176,6 +1176,10 @@ mod tests {
         stored: bool,
         saved: bool,
         never_save: bool,
+        /// The saved connection already has a pin (the one from `old_pin()`).
+        old_pin: bool,
+        /// The connection uses a profile; its secret is stored under the profile key.
+        profile: bool,
     }
 
     struct Rig {
@@ -1193,8 +1197,15 @@ mod tests {
     fn rig(o: Opts) -> Rig {
         let dir = tempfile::tempdir().expect("temp dir");
         let mut store = Store::open(StorePaths::in_dir(dir.path())).expect("store");
-        let connection = Connection::new("srv01.lan");
+        let mut connection = Connection::new("srv01.lan");
         let id = connection.id;
+        let profile_id = uuid::Uuid::new_v4();
+        if o.profile {
+            connection.profile = Some(profile_id);
+        }
+        if o.old_pin {
+            connection.cert_pin = Some(old_pin());
+        }
         if o.saved {
             store.upsert_connection(connection.clone()).expect("upsert");
         }
@@ -1209,6 +1220,11 @@ mod tests {
             secrets
                 .set(&SecretKey::Connection(id), &creds("alice", "stored"))
                 .expect("set");
+        }
+        if o.profile {
+            secrets
+                .set(&SecretKey::Profile(profile_id), &creds("profile-user", "p"))
+                .expect("set profile");
         }
         let fake = FakeSession::default();
         let deps = SessionWindowDeps {
@@ -1248,6 +1264,15 @@ mod tests {
             sha256_hex: "ab".repeat(32),
             subject: "CN=srv01".to_owned(),
             first_seen: chrono::Utc::now(),
+        }
+    }
+
+    /// A pin that differs from the certificate `cert()` presents.
+    fn old_pin() -> CertPin {
+        CertPin {
+            sha256_hex: "cd".repeat(32),
+            subject: "CN=srv01-old".to_owned(),
+            first_seen: chrono::DateTime::from_timestamp(1_700_000_000, 0).expect("a fixed time"),
         }
     }
 
@@ -1308,6 +1333,8 @@ mod tests {
                 && !c.legacy_security
                 && c.host == "srv01.lan"
                 && c.initial_size == (1280, 720)
+                && c.scale_percent == 100
+                && c.keyboard_layout == keymap::keyboard_layout_klid()
                 && c.client_name.chars().count() <= 15
         });
         assert_eq!(ok, Some(true));
@@ -1472,6 +1499,76 @@ mod tests {
             Cmd::CertDecision(TrustDecision::TrustAndPin)
         ));
         assert_eq!(r.ctrl.phase(), Phase::Connecting);
+    }
+
+    fn stored_pin(r: &Rig) -> Option<CertPin> {
+        r.ctrl.store().get(r.id).and_then(|c| c.cert_pin.clone())
+    }
+
+    #[test]
+    fn trust_and_remember_replaces_the_pin_of_a_saved_connection() {
+        let mut r = rig(Opts {
+            saved: true,
+            stored: true,
+            old_pin: true,
+            ..Opts::default()
+        });
+        assert_eq!(stored_pin(&r), Some(old_pin()));
+        r.event(SessionEvent::TrustRequired {
+            cert: cert(),
+            old_pin: Some(old_pin()),
+        });
+        r.ctrl.decide_trust(TrustDecision::TrustAndPin);
+        // The engine reports the new pin for "trust and remember"; it is stored after the connect.
+        let new_pin = pin();
+        r.event(SessionEvent::CertificatePinned(new_pin.clone()));
+        assert_eq!(
+            stored_pin(&r),
+            Some(old_pin()),
+            "not stored before the connect"
+        );
+        r.event(connected());
+        assert_eq!(stored_pin(&r), Some(new_pin));
+    }
+
+    #[test]
+    fn connect_once_keeps_the_saved_pin() {
+        let mut r = rig(Opts {
+            saved: true,
+            stored: true,
+            old_pin: true,
+            ..Opts::default()
+        });
+        r.event(SessionEvent::TrustRequired {
+            cert: cert(),
+            old_pin: Some(old_pin()),
+        });
+        r.ctrl.decide_trust(TrustDecision::TrustOnce);
+        // "Connect once" emits no CertificatePinned event.
+        r.event(connected());
+        assert_eq!(stored_pin(&r), Some(old_pin()));
+    }
+
+    #[test]
+    fn profile_credentials_are_used_when_the_connection_has_none() {
+        let r = rig(Opts {
+            profile: true,
+            ..Opts::default()
+        });
+        assert_eq!(r.ctrl.phase(), Phase::Connecting);
+        let user = r.fake.with_last_config(|c| c.credentials.username.clone());
+        assert_eq!(user.as_deref(), Some("profile-user"));
+    }
+
+    #[test]
+    fn connection_credentials_win_over_the_profile() {
+        let r = rig(Opts {
+            profile: true,
+            stored: true,
+            ..Opts::default()
+        });
+        let user = r.fake.with_last_config(|c| c.credentials.username.clone());
+        assert_eq!(user.as_deref(), Some("alice"));
     }
 
     #[test]
