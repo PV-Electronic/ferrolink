@@ -4,7 +4,7 @@ members = ["crates/*", "apps/*"]
 exclude = ["spikes"]
 
 [workspace.package]
-version = "0.5.169"
+version = "0.5.170"
 edition = "2021"
 license = "MIT"
 authors = ["P. Groner", "with support from Claude Code"]
@@ -140,7 +140,6 @@ windows = { version = "0.101", features = [
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
 ] }
-axoupdater = "0.10"
 criterion = "0.8"
 
 # Development and tests

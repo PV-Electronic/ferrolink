@@ -121,7 +121,7 @@ Once per clone, turn on the commit hook that adds 1 to the build number (the thi
 git config core.hooksPath .githooks
 ```
 
-`python3 scripts/bump-build.py --show` prints the version; `--set N` sets the build number. Skip the bump for one commit with `FERROLINK_NO_BUMP=1 git commit ...`. A release tag `v0.5.<build>` must match the version in `Cargo.toml`.
+`python3 scripts/bump-build.py --show` prints the version; `--set N` sets the build number. Skip the bump for one commit with `FERROLINK_NO_BUMP=1 git commit ...`. A release tag `v0.5.<build>` must match the version in `Cargo.toml`. Before tagging, run `scripts/pre-release.sh v0.5.<build>`: it checks that the tree is clean, the tag matches `Cargo.toml`, `docs/RELEASE-NOTES.md` has an entry, and that fmt, clippy and the tests pass, the same as CI.
 
 Useful commands after M2:
 

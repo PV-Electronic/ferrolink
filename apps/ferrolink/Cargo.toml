@@ -19,7 +19,6 @@ ferrolink-session.workspace = true
 ferrolink-transport.workspace = true
 ferrolink-ui.workspace = true
 anyhow.workspace = true
-axoupdater.workspace = true
 chrono.workspace = true
 rfd.workspace = true
 secrecy.workspace = true
