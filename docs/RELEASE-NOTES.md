@@ -1,5 +1,10 @@
 # FerroLink release notes
 
+## 0.5.169 (2026-12-21)
+
+- **Repository moved** to `github.com/PV-Electronic/ferrolink`. The update check and all links in the app and manual use the new address; the old address redirects.
+- Fixes the CI formatting check that failed on the 0.5.168 tag. No change to the program otherwise.
+
 ## 0.5.168 (2026-12-18)
 
 - **Version scheme:** the version is now `0.5.<build>`; the build number goes up by 1 on every commit (`BUILD`, `scripts/bump-build.py`, `.githooks/pre-commit`).
