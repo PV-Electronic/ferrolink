@@ -8,9 +8,9 @@
 //! applies its own keyboard layout. Dead keys and AltGr therefore work as on a physical
 //! keyboard. `InputEvent::Unicode` is not produced in MVP; it is reserved for IME input later.
 //!
-//! Layout limitation: `keyboard_layout_klid` maps the OS locale, which is not the active
-//! keyboard layout. A German user with a US keyboard gets the German layout. The settings get a
-//! layout override in 1.0.
+//! Keyboard layout: the connection can choose a layout (`ConnectionSettings::keyboard_layout`).
+//! When it does not, `keyboard_layout_klid` maps the OS locale, which is not the active keyboard
+//! layout. A German user with a US keyboard gets the German layout unless they choose another.
 //!
 //! Pause is not a make code: `scancode` returns `None` for it and the caller sends the Pause
 //! sequence (`InputEvent::Pause`).
@@ -186,22 +186,97 @@ pub fn keyboard_layout_klid() -> u32 {
     klid_for_locale(sys_locale::get_locale().as_deref())
 }
 
-/// Maps a locale name such as `en-US` (or `de_DE`) to a KLID. `None` and unknown locales give
-/// the US layout.
+/// Layouts a user can pick, as (KLID, name), sorted by name.
+pub const LAYOUTS: &[(u32, &str)] = &[
+    (0x0405, "Czech"),
+    (0x0406, "Danish"),
+    (0x0813, "Dutch (Belgium)"),
+    (0x0413, "Dutch (Netherlands)"),
+    (0x0809, "English (UK)"),
+    (0x0409, "English (US)"),
+    (0x040B, "Finnish"),
+    (0x080C, "French (Belgium)"),
+    (0x1009, "French (Canada)"),
+    (0x040C, "French (France)"),
+    (0x0407, "German (Germany, Austria)"),
+    (0x040E, "Hungarian"),
+    (0x0410, "Italian"),
+    (0x0414, "Norwegian"),
+    (0x0415, "Polish"),
+    (0x0416, "Portuguese (Brazil)"),
+    (0x0816, "Portuguese (Portugal)"),
+    (0x080A, "Spanish (Latin America)"),
+    (0x040A, "Spanish (Spain)"),
+    (0x041D, "Swedish"),
+    (0x100C, "Swiss French"),
+    (0x0807, "Swiss German"),
+    (0x041F, "Turkish"),
+];
+
+/// The name of a layout in `LAYOUTS`, or `None` when the KLID is not in the list.
+#[must_use]
+pub fn layout_name(klid: u32) -> Option<&'static str> {
+    LAYOUTS
+        .iter()
+        .find(|(id, _)| *id == klid)
+        .map(|(_, name)| *name)
+}
+
+/// Maps a locale name such as `en-US`, `de_CH` or `fr_CH.UTF-8` to a KLID. `None` and unknown
+/// locales give the US layout.
 #[must_use]
 pub fn klid_for_locale(locale: Option<&str>) -> u32 {
     let Some(locale) = locale else {
         return 0x0409;
     };
-    match locale.replace('_', "-").as_str() {
-        "en-US" => 0x0409,
-        "en-GB" => 0x0809,
-        "de-DE" => 0x0407,
-        "de-CH" => 0x0807,
-        "fr-FR" => 0x040C,
-        "es-ES" => 0x040A,
-        "it-IT" => 0x0410,
-        "nl-NL" => 0x0413,
+    let base = locale.split(['.', '@']).next().unwrap_or("");
+    let parts: Vec<&str> = base.split(['-', '_']).collect();
+    let language = parts.first().copied().unwrap_or("").to_ascii_lowercase();
+    // The region is the last two-letter alphabetic part; a script such as "Hans" is skipped.
+    let region = parts
+        .iter()
+        .skip(1)
+        .rev()
+        .find(|p| p.len() == 2 && p.bytes().all(|b| b.is_ascii_alphabetic()))
+        .map(|p| p.to_ascii_lowercase());
+    klid_for_language_and_region(&language, region.as_deref())
+}
+
+/// The layout for a lower-case language and an optional lower-case region.
+fn klid_for_language_and_region(language: &str, region: Option<&str>) -> u32 {
+    match (region, language) {
+        (Some("ch"), "fr" | "it") => 0x100C,
+        (Some("ch" | "li"), _) => 0x0807,
+        (Some("us"), "en") => 0x0409,
+        (Some("gb" | "ie"), "en") => 0x0809,
+        (Some("be"), "fr") => 0x080C,
+        (Some("ca"), "fr") => 0x1009,
+        (Some("be"), "nl") => 0x0813,
+        (Some("br"), "pt") => 0x0416,
+        (Some("es"), "es") => 0x040A,
+        _ => klid_for_language(language, region),
+    }
+}
+
+/// The layout for a language alone, used when the region does not decide it.
+fn klid_for_language(language: &str, region: Option<&str>) -> u32 {
+    match language {
+        "de" => 0x0407,
+        "gsw" => 0x0807,
+        "fr" => 0x040C,
+        "it" => 0x0410,
+        "es" if region.is_none_or(|r| r == "es") => 0x040A,
+        "es" => 0x080A,
+        "nl" => 0x0413,
+        "da" => 0x0406,
+        "sv" => 0x041D,
+        "nb" | "nn" | "no" => 0x0414,
+        "fi" => 0x040B,
+        "pl" => 0x0415,
+        "cs" => 0x0405,
+        "hu" => 0x040E,
+        "tr" => 0x041F,
+        "pt" => 0x0816,
         _ => 0x0409,
     }
 }
@@ -462,11 +537,62 @@ mod tests {
         assert_eq!(klid_for_locale(Some("de-DE")), 0x0407);
         assert_eq!(klid_for_locale(Some("de_CH")), 0x0807);
         assert_eq!(klid_for_locale(Some("nl-NL")), 0x0413);
-        // Whatever the host reports, the result is one of the mapped identifiers.
+        // Whatever the host reports, the result is one of the listed identifiers.
         let klid = keyboard_layout_klid();
-        assert!(
-            [0x0409, 0x0809, 0x0407, 0x0807, 0x040C, 0x040A, 0x0410, 0x0413].contains(&klid),
-            "unexpected KLID {klid:#06x}"
-        );
+        assert!(layout_name(klid).is_some(), "unexpected KLID {klid:#06x}");
+    }
+
+    #[test]
+    fn swiss_and_austrian_locales() {
+        assert_eq!(klid_for_locale(Some("de-AT")), 0x0407);
+        assert_eq!(klid_for_locale(Some("fr-CH")), 0x100C);
+        assert_eq!(klid_for_locale(Some("it-CH")), 0x100C);
+        assert_eq!(klid_for_locale(Some("en-CH")), 0x0807);
+        assert_eq!(klid_for_locale(Some("de-LI")), 0x0807);
+        assert_eq!(klid_for_locale(Some("fr_CH.UTF-8")), 0x100C);
+        assert_eq!(klid_for_locale(Some("de-CH-1996")), 0x0807);
+    }
+
+    #[test]
+    fn unknown_region_uses_the_language() {
+        assert_eq!(klid_for_locale(Some("fr-XX")), 0x040C);
+        assert_eq!(klid_for_locale(Some("es-MX")), 0x080A);
+        assert_eq!(klid_for_locale(Some("es-ES")), 0x040A);
+        assert_eq!(klid_for_locale(Some("pt-PT")), 0x0816);
+        assert_eq!(klid_for_locale(Some("en-AU")), 0x0409);
+        assert_eq!(klid_for_locale(Some("de-ZZ")), 0x0407);
+        assert_eq!(klid_for_locale(Some("sv-SE")), 0x041D);
+        assert_eq!(klid_for_locale(Some("nb_NO.UTF-8@x")), 0x0414);
+        // A script is not a region, so the language decides.
+        assert_eq!(klid_for_locale(Some("de-Latn")), 0x0407);
+        assert_eq!(klid_for_locale(Some("zh-Hans-CN")), 0x0409);
+        assert_eq!(klid_for_locale(Some("EN-gb")), 0x0809);
+    }
+
+    #[test]
+    fn every_locale_result_is_in_the_layout_list() {
+        let locales = [
+            "de-AT", "fr-CH", "it-CH", "en-CH", "de-LI", "fr-XX", "es-MX", "es-ES", "pt-PT",
+            "pt-BR", "en-IE", "fr-BE", "fr-CA", "nl-BE", "gsw-CH", "nb-NO", "nn-NO", "no-NO",
+            "da-DK", "sv-SE", "fi-FI", "pl-PL", "cs-CZ", "hu-HU", "tr-TR", "it-IT", "xx-YY",
+        ];
+        for locale in locales {
+            let klid = klid_for_locale(Some(locale));
+            assert!(layout_name(klid).is_some(), "{locale} gives {klid:#06x}");
+        }
+        assert!(layout_name(0x1234).is_none());
+    }
+
+    #[test]
+    fn layout_ids_are_unique() {
+        let mut ids = std::collections::HashSet::new();
+        for (id, _) in LAYOUTS {
+            assert!(ids.insert(*id), "KLID {id:#06x} is listed twice");
+        }
+        assert_eq!(ids.len(), LAYOUTS.len());
+        let names: Vec<&str> = LAYOUTS.iter().map(|(_, name)| *name).collect();
+        let mut sorted = names.clone();
+        sorted.sort_unstable();
+        assert_eq!(names, sorted, "LAYOUTS must be sorted by name");
     }
 }

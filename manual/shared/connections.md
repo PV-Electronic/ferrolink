@@ -4,26 +4,67 @@
 
 Type a host name, or `host:port`, in the field at the top and press Enter. **Ctrl+K** puts the
 cursor there. FerroLink asks for your user name and password when the server needs them.
+Press **Esc** to clear the field.
+
+If the server offers only old encryption, see [Servers with old security](server-without-tls.md).
 
 ## Save a connection
 
 1. Choose **New connection** (**Ctrl+N**).
 2. Enter the host (the full name, for example `server01.example.com`) and a name.
 3. Change other settings only where you need to. A value you leave alone comes from the defaults.
-4. Choose **Save**, or save and connect.
+   The less common settings are under **Advanced**.
+4. Choose **Save**, or **Save and connect**.
 
 FerroLink tells you when the host name cannot be found.
 
-## Favorites and recent connections
+If you changed the form and press **Esc** or click outside it, FerroLink asks **Discard your
+changes?** with **Keep editing** and **Discard changes**. A form you did not change closes at once.
+**Cancel** always closes the form at once.
 
-- The star, pencil and trash icons of a connection make it a favorite, edit it or delete it.
-  A deleted connection can be brought back with **Undo**.
-- Select a connection, then **Ctrl+E** edits it, **Ctrl+D** changes the favorite mark and
-  **Delete** removes it.
-- The recent list shows what you connected to. Remove one entry, or **Clear recent**.
+## Keyboard layout
 
-Each server has at most one open window. A colored dot shows its state: green connected, red
-error, gray not connected.
+**Keyboard layout** under **Advanced** sets the keyboard layout the remote computer uses.
+
+- **Follow system** uses the language and region of your computer. That is not always the keyboard
+  you use. If keys give the wrong characters, choose a layout from the list, for example
+  **German (Germany, Austria)**, **French (France)** or **Swiss German**.
+- If the defaults set a layout, one connection can choose another layout, but not **Follow system**.
+- The row is not shown when you edit an `.rdp` file, because that file format has no place for a
+  layout.
+
+## Your connections
+
+The launcher has three lists:
+
+- **Favorites** shows the connections you marked with the star.
+- **Recent** shows the connections you tried last, newest first.
+- **All connections** shows every saved connection, favorites included, sorted by name. If you have
+  no connection yet, it says **Add a connection to see it here.**
+
+The dot in front of a row shows its state: green connected, red error, gray not connected.
+
+Each server has at most one open window. If you connect to a server that is already open, FerroLink
+shows **This server is already open**. On a Mac the existing window also comes to the front.
+
+Right-click a saved connection to see its menu:
+
+- **Connect**, **Connect as Admin**, **Edit…**
+- **More**, with **Duplicate**, **Copy Hostname** and **Forget Saved Password**
+- **Delete**
+
+**Duplicate** makes a copy named with **(copy)** after the name.
+
+The trash icon in a **Recent** row, and **Remove from recent** in its menu, only remove the entry
+from the Recent list. They do not delete the saved connection. **Clear recent** empties the list.
+
+To work with a saved connection, select it, then use **Ctrl+E** to edit it, **Ctrl+D** to change
+its favorite mark and **Delete** to remove it. On a Mac, see [macOS](../macos/README.md).
+
+## Delete and Undo
+
+A deleted connection is removed at once. A message starts with **Deleted** and the connection name,
+and shows **Undo** for about 6 seconds. **Undo** brings the connection back with its saved password.
 
 ## Defaults
 
@@ -33,3 +74,15 @@ error, gray not connected.
 
 A saved password is kept by your system's password store, not in FerroLink's files. While FerroLink
 runs, it asks for a password only once per connection.
+
+- After a successful sign-in with a typed password, the session window asks **Save credentials for**
+  the server name, with **Save**, **Not now** and **Never for this host**. Choose **Never for this
+  host** if FerroLink should not ask again for that server.
+- To remove the saved password of one connection, right-click it, choose **More**, then **Forget
+  Saved Password**. The connection stays. The next connect asks for the password again. A password
+  that several connections share through a profile is not removed.
+- Deleting a connection also removes its saved passwords. This happens when the **Undo** message
+  goes away (about 6 seconds), or when FerroLink closes, whichever comes first.
+
+FerroLink shows **Saved password removed** when the password is gone. If it cannot remove the
+password, it shows **Could not delete the saved password**.

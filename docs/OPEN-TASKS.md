@@ -60,18 +60,33 @@ Progress: A1 to A9 are done. A1/A2 merged in `a1f4047`; A3 to A6 in `218f2c3`; A
 | C14 | Lossy cast `scale_factor() as f32`. | T-028 review |
 | C15 | Secret store: test that a TOML file is written after Save. | T-031 review |
 | C16 | Real logging setup and panic hook are private to the binary; the secret-leak test uses its own. Expose or cover them. | T-031 review |
-| C17 | A poisoned `FILES` mutex in the macOS handler drops files; recover with `into_inner`. | T-027 review |
+| C17 | DONE (2026-12-21): a poisoned lock is recovered with `into_inner`. A poisoned `FILES` mutex in the macOS handler drops files; recover with `into_inner`. | T-027 review |
 | C18 | T-035 review follow-ups: failure race in `stream.rs` (partly fixed in T-020); forged StandardOnly by a network attacker (never remember a host; confirm on every connect, done); `libfuzzer-sys` not in the workspace; test-only code in the library (partly gated); cert sizing; incomplete key zeroing; unverified salted MAC on Windows. | T-035 review |
 | C19 | Nightly fuzz job from the T-035 note is not added (needs `libfuzzer-sys`: owner decision). | T-030 hand-off |
 | C20 | `run-tests.sh` for the xrdp lab is not run in CI. | T-030 review |
-| C21 | `docs/testing/lab.md` section 7 title does not match its content. | T-030 review |
-| C22 | `docs/ONBOARDING.md` should link to `docs/testing/lab.md`. | T-030 review |
+| C21 | DONE (2026-12-21): section 7 retitled "Manual check against a Windows host". `docs/testing/lab.md` section 7 title does not match its content. | T-030 review |
+| C22 | DONE: `docs/ONBOARDING.md` already links `docs/testing/lab.md`. `docs/ONBOARDING.md` should link to `docs/testing/lab.md`. | T-030 review |
 | C24 | DONE (2026-12-21): 12 unused dependencies removed (`321635e`); clippy has no manifest warnings. Unused-dependency manifest warnings (`ferrolink-session`: cpal, ironrdp-rdpdr, ironrdp-rdpsnd, tempfile; `ferrolink-ui`: fluent-bundle, gethostname, rfd; others). Remove or justify. | clippy output |
 | C25 | T-011 review: temp file not removed when write or sync fails; sync failure leaves memory stale; untested reload failure and future-schema refusal; contract comment says "mtime or size", code uses length and SHA-256. | T-011 review |
 | C26 | T-013/T-014/T-024/T-025 minor review items: toast on repeated reload failure; more shortcut tests; `--` guard for file args; footer hints; drop-down labels (V-035). | T-024, T-025 reviews |
 | C27 | T-015: `default_store` probe not zeroized; serde_json buffers; `from_input("CORP\\")` returns an empty username. | T-015 review |
 | C28 | T-027/T-032: footer attribution. Some commits say Haiku, the project rule is Opus 5.5 (`CLAUDE.md` memory). Decide whether to amend the unpushed commits. | your decision |
 | C29 | Commit `89f8663` was made from the uncommitted working tree; its message is a summary written from the diff. Re-read the CLI and cargo-file hunks and correct the message if needed. | self-check |
+| C30 | Session action panel has 8 commands in one row (Ctrl+Alt+Del, Clipboard, Smart sizing, Full screen, Zoom out, Zoom in, Disconnect, Security details). The standard allows 3 to 5 commands in at most 3 groups. Owner decides which ones move to a menu or a group. See `docs/UI-STANDARD.md` section 2. | UI standard review |
+| C31 | Bar texts over 11 characters: "Ctrl+Alt+Del", "Clipboard: off", "Smart sizing: off", "Exit full screen", "Security details", "Hide action panel", "+ New connection". Shorten or accept as a documented exception. | UI standard review |
+| C32 | The Recent row menu and tooltip say "Remove from recent" (sentence case). The menu test does not cover that menu. Decide the case and add the entry to the test. | UI standard review |
+| C33 | Same command, different text: "New Connection" (macOS File menu), "+ New connection" (launcher bar), "New connection" (manual); "Settings…" (macOS) and "Settings" (bar, no "…" although a page opens). One text per command. | UI standard review |
+| C34 | Launcher messages: short notes and errors are toasts, not the status bar and the info bar of the owner's rule (`docs/design/status-bar.md`, "Not done yet"). Session errors are a bar at the bottom. Decide where each kind goes. | UI standard review |
+| C35 | "Edit…", "New" and "Settings" do nothing and say nothing while another dialog is open. The rule says a command that cannot run says why. Also: greyed launcher menu entries do not exist. | UI standard review |
+| C36 | "Forget Saved Password" removes a password at once, with no question and no Undo. It also reports "Saved password removed" when there was none. Decide whether it needs a question. | UI standard review, `docs/design/ui-guidelines.md` |
+| C37 | The defaults page closes without asking when it has unsaved changes. The connection form asks "Discard your changes?". Add the question to the defaults page, or document why not. | Brief for the change, UI standard |
+| C38 | Full screen shortcut on macOS: `docs/design/ui-guidelines.md` says ⇧⌘F; the code and the manual use Cmd+Ctrl+F (`session/window.rs`). Align the design table with the code, or change the code. | UI standard review |
+| C39 | The star button tooltip says "Add to favorites" / "Remove from favorites", not on or off. The owner's rule asks for the state in the tooltip of a switch. | UI standard review |
+| C40 | The discard question is an inline bar inside the form. `docs/design/ui-guidelines.md` says questions use `egui::Modal`. Decide which one applies. | UI standard review |
+| C41 | Keyboard layout for Swiss English: the code maps every Swiss locale that is not French or Italian to Swiss German, so an English-speaking Swiss user gets the German Swiss layout. The layout list has no English Swiss layout. Decide the mapping. | `session/keymap.rs`, `klid_for_locale` |
+| C42 | "This server is already open" brings the window to the front on macOS only. On Windows and Linux it only shows the message. Decide whether the other systems need it. | `launcher/actions.rs`, `platform/mod.rs` |
+| C43 | Undo list keeps at most 10 deleted connections (`UNDO_LIMIT`). An 11th delete ends the Undo of the oldest one early, and its passwords are removed then. The manual says about 6 seconds or when FerroLink closes. Document this or change the limit. | `launcher/actions.rs` |
+| C44 | Screenshots and manual checks for the new screens are missing: the **All connections** list, the **Keyboard layout** row, the session panel with grey buttons, the discard question. The manual has no screenshots yet. Run the checks in `docs/testing/release-check.md`, section 5. | `docs/testing/release-check.md` |
 
 ## D. Housekeeping
 

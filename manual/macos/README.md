@@ -26,6 +26,9 @@ macOS may ask to use a saved password. Enter your Mac password and choose **Alwa
 ## Keys and menus
 
 - **Cmd** is the action key: **Cmd+N**, **Cmd+,**, **Cmd+K**.
+- The key labelled **delete** removes the selected connection, like **Delete** on other systems. It
+  does nothing while you type in a text box.
+- **New Connection** is in the **File** menu, and **Settings…** is in the FerroLink menu.
 - **Cmd+Ctrl+F** also switches full screen.
 - In a session, **Cmd+Q**, **Cmd+H** and **Cmd+W** go to the remote computer.
 - The session window's title bar has buttons for the security details and the action panel.

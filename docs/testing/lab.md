@@ -209,7 +209,7 @@ Restart-Service TermService -Force
 Use a host name in `-DnsName` that is not your real one. Remove the certificate after the test
 with `Remove-Item Cert:\LocalMachine\My\$thumb`.
 
-## 7. Connection checks in the session tests
+## 7. Manual check against a Windows host (session flow test)
 
 The default and lab tests connect from one client to one server. For a manual check of a server
 that you cannot reach from CI, use the same four variables with `connect_xrdp_session_flow` and

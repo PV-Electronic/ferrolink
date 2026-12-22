@@ -66,6 +66,8 @@ pub struct ConnectionSettings {
     /// the security of a connection. `negotiate security layer:i:0` stays in `extra_rdp`; an importer
     /// may show it as a hint.
     pub legacy_security: Option<bool>,
+    /// Windows keyboard layout id sent to the server; `None` inherits.
+    pub keyboard_layout: Option<u32>,
 }
 
 /// Fully resolved values used to start a session.
@@ -90,6 +92,8 @@ pub struct ResolvedSettings {
     /// T-035: Standard RDP Security is allowed for this connection (the user must still confirm
     /// the warning at every connect). Preset: false.
     pub legacy_security: bool,
+    /// Windows keyboard layout id sent to the server; `None` follows the system.
+    pub keyboard_layout: Option<u32>,
 }
 
 impl ResolvedSettings {
@@ -224,6 +228,18 @@ pub struct StateFile {
     pub recents: Vec<RecentEntry>,          // newest first, max 50
     pub favorites_order: Vec<ConnectionId>,
     pub never_save_hosts: Vec<String>,      // lowercase host names
+    /// How the user left the session's action panel.
+    pub session_panel: PanelState,
+}
+
+/// Position and visibility of the session's action panel. Kept in `state.toml`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelState {
+    /// True when the user hid the panel.
+    pub hidden: bool,
+    /// Top centre of the panel: x as a fraction (0 to 1) of the window width, y in points.
+    pub pos: Option<(f32, f32)>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -262,6 +278,7 @@ impl Store {
     pub fn record_recent(&mut self, entry: RecentEntry) -> Result<(), StoreError>;
     pub fn set_favorites_order(&mut self, order: Vec<ConnectionId>) -> Result<(), StoreError>;
     pub fn add_never_save_host(&mut self, host: &str) -> Result<(), StoreError>;
+    pub fn set_session_panel(&mut self, panel: PanelState) -> Result<(), StoreError>;
     pub fn set_cert_pin(&mut self, id: ConnectionId, pin: Option<CertPin>) -> Result<(), StoreError>;
 
     /// Re-reads files whose mtime or size changed since the last read. Returns true if anything changed.

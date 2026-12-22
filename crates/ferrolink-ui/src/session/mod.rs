@@ -243,7 +243,13 @@ impl Overlay {
             }
         }
         if ctrl.phase() == Phase::Connecting {
-            status(ctx, ctrl);
+            // No dialog is open while connecting, so Esc is the cancel key here. Once connected,
+            // Esc is left alone and reaches the remote computer.
+            let cancel = status(ctx, ctrl);
+            let esc = ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape));
+            if cancel || esc {
+                ctrl.request_close();
+            }
         }
         if !self.shared.borrow().dirty.is_empty() {
             ctx.request_repaint();
@@ -252,7 +258,7 @@ impl Overlay {
 
     fn connected(&mut self, ctx: &Context, ctrl: &mut Controller, fullscreen: bool, focused: bool) {
         if crate::platform::take_panel_toggle() {
-            self.toolbar.panel_hidden = !self.toolbar.panel_hidden;
+            self.toolbar.toggle_panel();
         }
         if crate::platform::take_details_request() {
             self.show_details = true;
@@ -263,6 +269,10 @@ impl Overlay {
                 self.show_details = true;
             }
             ctrl.on_toolbar(action);
+        }
+        // Only a toggle or the end of a drag asks for a save; the controller writes only a change.
+        if self.toolbar.take_save_request() {
+            ctrl.save_panel(self.toolbar.panel_state());
         }
         // The toolbar hides itself on a frame; make sure one comes (T-023 review).
         if fullscreen && self.toolbar.visible {
@@ -349,11 +359,12 @@ impl Overlay {
         }
     }
 
-    /// The save bar and the "session ended" bar, at the bottom of the window.
+    /// The save bar, the error bar and the "session ended" bar, at the bottom of the window.
     fn bars(&mut self, ctx: &Context, ctrl: &mut Controller) {
         let save = ctrl.save_offer();
         let notice = ctrl.notice().cloned();
-        if !save && notice.is_none() {
+        let error = ctrl.save_error().map(str::to_owned);
+        if !save && notice.is_none() && error.is_none() {
             return;
         }
         let host = ctrl.connection().host.clone();
@@ -361,6 +372,7 @@ impl Overlay {
         let mut save_choice = None;
         let mut reconnect = false;
         let mut close = false;
+        let mut dismiss_error = false;
         Area::new(Id::unique("ferrolink-session-bars"))
             .anchor(Align2::CENTER_BOTTOM, egui::vec2(0.0, -12.0))
             .order(Order::Foreground)
@@ -368,6 +380,9 @@ impl Overlay {
                 ui.set_width(width);
                 if save {
                     save_choice = save_bar::show(ui, &host);
+                }
+                if let Some(text) = &error {
+                    dismiss_error = inline_bar(ui, BarKind::Error, text, &["Close"]).is_some();
                 }
                 if let Some(notice) = &notice {
                     let buttons: &[&str] = if notice.can_reconnect {
@@ -385,6 +400,9 @@ impl Overlay {
         if let Some(choice) = save_choice {
             ctrl.on_save_choice(choice);
         }
+        if dismiss_error {
+            ctrl.dismiss_save_error();
+        }
         if reconnect {
             ctrl.reconnect();
         }
@@ -394,22 +412,39 @@ impl Overlay {
     }
 }
 
-/// "Connecting to host" with the current step, shown while no dialog is open.
-fn status(ctx: &Context, ctrl: &Controller) {
-    let step = match ctrl.stage() {
-        "" => String::new(),
-        stage => format!(" ({stage})"),
-    };
-    let text = format!(
-        "Connecting to {}{step}",
-        cert_dialog::printable(&ctrl.connection().host)
-    );
+/// The engine's connection stages, in the order it reports them.
+pub const STAGES: [&str; 5] = ["dns", "tcp", "tls", "nla", "licensing"];
+
+/// The plain step line shown under "Connecting to host" for an engine stage. Unknown stages
+/// and the time before the first stage say "Connecting".
+pub fn stage_text(stage: &str) -> &'static str {
+    match stage {
+        "dns" => "Looking up the server",
+        "tcp" => "Contacting the server",
+        "tls" => "Securing the connection",
+        "nla" => "Signing in",
+        "licensing" => "Starting the session",
+        _ => "Connecting",
+    }
+}
+
+/// "Connecting to host", the plain step and a Cancel button, shown while no dialog is open.
+/// Returns whether Cancel was clicked.
+fn status(ctx: &Context, ctrl: &Controller) -> bool {
+    let host = cert_dialog::printable(&ctrl.connection().host);
+    let step = stage_text(ctrl.stage());
+    let mut cancel = false;
     Area::new(Id::unique("ferrolink-session-status"))
         .anchor(Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
         .order(Order::Foreground)
         .show(ctx, |ui| {
-            ui.label(text);
+            ui.vertical_centered(|ui| {
+                ui.label(format!("Connecting to {host}"));
+                ui.label(step);
+                cancel = ui.button("Cancel").clicked();
+            });
         });
+    cancel
 }
 
 /// The lines of the "Security details" window.
@@ -505,6 +540,15 @@ pub fn run_window(mut deps: SessionWindowDeps) -> anyhow::Result<i32> {
     Ok(code)
 }
 
+/// The toolbar with the stored panel state (none in public mode).
+fn stored_toolbar(slot: &Slot) -> overlay::Toolbar {
+    let mut toolbar = overlay::Toolbar::default();
+    if let Some(panel) = with_controller(slot, |c| c.panel_state()).flatten() {
+        toolbar.restore(panel);
+    }
+    toolbar
+}
+
 /// Hooks the window's callbacks to the controller and the overlay.
 fn connect_callbacks(window: &mut SessionWindow, slot: &Slot, shared: &Rc<RefCell<Shared>>) {
     let s = Rc::clone(slot);
@@ -526,7 +570,7 @@ fn connect_callbacks(window: &mut SessionWindow, slot: &Slot, shared: &Rc<RefCel
     let mut overlay = Overlay {
         slot: Rc::clone(slot),
         shared: Rc::clone(shared),
-        toolbar: overlay::Toolbar::default(),
+        toolbar: stored_toolbar(slot),
         prompt: None,
         dialog: None,
         show_details: false,
@@ -545,6 +589,29 @@ mod tests {
         assert_eq!(badge_text("CLMGMT1.mail2.example"), "CLMGMT1");
         assert_eq!(badge_text("10.0.0.5"), "10.0.0.5");
         assert_eq!(badge_text("srv"), "srv");
+    }
+
+    #[test]
+    fn every_stage_has_a_plain_text() {
+        let mut texts = Vec::new();
+        for stage in STAGES {
+            let text = stage_text(stage);
+            assert_ne!(text, "Connecting", "{stage} has no step of its own");
+            assert!(
+                !text.contains(stage),
+                "{text} shows the engine name {stage}"
+            );
+            assert!(
+                text.chars().all(|c| c.is_alphabetic() || c == ' '),
+                "{text}"
+            );
+            texts.push(text);
+        }
+        texts.sort_unstable();
+        texts.dedup();
+        assert_eq!(texts.len(), STAGES.len(), "two stages share a text");
+        assert_eq!(stage_text(""), "Connecting");
+        assert_eq!(stage_text("gateway"), "Connecting");
     }
 
     #[test]

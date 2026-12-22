@@ -3,12 +3,14 @@
 //! `run` opens one eframe window. `app` holds the state and the frame loop; `quick` is the
 //! quick connect field, `lists` the favorites and recents, `actions` runs what the user asks
 //! for, `shortcuts` reads the keyboard, `spawn` builds the session command lines and starts the
-//! session processes, and `time` formats the recent times.
+//! session processes, `secrets` deletes saved passwords off the UI thread, and `time` formats
+//! the recent times.
 
 mod actions;
 mod app;
 mod lists;
 mod quick;
+mod secrets;
 mod shortcuts;
 mod spawn;
 mod status_bar;
@@ -24,7 +26,7 @@ use crate::api::LauncherDeps;
 pub fn run(deps: LauncherDeps) -> anyhow::Result<()> {
     let LauncherDeps {
         store,
-        secrets: _,
+        secrets,
         exe,
     } = deps;
     // Filled by the window creator. The OS open-files handler uses it to wake the window.
@@ -52,7 +54,12 @@ pub fn run(deps: LauncherDeps) -> anyhow::Result<()> {
             let _ = context.set(cc.egui_ctx.clone());
             let menu_wake = cc.egui_ctx.clone();
             crate::platform::install_menu(move || menu_wake.request_repaint());
-            Ok(Box::new(app::Launcher::new(&cc.egui_ctx, store, exe)))
+            Ok(Box::new(app::Launcher::new(
+                &cc.egui_ctx,
+                store,
+                exe,
+                secrets,
+            )))
         }),
     )?;
     Ok(())

@@ -57,9 +57,11 @@ define_class!(
         #[unsafe(method(openDocuments:withReply:))]
         fn open_documents(&self, event: &NSAppleEventDescriptor, _reply: &NSAppleEventDescriptor) {
             let paths = paths(event);
-            if let Ok(mut files) = FILES.lock() {
-                files.extend(paths);
-            }
+            // A poisoned lock still holds a valid list: keep the files instead of dropping them.
+            FILES
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .extend(paths);
             if let Some(wake) = WAKE.get() {
                 wake();
             }
@@ -103,10 +105,11 @@ pub(crate) fn install_open_handler(wake: impl Fn() + Send + Sync + 'static) {
 
 /// Returns and clears the files received so far. Never blocks.
 pub(crate) fn take_opened_files() -> Vec<PathBuf> {
-    FILES
-        .lock()
-        .map(|mut files| std::mem::take(&mut *files))
-        .unwrap_or_default()
+    std::mem::take(
+        &mut *FILES
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+    )
 }
 
 // ---- Main menu: "Settings..." in the app menu and "New Connection" in a File menu ----

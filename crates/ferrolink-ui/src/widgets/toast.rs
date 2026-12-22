@@ -63,6 +63,11 @@ impl ToastQueue {
         id
     }
 
+    /// Whether the toast with `id` is still on screen: not expired, closed or used.
+    pub fn is_alive(&self, id: ToastId) -> bool {
+        self.toasts.iter().any(|toast| toast.id == id)
+    }
+
     /// Draws the queue and removes expired or closed toasts.
     /// Returns the action clicked this frame.
     pub fn show(&mut self, ctx: &Context) -> Option<ToastAction> {
@@ -153,6 +158,16 @@ mod tests {
         assert_eq!(queue.toasts.len(), 2, "toasts vanished before 6 s");
         queue.tick(106.0);
         assert!(queue.toasts.is_empty(), "toasts stayed after 6 s");
+    }
+
+    #[test]
+    fn is_alive_follows_expiry() {
+        let mut queue = ToastQueue::default();
+        let id = queue.push("Deleted srv01", Some("Undo"));
+        assert!(queue.is_alive(id));
+        queue.tick(0.0);
+        queue.tick(6.5);
+        assert!(!queue.is_alive(id), "an expired toast is still alive");
     }
 
     #[test]

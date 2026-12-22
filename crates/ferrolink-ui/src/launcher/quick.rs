@@ -69,6 +69,9 @@ pub fn show(ui: &mut Ui, state: &mut QuickState, store: &Store, actions: &mut Ve
     }
     if response.changed() {
         state.highlight = 0;
+        if state.text.trim().is_empty() {
+            state.old_server = false;
+        }
     }
     let rows = rank_rows(&state.text, store);
     state.highlight = state.highlight.min(rows.len().saturating_sub(1));
@@ -113,6 +116,7 @@ fn read_keys(
     if escape && response.has_focus() {
         state.text.clear();
         state.highlight = 0;
+        state.old_server = false;
     }
     if enter {
         if let Some(row) = rows.get(state.highlight) {

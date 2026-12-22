@@ -17,6 +17,7 @@ use ferrolink_core::model::{
 };
 
 use crate::resolve::HostCheck;
+use crate::session::keymap::{layout_name, LAYOUTS};
 use crate::theme::{metrics, Platform};
 use crate::widgets::{
     dialog, dialog_title, inline_bar, muted_label, primary_button, star_toggle, BarKind,
@@ -182,6 +183,8 @@ pub enum Field {
     PromptForCredentials,
     /// Standard RDP Security (T-035).
     LegacySecurity,
+    /// Keyboard layout of the remote session.
+    KeyboardLayout,
 }
 
 /// Whether the effective value of `field` differs from the inherited one.
@@ -200,6 +203,7 @@ pub fn is_overridden(eff: &ResolvedSettings, inherited: &ResolvedSettings, field
             eff.prompt_for_credentials != inherited.prompt_for_credentials
         }
         Field::LegacySecurity => eff.legacy_security != inherited.legacy_security,
+        Field::KeyboardLayout => eff.keyboard_layout != inherited.keyboard_layout,
     }
 }
 
@@ -219,6 +223,7 @@ pub fn reset_field(eff: &mut ResolvedSettings, inherited: &ResolvedSettings, fie
             eff.prompt_for_credentials = inherited.prompt_for_credentials;
         }
         Field::LegacySecurity => eff.legacy_security = inherited.legacy_security,
+        Field::KeyboardLayout => eff.keyboard_layout = inherited.keyboard_layout,
     }
 }
 
@@ -245,6 +250,8 @@ pub fn store_overrides(
         &inherited.prompt_for_credentials,
     );
     settings.legacy_security = override_of(&eff.legacy_security, &inherited.legacy_security);
+    settings.keyboard_layout =
+        override_of(&eff.keyboard_layout, &inherited.keyboard_layout).flatten();
 }
 
 /// `Some(value)` when it differs from the inherited value, else `None`.
@@ -307,6 +314,38 @@ fn pq_label(policy: PqPolicy) -> &'static str {
         PqPolicy::Prefer => "Prefer",
         PqPolicy::Require => "Require",
     }
+}
+
+/// Text of a keyboard layout: its name, "Other" for an id that is not in the list, or
+/// "Follow system" for `None`.
+pub(crate) fn layout_label(layout: Option<u32>) -> String {
+    match layout {
+        None => "Follow system".to_owned(),
+        Some(klid) => layout_name(klid)
+            .map_or_else(|| format!("Other (0x{klid:08X})"), |name| name.to_owned()),
+    }
+}
+
+/// The entries of the keyboard layout drop-down as (value, text). "Follow system" (`None`) is
+/// offered only when nothing is inherited: a connection cannot store "follow system" on top
+/// of an inherited layout. An id that is not in `LAYOUTS` stays selectable, so it survives.
+pub(crate) fn layout_options(
+    inherited: Option<u32>,
+    current: Option<u32>,
+) -> Vec<(Option<u32>, String)> {
+    let mut options = Vec::new();
+    if inherited.is_none() {
+        options.push((None, layout_label(None)));
+    }
+    options.extend(
+        LAYOUTS
+            .iter()
+            .map(|(klid, name)| (Some(*klid), (*name).to_owned())),
+    );
+    if let Some(klid) = current.filter(|klid| layout_name(*klid).is_none()) {
+        options.push((Some(klid), layout_label(Some(klid))));
+    }
+    options
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -381,11 +420,27 @@ fn legacy_row(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
     });
 }
 
-/// The rows under "Advanced": port, clipboard, credentials and the 1.0 rows.
-pub(crate) fn advanced_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
+/// The rows under "Advanced": port, clipboard, keyboard layout, credentials and the 1.0 rows.
+/// `show_layout` is false for a .rdp file, which has no key for the layout.
+pub(crate) fn advanced_rows(
+    ui: &mut Ui,
+    eff: &mut ResolvedSettings,
+    inherit: Inherit<'_>,
+    show_layout: bool,
+) {
     grid_row(ui, eff, inherit, Field::Port, "Port", |ui, eff| {
         ui.add(DragValue::new(&mut eff.port).range(1..=65535));
     });
+    if show_layout {
+        grid_row(
+            ui,
+            eff,
+            inherit,
+            Field::KeyboardLayout,
+            "Keyboard layout",
+            |ui, eff| layout_control(ui, eff, inherit.from),
+        );
+    }
     grid_row(
         ui,
         eff,
@@ -548,6 +603,21 @@ fn scale_control(ui: &mut Ui, eff: &mut ResolvedSettings, inherited: &ResolvedSe
         });
 }
 
+/// The keyboard layout drop-down. Its hover text says what the layout does.
+fn layout_control(ui: &mut Ui, eff: &mut ResolvedSettings, inherited: &ResolvedSettings) {
+    let options = layout_options(inherited.keyboard_layout, eff.keyboard_layout);
+    let response = ComboBox::from_id_salt("keyboard-layout")
+        .selected_text(layout_label(eff.keyboard_layout))
+        .show_ui(ui, |ui| {
+            for (value, text) in options {
+                ui.selectable_value(&mut eff.keyboard_layout, value, text);
+            }
+        })
+        .response;
+    record(ui, "Keyboard layout", response.id);
+    response.on_hover_text("The keyboard layout the remote computer uses for this connection");
+}
+
 fn clipboard_control(ui: &mut Ui, eff: &mut ResolvedSettings) {
     ComboBox::from_id_salt("clipboard")
         .selected_text(clipboard_label(eff.clipboard))
@@ -653,6 +723,31 @@ pub(crate) fn record(ui: &Ui, name: &str, id: Id) {
 }
 
 // ---------------------------------------------------------------------------------------------
+// Closing with unsaved changes: the decision is pure, the form only acts on it.
+// ---------------------------------------------------------------------------------------------
+
+/// What an Esc or an outside click does to the form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum CloseStep {
+    /// Nothing was changed: close now.
+    Close,
+    /// Changes would be lost: show the question.
+    Ask,
+    /// The question shows: hide it and keep editing.
+    KeepEditing,
+}
+
+/// The decision for an Esc or an outside click. `changed` says whether the form differs from
+/// its snapshot, `asking` whether the question is showing.
+pub(crate) fn close_step(changed: bool, asking: bool) -> CloseStep {
+    match (changed, asking) {
+        (false, _) => CloseStep::Close,
+        (true, false) => CloseStep::Ask,
+        (true, true) => CloseStep::KeepEditing,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
 // The form.
 // ---------------------------------------------------------------------------------------------
 
@@ -690,6 +785,12 @@ pub struct ConnectionForm {
     focus_host: bool,
     /// The lookup of the host name, to warn about one that does not exist.
     check: Option<HostCheck>,
+    /// The draft after the first frame's normalisation; changes are measured against it.
+    snapshot: Option<Connection>,
+    /// Whether the "Discard your changes?" question is showing.
+    asking: bool,
+    /// Whether the form edits a .rdp file, which has no key for the keyboard layout.
+    rdp_file: bool,
 }
 
 impl ConnectionForm {
@@ -703,6 +804,9 @@ impl ConnectionForm {
             name_edited: false,
             focus_host: true,
             check: None,
+            snapshot: None,
+            asking: false,
+            rdp_file: false,
         }
     }
 
@@ -724,6 +828,18 @@ impl ConnectionForm {
             name_edited: true,
             focus_host: true,
             check: None,
+            snapshot: None,
+            asking: false,
+            rdp_file: false,
+        }
+    }
+
+    /// A form that edits the connection read from a .rdp file. The keyboard layout row is
+    /// hidden, because the file has no key for it.
+    pub fn edit_rdp(conn: &Connection) -> Self {
+        Self {
+            rdp_file: true,
+            ..Self::edit(conn)
         }
     }
 
@@ -734,14 +850,76 @@ impl ConnectionForm {
         }
         let modal =
             dialog(ctx, Id::unique("connection-form")).show(ctx, |ui| self.body(ui, defaults));
-        let closing = modal.should_close();
-        let outcome = modal
-            .inner
-            .or_else(|| closing.then_some(FormOutcome::Cancel));
+        // A drop-down open at the start of the frame takes Esc and the outside click: they close
+        // it, and must not ask about the form.
+        let requested = modal.should_close() && !modal.any_popup_open;
+        let outcome = modal.inner.or_else(|| self.close_request(requested));
         if outcome.is_some() {
             self.open = false;
         }
         outcome
+    }
+
+    /// Acts on an Esc or an outside click: closes when nothing changed, otherwise asks first,
+    /// and a second request while the question shows goes back to editing.
+    fn close_request(&mut self, requested: bool) -> Option<FormOutcome> {
+        if !requested {
+            return None;
+        }
+        match close_step(self.changed(), self.asking) {
+            CloseStep::Close => Some(FormOutcome::Cancel),
+            CloseStep::Ask => {
+                self.asking = true;
+                None
+            }
+            CloseStep::KeepEditing => {
+                self.asking = false;
+                None
+            }
+        }
+    }
+
+    /// Whether the draft differs from the snapshot taken after the first frame.
+    fn changed(&self) -> bool {
+        self.snapshot
+            .as_ref()
+            .is_some_and(|snap| *snap != self.draft)
+    }
+
+    /// Whether Enter saves the form this frame. `enter_pressed` leaves Enter to a focused
+    /// button. While the question shows and no button has focus, Enter is its default answer
+    /// ("Keep editing"): it is consumed and never saves.
+    fn take_enter(&mut self, ui: &Ui) -> bool {
+        let pressed = enter_pressed(ui);
+        if !self.asking {
+            return pressed;
+        }
+        if pressed {
+            self.asking = false;
+        }
+        false
+    }
+
+    /// The question about unsaved changes, drawn above the buttons while it shows. Returns
+    /// Cancel when the user discards the changes.
+    fn discard_question(&mut self, ui: &mut Ui) -> Option<FormOutcome> {
+        if !self.asking {
+            return None;
+        }
+        let choice = inline_bar(
+            ui,
+            BarKind::Warning,
+            "Discard your changes?",
+            &["Keep editing", "Discard changes"],
+        );
+        match choice {
+            Some(0) => {
+                self.asking = false;
+                None
+            }
+            Some(_) => Some(FormOutcome::Cancel),
+            None => None,
+        }
     }
 
     fn title(&self) -> &'static str {
@@ -752,7 +930,7 @@ impl ConnectionForm {
     }
 
     fn body(&mut self, ui: &mut Ui, defaults: &ResolvedSettings) -> Option<FormOutcome> {
-        let enter = enter_pressed(ui);
+        let enter = self.take_enter(ui);
         ui.set_width(DIALOG_WIDTH.min(ui.ctx().content_rect().width() - 80.0));
         let mut eff = resolve_settings(&self.draft.settings, defaults);
         dialog_title(ui, self.title());
@@ -777,14 +955,20 @@ impl ConnectionForm {
                 main_rows(ui, &mut eff, inherit);
                 legacy_row(ui, &mut eff, inherit);
             });
+        let show_layout = !self.rdp_file;
         let advanced = CollapsingHeader::new("Advanced").show(ui, |ui| {
             Grid::new("connection-advanced")
                 .num_columns(3)
                 .spacing(spacing)
-                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit));
+                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit, show_layout));
         });
         record(ui, "Advanced", advanced.header_response.id);
         store_overrides(&eff, defaults, &mut self.draft.settings);
+        // The first frame has normalised the draft: that is not a change.
+        self.snapshot.get_or_insert_with(|| self.draft.clone());
+        if let Some(outcome) = self.discard_question(ui) {
+            return Some(outcome);
+        }
         let action = if enter {
             Some(DialogAction::SaveAndConnect)
         } else {
@@ -1104,14 +1288,14 @@ mod tests {
             .unwrap_or_else(|| panic!("{name} was not drawn"))
     }
 
-    /// Opens a new connection for `srv01.corp.example`, toggles the legacy
-    /// switch `presses` times, saves, and returns the saved connection.
+    /// Opens a new connection for 10.0.0.1 (an address: no DNS lookup changes the layout),
+    /// toggles the legacy switch `presses` times, saves, and returns the saved connection.
     fn save_with_legacy_presses(presses: usize) -> Connection {
         let ctx = egui::Context::default();
         crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
         let defaults = defaults();
         let mut form = ConnectionForm::new_with_defaults(&defaults);
-        form.draft.host = "srv01.corp.example".to_owned();
+        form.draft.host = "10.0.0.1".to_owned();
         step(&ctx, &mut form, &defaults, None, &[]);
         // A dialog takes some frames to get its size and place.
         for _ in 0..3 {
@@ -1179,5 +1363,340 @@ mod tests {
         step(&ctx, &mut form, &defaults, None, &[]);
         let host = egui::Id::unique(HOST_FIELD);
         assert_eq!(ctx.memory(|m| m.focused()), Some(host));
+    }
+
+    /// A frame, then the Advanced section open, then one more frame: whether the keyboard
+    /// layout drop-down was drawn in it.
+    fn layout_row_drawn(form: &mut ConnectionForm) -> bool {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        step(&ctx, form, &defaults, None, &[]);
+        step(&ctx, form, &defaults, Some("Advanced"), &[egui::Key::Space]);
+        step(&ctx, form, &defaults, None, &[]);
+        ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique(("cf-widget", "Keyboard layout"))))
+            .is_some()
+    }
+
+    #[test]
+    fn keyboard_layout_row_overrides_and_resets() {
+        let defaults = defaults();
+        assert_eq!(defaults.keyboard_layout, None, "built-in default inherits");
+        let settings = ConnectionSettings {
+            keyboard_layout: Some(0x0407),
+            ..ConnectionSettings::default()
+        };
+        let mut eff = resolve_settings(&settings, &defaults);
+        assert!(is_overridden(&eff, &defaults, Field::KeyboardLayout));
+        reset_field(&mut eff, &defaults, Field::KeyboardLayout);
+        assert!(!is_overridden(&eff, &defaults, Field::KeyboardLayout));
+        let mut stored = settings.clone();
+        store_overrides(&eff, &defaults, &mut stored);
+        assert_eq!(stored.keyboard_layout, None, "reset stores None");
+
+        let mut chosen = resolve_settings(&ConnectionSettings::default(), &defaults);
+        chosen.keyboard_layout = Some(0x040C);
+        assert!(is_overridden(&chosen, &defaults, Field::KeyboardLayout));
+        let mut stored = ConnectionSettings::default();
+        store_overrides(&chosen, &defaults, &mut stored);
+        assert_eq!(stored.keyboard_layout, Some(0x040C));
+
+        let mut with_default = defaults.clone();
+        with_default.keyboard_layout = Some(0x0407);
+        let inherited = resolve_settings(&ConnectionSettings::default(), &with_default);
+        let mut stored = ConnectionSettings::default();
+        store_overrides(&inherited, &with_default, &mut stored);
+        assert_eq!(
+            stored.keyboard_layout, None,
+            "an inherited layout is not stored"
+        );
+    }
+
+    #[test]
+    fn follow_system_only_when_nothing_is_inherited() {
+        let free = layout_options(None, Some(0x0409));
+        assert_eq!(free.first(), Some(&(None, "Follow system".to_owned())));
+        let fixed = layout_options(Some(0x0409), Some(0x0409));
+        assert!(
+            fixed.iter().all(|(value, _)| value.is_some()),
+            "no follow-system entry when a layout is inherited"
+        );
+    }
+
+    #[test]
+    fn unknown_layout_id_survives_editing() {
+        assert_eq!(layout_label(Some(0x1234)), "Other (0x00001234)");
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut conn = Connection::new("10.0.0.1");
+        conn.settings.keyboard_layout = Some(0x1234);
+        let mut form = ConnectionForm::edit(&conn);
+        step(&ctx, &mut form, &defaults, None, &[]);
+        for _ in 0..2 {
+            step(&ctx, &mut form, &defaults, None, &[]);
+        }
+        let saved = match step(
+            &ctx,
+            &mut form,
+            &defaults,
+            Some("Save"),
+            &[egui::Key::Enter],
+        ) {
+            Some(FormOutcome::Save(conn)) => conn,
+            other => panic!("expected save, got {other:?}"),
+        };
+        assert_eq!(saved.settings.keyboard_layout, Some(0x1234));
+    }
+
+    #[test]
+    fn layout_row_is_hidden_for_rdp_files() {
+        let conn = Connection::new("10.0.0.1");
+        assert!(layout_row_drawn(&mut ConnectionForm::edit(&conn)));
+        assert!(!layout_row_drawn(&mut ConnectionForm::edit_rdp(&conn)));
+    }
+
+    #[test]
+    fn unchanged_form_closes_at_once() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = ConnectionForm::new_with_defaults(&defaults);
+        step(&ctx, &mut form, &defaults, None, &[]);
+        let outcome = step(&ctx, &mut form, &defaults, None, &[egui::Key::Escape]);
+        assert_eq!(outcome, Some(FormOutcome::Cancel));
+        assert!(!form.open);
+    }
+
+    #[test]
+    fn changed_form_asks_first() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = ConnectionForm::new_with_defaults(&defaults);
+        step(&ctx, &mut form, &defaults, None, &[]);
+        form.draft.host = "10.0.0.2".to_owned();
+        let outcome = step(&ctx, &mut form, &defaults, None, &[egui::Key::Escape]);
+        assert_eq!(outcome, None);
+        assert!(form.open, "the form stays open");
+        assert!(form.asking, "the question shows");
+    }
+
+    #[test]
+    fn second_escape_keeps_editing() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = ConnectionForm::new_with_defaults(&defaults);
+        step(&ctx, &mut form, &defaults, None, &[]);
+        form.draft.host = "10.0.0.2".to_owned();
+        step(&ctx, &mut form, &defaults, None, &[egui::Key::Escape]);
+        let outcome = step(&ctx, &mut form, &defaults, None, &[egui::Key::Escape]);
+        assert_eq!(outcome, None);
+        assert!(form.open, "the second Escape does not close");
+        assert!(!form.asking, "the question is hidden");
+        // The question shifted the widget ids for one frame: draw once more so Save is recorded.
+        step(&ctx, &mut form, &defaults, None, &[]);
+        let saved = step(
+            &ctx,
+            &mut form,
+            &defaults,
+            Some("Save"),
+            &[egui::Key::Enter],
+        );
+        assert!(
+            matches!(saved, Some(FormOutcome::Save(_))),
+            "saving stays possible"
+        );
+    }
+
+    #[test]
+    fn enter_does_not_save_while_asking() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = ConnectionForm::new_with_defaults(&defaults);
+        step(&ctx, &mut form, &defaults, None, &[]);
+        form.draft.host = "10.0.0.2".to_owned();
+        step(&ctx, &mut form, &defaults, None, &[egui::Key::Escape]);
+        let outcome = step(&ctx, &mut form, &defaults, None, &[egui::Key::Enter]);
+        assert_eq!(
+            outcome, None,
+            "Enter must not save while the question shows"
+        );
+        assert!(form.open);
+        assert!(!form.asking, "Enter is the default answer: keep editing");
+    }
+
+    #[test]
+    fn first_frame_normalisation_is_not_a_change() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut conn = Connection::new("10.0.0.1");
+        // Equal to the default port: the first frame stores it as inherited.
+        conn.settings.port = Some(3389);
+        let mut form = ConnectionForm::edit(&conn);
+        step(&ctx, &mut form, &defaults, None, &[]);
+        assert_eq!(
+            form.draft.settings.port, None,
+            "the first frame normalised the port"
+        );
+        let outcome = step(&ctx, &mut form, &defaults, None, &[egui::Key::Escape]);
+        assert_eq!(
+            outcome,
+            Some(FormOutcome::Cancel),
+            "opening and closing never asks"
+        );
+    }
+
+    #[test]
+    fn close_step_covers_every_case() {
+        assert_eq!(close_step(false, false), CloseStep::Close);
+        assert_eq!(close_step(false, true), CloseStep::Close);
+        assert_eq!(close_step(true, false), CloseStep::Ask);
+        assert_eq!(close_step(true, true), CloseStep::KeepEditing);
+    }
+
+    /// One frame with raw events (for Tab, Shift+Tab and pointer clicks).
+    fn frame(
+        ctx: &egui::Context,
+        form: &mut ConnectionForm,
+        defaults: &ResolvedSettings,
+        events: Vec<egui::Event>,
+    ) -> Option<FormOutcome> {
+        let mut outcome = None;
+        draw(ctx, events, |c| outcome = form.show(c, defaults));
+        outcome
+    }
+
+    /// A click at `pos`: the press in one frame, the release in the next.
+    fn click_at(
+        ctx: &egui::Context,
+        form: &mut ConnectionForm,
+        defaults: &ResolvedSettings,
+        pos: egui::Pos2,
+    ) -> Option<FormOutcome> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // Hover first, as a real pointer does: the widgets under it are known from the last frame.
+        frame(ctx, form, defaults, vec![egui::Event::PointerMoved(pos)]);
+        frame(ctx, form, defaults, vec![button(true)]);
+        frame(ctx, form, defaults, vec![button(false)])
+    }
+
+    /// An edit form with the Advanced section open, after one frame that drew it.
+    fn advanced_form(ctx: &egui::Context) -> ConnectionForm {
+        let defaults = defaults();
+        let conn = Connection::new("10.0.0.1");
+        let mut form = ConnectionForm::edit(&conn);
+        step(ctx, &mut form, &defaults, None, &[]);
+        step(
+            ctx,
+            &mut form,
+            &defaults,
+            Some("Advanced"),
+            &[egui::Key::Space],
+        );
+        step(ctx, &mut form, &defaults, None, &[]);
+        form
+    }
+
+    #[test]
+    fn focused_button_takes_its_own_enter_while_asking() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = ConnectionForm::new_with_defaults(&defaults);
+        step(&ctx, &mut form, &defaults, None, &[]);
+        form.draft.host = "10.0.0.2".to_owned();
+        step(&ctx, &mut form, &defaults, None, &[egui::Key::Escape]);
+        // The question and its buttons are drawn from the next frame on, so Cancel is recorded
+        // with the question in place.
+        step(&ctx, &mut form, &defaults, None, &[]);
+        // Focus and Enter in one frame, as the other focus tests do: focus set in an earlier
+        // frame is not kept across the frame in this harness.
+        let outcome = step(
+            &ctx,
+            &mut form,
+            &defaults,
+            Some("Cancel"),
+            &[egui::Key::Enter],
+        );
+        assert_eq!(
+            outcome,
+            Some(FormOutcome::Cancel),
+            "a focused button takes its own Enter"
+        );
+        assert!(!form.open);
+    }
+
+    #[test]
+    fn drop_down_esc_closes_only_the_drop_down() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = advanced_form(&ctx);
+        step(
+            &ctx,
+            &mut form,
+            &defaults,
+            Some("Keyboard layout"),
+            &[egui::Key::Space],
+        );
+        assert!(egui::Popup::is_any_open(&ctx), "the drop-down opened");
+        form.draft.host = "10.0.0.2".to_owned();
+        let outcome = step(&ctx, &mut form, &defaults, None, &[egui::Key::Escape]);
+        assert_eq!(outcome, None);
+        assert!(form.open, "the form stays open");
+        assert!(
+            !form.asking,
+            "Esc closed the drop-down, the question does not show"
+        );
+        assert!(!egui::Popup::is_any_open(&ctx), "the drop-down is closed");
+        step(&ctx, &mut form, &defaults, None, &[egui::Key::Escape]);
+        assert!(form.asking, "a further Esc asks as usual");
+    }
+
+    #[test]
+    fn drop_down_outside_click_closes_only_the_drop_down() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = advanced_form(&ctx);
+        step(
+            &ctx,
+            &mut form,
+            &defaults,
+            Some("Keyboard layout"),
+            &[egui::Key::Space],
+        );
+        assert!(egui::Popup::is_any_open(&ctx), "the drop-down opened");
+        form.draft.host = "10.0.0.2".to_owned();
+        let outcome = click_at(&ctx, &mut form, &defaults, egui::pos2(5.0, 5.0));
+        assert_eq!(outcome, None);
+        assert!(
+            !egui::Popup::is_any_open(&ctx),
+            "the click closed the drop-down"
+        );
+        assert!(form.open);
+        assert!(!form.asking, "the outside click closed the drop-down only");
+    }
+
+    #[test]
+    fn outside_click_asks_first() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let defaults = defaults();
+        let mut form = ConnectionForm::new_with_defaults(&defaults);
+        step(&ctx, &mut form, &defaults, None, &[]);
+        form.draft.host = "10.0.0.2".to_owned();
+        let outcome = click_at(&ctx, &mut form, &defaults, egui::pos2(5.0, 5.0));
+        assert_eq!(outcome, None);
+        assert!(form.asking, "an outside click asks like Esc");
     }
 }

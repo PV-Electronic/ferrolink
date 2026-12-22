@@ -171,6 +171,18 @@ pub struct StateFile {
     pub favorites_order: Vec<ConnectionId>,
     /// Lowercase host names for which credentials are never saved.
     pub never_save_hosts: Vec<String>,
+    /// How the user left the session's action panel.
+    pub session_panel: PanelState,
+}
+
+/// Position and visibility of the session's action panel. Kept in `state.toml`.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PanelState {
+    /// True when the user hid the panel.
+    pub hidden: bool,
+    /// Top centre of the panel: x as a fraction (0 to 1) of the window width, y in points.
+    pub pos: Option<(f32, f32)>,
 }
 
 /// Errors of the store.
@@ -579,6 +591,14 @@ impl Store {
         })
     }
 
+    /// Remembers how the session's action panel was left.
+    pub fn set_session_panel(&mut self, panel: PanelState) -> Result<(), StoreError> {
+        self.mutate_state(|st| {
+            st.session_panel = panel;
+            Ok(())
+        })
+    }
+
     /// Sets or clears the certificate pin of a connection.
     pub fn set_cert_pin(
         &mut self,
@@ -724,6 +744,77 @@ mod tests {
             vec!["alpha.example".to_owned()]
         );
         assert_eq!(again.settings().theme, crate::store::Theme::Dark);
+    }
+
+    #[test]
+    fn session_panel_survives_reopen() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = paths_in(dir.path());
+        let mut store = Store::open(paths.clone()).expect("open");
+        let id = Uuid::new_v4();
+        store.record_recent(recent(id)).expect("recent");
+        store
+            .add_never_save_host("Alpha.Example")
+            .expect("never save");
+        let panel = PanelState {
+            hidden: true,
+            pos: Some((0.25, 40.5)),
+        };
+        store.set_session_panel(panel).expect("panel");
+        drop(store);
+
+        let again = Store::open(paths).expect("reopen");
+        assert_eq!(again.state().session_panel, panel);
+        assert_eq!(again.state().recents.len(), 1);
+        assert_eq!(
+            again.state().never_save_hosts,
+            vec!["alpha.example".to_owned()]
+        );
+    }
+
+    #[test]
+    fn old_state_file_without_a_panel_loads() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = paths_in(dir.path());
+        fs::create_dir_all(&paths.dir).expect("dir");
+        fs::write(
+            &paths.state,
+            "never_save_hosts = [\"alpha.example\"]\n\n[[recents]]\nhost = \"alpha.example\"\nport = 3389\nat = \"2026-01-02T03:04:05Z\"\nresult = \"connected\"\n",
+        )
+        .expect("write");
+        let store = Store::open(paths).expect("open old file");
+        assert_eq!(store.state().session_panel, PanelState::default());
+        assert!(!store.state().session_panel.hidden);
+        assert_eq!(store.state().recents.len(), 1);
+        assert_eq!(
+            store.state().never_save_hosts,
+            vec!["alpha.example".to_owned()]
+        );
+    }
+
+    #[test]
+    fn keyboard_layout_survives_reopen() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = paths_in(dir.path());
+        let mut store = Store::open(paths.clone()).expect("open");
+        let mut c = conn("Alpha", "alpha.example");
+        c.settings.keyboard_layout = Some(0x0807);
+        let id = c.id;
+        store.upsert_connection(c).expect("upsert");
+        store
+            .set_default_overrides(ConnectionSettings {
+                keyboard_layout: Some(0x040C),
+                ..ConnectionSettings::default()
+            })
+            .expect("defaults");
+        drop(store);
+
+        let again = Store::open(paths).expect("reopen");
+        assert_eq!(
+            again.get(id).and_then(|c| c.settings.keyboard_layout),
+            Some(0x0807)
+        );
+        assert_eq!(again.defaults().keyboard_layout, Some(0x040C));
     }
 
     #[test]

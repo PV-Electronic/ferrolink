@@ -8,6 +8,11 @@ To connect anyway, edit the connection and tick **Allow old, insecure RDP securi
 default. A connection with the switch saved connects without asking; otherwise FerroLink warns on
 every attempt.
 
+In quick connect, the same tick is shown under the field while the host is not a saved connection.
+Ticking it and connecting saves the host as a connection with the switch on. The tick clears itself
+after each connect, when you empty the field, and when you press **Esc**. It stays on when the host
+name is not valid, so you can correct the name.
+
 ## Fix the server (recommended)
 
 Keep console or other access to the server in case Remote Desktop stops working.

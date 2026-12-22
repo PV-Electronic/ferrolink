@@ -2,6 +2,7 @@
 
 use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{CentralPanel, Context, ScrollArea, Ui};
@@ -12,6 +13,7 @@ use super::actions::Action;
 use super::lists;
 use super::lists::OpenStates;
 use super::quick::{self, QuickState};
+use super::secrets::SecretJobs;
 use super::spawn::SessionProcess;
 use super::spawn::{config_override, LaunchTarget};
 use super::status_bar::{self, StatusInfo};
@@ -22,7 +24,7 @@ use crate::os_integration;
 use crate::resolve::HostCheck;
 use crate::theme;
 use crate::widgets::{section_header, ToastAction, ToastId, ToastQueue};
-use ferrolink_secrets::Credentials;
+use ferrolink_secrets::{Credentials, SecretStore};
 
 /// How often the connection files are checked for changes made by another process.
 const POLL_INTERVAL: Duration = Duration::from_secs(2);
@@ -53,11 +55,18 @@ pub struct Launcher {
     pub(super) ctx: Context,
     /// Credentials that worked, kept in memory for this run of the application.
     pub(super) credentials: HashMap<ConnectionId, Credentials>,
+    /// Deletes saved passwords on background threads.
+    pub(super) secret_jobs: SecretJobs,
 }
 
 impl Launcher {
     /// A launcher over `store`; applies the store's theme to `ctx`.
-    pub(super) fn new(ctx: &Context, store: Store, exe: PathBuf) -> Self {
+    pub(super) fn new(
+        ctx: &Context,
+        store: Store,
+        exe: PathBuf,
+        secrets: Arc<dyn SecretStore>,
+    ) -> Self {
         let applied_theme = store.settings().theme;
         theme::apply(ctx, applied_theme);
         let default_dir = StorePaths::beside_executable().ok().map(|paths| paths.dir);
@@ -83,6 +92,7 @@ impl Launcher {
             sessions: HashMap::new(),
             ctx: ctx.clone(),
             credentials: HashMap::new(),
+            secret_jobs: SecretJobs::new(secrets, ctx.clone()),
         }
     }
 
@@ -117,6 +127,8 @@ impl Launcher {
                 lists::favorites(ui, &self.store, &open, self.selected, actions);
                 section_header(ui, "Recent");
                 lists::recents(ui, &self.store, &open, actions);
+                section_header(ui, "All connections");
+                lists::all_connections(ui, &self.store, &open, self.selected, actions);
             });
     }
 
@@ -208,6 +220,8 @@ impl eframe::App for Launcher {
     fn logic(&mut self, ctx: &Context, _frame: &mut eframe::Frame) {
         self.poll_store(ctx);
         self.poll_checks();
+        self.sweep_undo();
+        self.report_secret_jobs();
         for process in self.sessions.values() {
             if let Some((id, creds)) = process.take_credentials() {
                 self.credentials.insert(id, creds);
@@ -230,6 +244,10 @@ impl eframe::App for Launcher {
             self.apply(ctx, action);
         }
         ctx.request_repaint_after(POLL_INTERVAL);
+    }
+
+    fn on_exit(&mut self) {
+        self.shut_down();
     }
 
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {

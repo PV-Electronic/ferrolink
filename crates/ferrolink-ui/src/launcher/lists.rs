@@ -1,4 +1,4 @@
-//! The Favorites and Recent sections, and the footer row of the launcher.
+//! The Favorites, Recent and All connections sections, and the footer row of the launcher.
 
 use std::collections::HashMap;
 
@@ -35,6 +35,51 @@ fn state_dot(ui: &mut Ui, open: &OpenStates, host: &str, port: u16, last_failed:
 
 /// Most recent connections listed.
 const RECENT_ROWS: usize = 10;
+
+/// What a menu entry does with a saved connection.
+type MenuAction = fn(&Connection) -> Action;
+
+/// Direct entries before the More submenu, in order. The menu is drawn from these tables.
+const MENU_BEFORE_MORE: [(&str, MenuAction); 3] = [
+    (MENU_CONNECT, |conn| Action::Connect {
+        target: LaunchTarget::Saved(conn.id),
+        admin: false,
+    }),
+    (MENU_CONNECT_ADMIN, |conn| Action::Connect {
+        target: LaunchTarget::Saved(conn.id),
+        admin: true,
+    }),
+    (MENU_EDIT, |conn| Action::Edit(conn.id)),
+];
+
+/// Entries of the More submenu (2 to 6).
+const MENU_MORE_ITEMS: [(&str, MenuAction); 3] = [
+    (MENU_DUPLICATE, |conn| Action::Duplicate(conn.id)),
+    (MENU_COPY_HOSTNAME, |conn| {
+        Action::CopyHost(conn.host.clone())
+    }),
+    (MENU_FORGET_PASSWORD, |conn| Action::ForgetPassword(conn.id)),
+];
+
+/// Direct entries after the More submenu, below a separator.
+const MENU_AFTER_MORE: [(&str, MenuAction); 1] = [(MENU_DELETE, |conn| Action::Delete(conn.id))];
+
+/// Menu text: connect to the saved connection.
+pub const MENU_CONNECT: &str = "Connect";
+/// Menu text: connect with administrator rights.
+pub const MENU_CONNECT_ADMIN: &str = "Connect as Admin";
+/// Menu text: edit the connection; opens the form, so it carries the ellipsis.
+pub const MENU_EDIT: &str = "Edit\u{2026}";
+/// Menu text: the submenu with the less used commands.
+pub const MENU_MORE: &str = "More";
+/// Menu text: save a copy of the connection.
+pub const MENU_DUPLICATE: &str = "Duplicate";
+/// Menu text: copy the host name to the clipboard.
+pub const MENU_COPY_HOSTNAME: &str = "Copy Hostname";
+/// Menu text: delete the saved password of this connection.
+pub const MENU_FORGET_PASSWORD: &str = "Forget Saved Password";
+/// Menu text: remove the connection (Undo is offered).
+pub const MENU_DELETE: &str = "Delete";
 
 /// One row of the Recent section.
 #[derive(Debug, Clone, PartialEq)]
@@ -132,6 +177,38 @@ pub fn favorites(
     }
 }
 
+/// Every saved connection, favorites included, by name without regard to case; ties by host.
+pub fn all_rows(store: &Store) -> Vec<&Connection> {
+    sorted_by_name(store.connections().iter().collect())
+}
+
+/// Sorts connections by name, then host, ignoring case.
+fn sorted_by_name(mut rows: Vec<&Connection>) -> Vec<&Connection> {
+    rows.sort_by_cached_key(|conn| (conn.name.to_lowercase(), conn.host.to_lowercase()));
+    rows
+}
+
+/// Draws every saved connection. Rows get their own id salt, so they do not clash with the
+/// same connection in Favorites or Recent. A click connects.
+pub fn all_connections(
+    ui: &mut Ui,
+    store: &Store,
+    open: &OpenStates,
+    selected: Option<ConnectionId>,
+    actions: &mut Vec<Action>,
+) {
+    let rows = all_rows(store);
+    if rows.is_empty() {
+        muted_label(ui, "Add a connection to see it here.");
+        return;
+    }
+    for conn in rows {
+        ui.push_id(("all-connections", conn.id), |ui| {
+            saved_row(ui, conn, open, selected == Some(conn.id), actions);
+        });
+    }
+}
+
 /// Draws the recent connections, newest first. A click connects.
 pub fn recents(ui: &mut Ui, store: &Store, open: &OpenStates, actions: &mut Vec<Action>) {
     let rows = recent_rows(store);
@@ -177,7 +254,7 @@ pub fn recents(ui: &mut Ui, store: &Store, open: &OpenStates, actions: &mut Vec<
                     },
                 });
             }
-            if icon_button(ui, "\u{270f}", "Edit").clicked() {
+            if icon_button(ui, "\u{270f}", MENU_EDIT).clicked() {
                 actions.push(match row.saved {
                     Some((id, _)) => Action::Edit(id),
                     None => Action::EditHost {
@@ -213,7 +290,7 @@ fn saved_row(
         }
         let row = ui.selectable_label(selected, &conn.name);
         muted_label(ui, &conn.host);
-        if icon_button(ui, "\u{270f}", "Edit").clicked() {
+        if icon_button(ui, "\u{270f}", MENU_EDIT).clicked() {
             actions.push(Action::Edit(conn.id));
         }
         if row.clicked() {
@@ -229,39 +306,36 @@ fn saved_row(
     });
 }
 
-/// The right-click menu of a saved connection.
+/// One button of a menu; closes the menu and returns true when it was clicked.
+fn menu_item(ui: &mut Ui, label: &str) -> bool {
+    let clicked = ui.button(label).clicked();
+    if clicked {
+        ui.close();
+    }
+    clicked
+}
+
+/// The right-click menu of a saved connection, drawn from the menu tables.
 fn context_menu(ui: &mut Ui, conn: &Connection, actions: &mut Vec<Action>) {
-    let item = |ui: &mut Ui, label: &str| {
-        let clicked = ui.button(label).clicked();
-        if clicked {
-            ui.close();
-        }
-        clicked
-    };
-    if item(ui, "Connect") {
-        actions.push(Action::Connect {
-            target: LaunchTarget::Saved(conn.id),
-            admin: false,
-        });
-    }
-    if item(ui, "Connect as admin") {
-        actions.push(Action::Connect {
-            target: LaunchTarget::Saved(conn.id),
-            admin: true,
-        });
-    }
-    if item(ui, "Edit") {
-        actions.push(Action::Edit(conn.id));
-    }
-    if item(ui, "Duplicate") {
-        actions.push(Action::Duplicate(conn.id));
-    }
-    if item(ui, "Copy hostname") {
-        actions.push(Action::CopyHost(conn.host.clone()));
-    }
+    menu_entries(ui, conn, &MENU_BEFORE_MORE, actions);
+    ui.menu_button(MENU_MORE, |ui| {
+        menu_entries(ui, conn, &MENU_MORE_ITEMS, actions)
+    });
     ui.separator();
-    if item(ui, "Delete") {
-        actions.push(Action::Delete(conn.id));
+    menu_entries(ui, conn, &MENU_AFTER_MORE, actions);
+}
+
+/// Draws one table of menu entries; a clicked entry pushes its action.
+fn menu_entries(
+    ui: &mut Ui,
+    conn: &Connection,
+    entries: &[(&str, MenuAction)],
+    actions: &mut Vec<Action>,
+) {
+    for (label, make) in entries {
+        if menu_item(ui, label) {
+            actions.push(make(conn));
+        }
     }
 }
 
@@ -292,6 +366,72 @@ mod tests {
             .map(|c| c.name.as_str())
             .collect();
         assert_eq!(names, ["bravo", "charlie", "alpha"]);
+    }
+
+    #[test]
+    fn all_connections_sorted_by_name() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut store = Store::open(StorePaths::in_dir(dir.path())).expect("open temp store");
+        // (name, host, favorite): favorites are listed too.
+        for (name, host, favorite) in [
+            ("charlie", "c.example", false),
+            ("Bravo", "b.example", true),
+            ("alpha", "z.example", false),
+            ("alpha", "a.example", true),
+        ] {
+            let mut conn = Connection::new(host);
+            conn.name = name.to_owned();
+            conn.favorite = favorite;
+            store.upsert_connection(conn).expect("save temp connection");
+        }
+        let order: Vec<(&str, &str)> = all_rows(&store)
+            .iter()
+            .map(|c| (c.name.as_str(), c.host.as_str()))
+            .collect();
+        assert_eq!(
+            order,
+            [
+                ("alpha", "a.example"),
+                ("alpha", "z.example"),
+                ("Bravo", "b.example"),
+                ("charlie", "c.example"),
+            ]
+        );
+    }
+
+    #[test]
+    fn context_menu_follows_the_menu_rules() {
+        use std::collections::HashSet;
+        // Direct entries: the two tables before and after More, plus More itself.
+        let direct = MENU_BEFORE_MORE.len() + 1 + MENU_AFTER_MORE.len();
+        assert!(direct <= 6, "too many direct entries: {direct}");
+        assert!((2..=6).contains(&MENU_MORE_ITEMS.len()), "submenu size");
+        let commands: Vec<&str> = MENU_BEFORE_MORE
+            .iter()
+            .chain(MENU_MORE_ITEMS.iter())
+            .chain(MENU_AFTER_MORE.iter())
+            .map(|&(label, _)| label)
+            .collect();
+        let unique: HashSet<&str> = commands.iter().copied().collect();
+        assert_eq!(unique.len(), commands.len(), "a command is listed twice");
+        // Title Case: every word starts with a capital, except the small words inside.
+        let small = ["as", "from", "to", "of", "and", "or"];
+        for label in commands.iter().copied().chain([MENU_MORE]) {
+            let words: Vec<&str> = label.trim_end_matches('\u{2026}').split(' ').collect();
+            for (index, word) in words.iter().enumerate() {
+                let capital = word.chars().next().is_some_and(char::is_uppercase);
+                assert!(
+                    capital || (index > 0 && small.contains(word)),
+                    "not Title Case: {label}"
+                );
+            }
+            // The ellipsis only on entries that open a dialog: Edit.
+            assert_eq!(
+                label.ends_with('\u{2026}'),
+                label == MENU_EDIT,
+                "ellipsis on {label}"
+            );
+        }
     }
 
     #[test]

@@ -10,6 +10,23 @@ The bar in the session window says what went wrong; **Details** is the technical
 | The server ended the connection while encryption was being set up | The server probably supports only older encryption, which FerroLink does not offer. Ask your administrator to update it or give Remote Desktop an ECDSA certificate |
 | The server offers only Standard RDP Security | See [Servers with old security](server-without-tls.md) |
 | The server does not support the post-quantum key exchange | The connection requires it; change that setting or update the server |
+| Saved credentials were rejected | The saved password is no longer valid. Type the password again. To remove the old one, use **Forget Saved Password** in the launcher |
+| This server is already open | FerroLink keeps one window for each server. Use that window. On a Mac it is brought to the front |
+| Could not save the password. You will be asked again next time. | The password store did not keep the password. Check that it works, then connect again |
+| Could not remember your choice for this server. | The choice was not saved. Check that the config folder can be written, then try again |
+| Could not delete the saved password | The password store did not remove the password. Check it, then try again |
+| The keys give the wrong characters | Choose the layout of your keyboard under **Keyboard layout** (in the connection, under **Advanced**). Do not use **Follow system** |
+
+## The password is asked again
+
+FerroLink asks again when:
+
+- you chose **Not now** or **Never for this host** in the **Save credentials** question, so the
+  password was not kept;
+- you used **Forget Saved Password** for the connection;
+- **Prompt for credentials** is on for the connection or in **Settings**;
+- the session was started with `/public`, which saves nothing;
+- the password store did not keep the password (see the messages above).
 
 ## Log files
 

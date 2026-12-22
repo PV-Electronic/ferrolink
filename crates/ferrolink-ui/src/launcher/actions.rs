@@ -43,6 +43,8 @@ pub enum Action {
     CopyHost(String),
     /// Remove the connection; an Undo toast brings it back.
     Delete(ConnectionId),
+    /// Delete the saved password of this connection; its other secrets stay.
+    ForgetPassword(ConnectionId),
     /// Flip the favorite flag.
     ToggleFavorite(ConnectionId),
     /// Save a host from the recent list as a favorite connection.
@@ -81,14 +83,22 @@ impl Launcher {
                     self.check_host(ctx, &host);
                 }
                 self.launch(&target, admin);
+                self.quick.old_server = false;
             }
             Action::ConnectText {
                 text,
                 admin,
                 legacy,
             } => match parse_host(&text) {
-                Ok(host) if legacy => self.connect_old_server(&host, admin),
-                Ok(host) => self.launch(&LaunchTarget::Host(host), admin),
+                Ok(host) if legacy => {
+                    self.connect_old_server(&host, admin);
+                    self.quick.old_server = false;
+                }
+                Ok(host) => {
+                    self.launch(&LaunchTarget::Host(host), admin);
+                    self.quick.old_server = false;
+                }
+                // An invalid host handles nothing, so the Standard RDP Security tick stays.
                 Err(message) => {
                     self.toasts.push(message, None);
                 }
@@ -99,6 +109,7 @@ impl Launcher {
             Action::Duplicate(id) => self.duplicate(id),
             Action::CopyHost(host) => ctx.copy_text(host),
             Action::Delete(id) => self.delete(id),
+            Action::ForgetPassword(id) => self.forget_password(id),
             Action::ToggleFavorite(id) => self.toggle_favorite(id),
             // One dialog at a time: two dialogs share field ids, which egui rejects.
             Action::New | Action::Settings | Action::About if self.dialog_open() => {}
@@ -279,7 +290,9 @@ impl Launcher {
                     .push(format!("Deleted {}", conn.name), Some("Undo"));
                 self.undo.push((toast, conn));
                 if self.undo.len() > UNDO_LIMIT {
-                    self.undo.remove(0);
+                    // Pushed out of Undo: its passwords go now.
+                    let (_, oldest) = self.undo.remove(0);
+                    self.purge_secrets(oldest.id);
                 }
             }
             Err(err) => {
@@ -312,14 +325,372 @@ pub fn default_overrides(store: &Store) -> ConnectionSettings {
 
 #[cfg(test)]
 mod tests {
+    use super::super::secrets::{purge_keys, EXIT_WAIT};
     use super::*;
+    use egui::RawInput;
     use ferrolink_core::store::StorePaths;
+    use ferrolink_secrets::{Credentials, MemoryStore, SecretKey, SecretStore};
     use std::path::PathBuf;
+    use std::sync::Arc;
+
+    /// A launcher over a temp store, and the memory store it uses (kept for the test to read).
+    fn launcher_with_secrets(dir: &std::path::Path, ctx: &Context) -> (Launcher, Arc<MemoryStore>) {
+        let store = Store::open(StorePaths::in_dir(dir)).expect("open temp store");
+        let memory = Arc::new(MemoryStore::default());
+        let secrets: Arc<dyn SecretStore> = memory.clone();
+        // The program does not exist: starting a session fails with a toast, which is fine here.
+        let launcher = Launcher::new(ctx, store, PathBuf::from("/nonexistent/ferrolink"), secrets);
+        (launcher, memory)
+    }
 
     fn launcher(dir: &std::path::Path, ctx: &Context) -> Launcher {
+        launcher_with_secrets(dir, ctx).0
+    }
+
+    /// Test credentials; never a real password.
+    fn test_credentials() -> Credentials {
+        let password = secrecy::SecretString::from("test-only".to_owned());
+        Credentials::from_input("tester", None, password)
+    }
+
+    /// Saves a connection with a connection, gateway and SSH secret, and returns its id.
+    fn saved_with_secrets(
+        launcher: &mut Launcher,
+        memory: &MemoryStore,
+        name: &str,
+    ) -> ConnectionId {
+        let mut conn = Connection::new(&format!("{name}.example"));
+        conn.name = name.to_owned();
+        let id = conn.id;
+        launcher
+            .store
+            .upsert_connection(conn)
+            .expect("save temp connection");
+        for key in purge_keys(id) {
+            memory
+                .set(&key, &test_credentials())
+                .expect("store test secret");
+        }
+        id
+    }
+
+    fn has_secret(memory: &MemoryStore, key: &SecretKey) -> bool {
+        memory.get(key).expect("read test secret").is_some()
+    }
+
+    /// Runs one frame at `time` seconds, so that the toasts age as they would in the window.
+    fn frame_at(ctx: &Context, launcher: &mut Launcher, time: f64) {
+        let input = RawInput {
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            let _ = launcher.toasts.show(ui.ctx());
+        });
+        output.textures_delta.clear();
+    }
+
+    #[test]
+    fn delete_purges_secrets_after_undo_expires() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, memory) = launcher_with_secrets(dir.path(), &ctx);
+        let id = saved_with_secrets(&mut launcher, &memory, "srv01");
+        frame_at(&ctx, &mut launcher, 0.0);
+        launcher.apply(&ctx, Action::Delete(id));
+        frame_at(&ctx, &mut launcher, 1.0);
+        launcher.sweep_undo();
+        launcher.secret_jobs.wait(EXIT_WAIT);
+        assert!(
+            has_secret(&memory, &SecretKey::Connection(id)),
+            "purged while Undo was still open"
+        );
+        // Six seconds of visible time later the toast is gone.
+        frame_at(&ctx, &mut launcher, 7.5);
+        launcher.sweep_undo();
+        launcher.secret_jobs.wait(EXIT_WAIT);
+        for key in purge_keys(id) {
+            assert!(
+                !has_secret(&memory, &key),
+                "{key:?} stayed after Undo ended"
+            );
+        }
+    }
+
+    #[test]
+    fn undo_keeps_secrets() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, memory) = launcher_with_secrets(dir.path(), &ctx);
+        let id = saved_with_secrets(&mut launcher, &memory, "srv01");
+        frame_at(&ctx, &mut launcher, 0.0);
+        launcher.apply(&ctx, Action::Delete(id));
+        let toast = launcher.undo[0].0;
+        launcher.undo_delete(toast);
+        assert!(
+            launcher.store.get(id).is_some(),
+            "Undo did not restore the connection"
+        );
+        frame_at(&ctx, &mut launcher, 1.0);
+        frame_at(&ctx, &mut launcher, 7.5);
+        launcher.sweep_undo();
+        launcher.secret_jobs.wait(EXIT_WAIT);
+        for key in purge_keys(id) {
+            assert!(has_secret(&memory, &key), "{key:?} was lost by Undo");
+        }
+    }
+
+    #[test]
+    fn purge_checks_the_files_before_deleting() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, memory) = launcher_with_secrets(dir.path(), &ctx);
+        let id = saved_with_secrets(&mut launcher, &memory, "srv01");
+        frame_at(&ctx, &mut launcher, 0.0);
+        launcher.apply(&ctx, Action::Delete(id));
+        // Another process saves the connection again. The launcher's copy is now out of date.
+        let mut other = Store::open(StorePaths::in_dir(dir.path())).expect("open second store");
+        let mut again = Connection::new("srv01.example");
+        again.id = id;
+        again.name = "srv01 again".to_owned();
+        other.upsert_connection(again).expect("save again");
+        frame_at(&ctx, &mut launcher, 1.0);
+        frame_at(&ctx, &mut launcher, 7.5);
+        launcher.sweep_undo();
+        launcher.secret_jobs.wait(EXIT_WAIT);
+        assert!(
+            launcher.store.get(id).is_some(),
+            "the reload did not see the new save"
+        );
+        for key in purge_keys(id) {
+            assert!(
+                has_secret(&memory, &key),
+                "{key:?} was purged for a saved connection"
+            );
+        }
+    }
+
+    #[test]
+    fn undo_limit_purges_the_oldest() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, memory) = launcher_with_secrets(dir.path(), &ctx);
+        let ids: Vec<ConnectionId> = (0..=UNDO_LIMIT)
+            .map(|n| saved_with_secrets(&mut launcher, &memory, &format!("srv{n:02}")))
+            .collect();
+        for id in &ids {
+            launcher.apply(&ctx, Action::Delete(*id));
+        }
+        launcher.secret_jobs.wait(EXIT_WAIT);
+        for key in purge_keys(ids[0]) {
+            assert!(
+                !has_secret(&memory, &key),
+                "the pushed-out entry kept {key:?}"
+            );
+        }
+        for id in &ids[1..] {
+            assert!(
+                has_secret(&memory, &SecretKey::Connection(*id)),
+                "a newer entry was purged"
+            );
+        }
+    }
+
+    #[test]
+    fn exit_purges_pending_secrets() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, memory) = launcher_with_secrets(dir.path(), &ctx);
+        let id = saved_with_secrets(&mut launcher, &memory, "srv01");
+        launcher.apply(&ctx, Action::Delete(id));
+        launcher.shut_down();
+        for key in purge_keys(id) {
+            assert!(!has_secret(&memory, &key), "{key:?} stayed after exit");
+        }
+    }
+
+    #[test]
+    fn delete_never_purges_profile_secrets() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, memory) = launcher_with_secrets(dir.path(), &ctx);
+        let profile = Uuid::new_v4();
+        memory
+            .set(&SecretKey::Profile(profile), &test_credentials())
+            .expect("store test secret");
+        let id = saved_with_secrets(&mut launcher, &memory, "srv01");
+        launcher.apply(&ctx, Action::Delete(id));
+        launcher.shut_down();
+        assert!(
+            has_secret(&memory, &SecretKey::Profile(profile)),
+            "a profile secret was purged"
+        );
+    }
+
+    #[test]
+    fn forget_password_removes_only_the_connection_secret() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, memory) = launcher_with_secrets(dir.path(), &ctx);
+        let id = saved_with_secrets(&mut launcher, &memory, "srv01");
+        let profile = Uuid::new_v4();
+        memory
+            .set(&SecretKey::Profile(profile), &test_credentials())
+            .expect("store test secret");
+        launcher.credentials.insert(id, test_credentials());
+        launcher.apply(&ctx, Action::ForgetPassword(id));
+        launcher.secret_jobs.wait(EXIT_WAIT);
+        assert!(
+            !has_secret(&memory, &SecretKey::Connection(id)),
+            "the password stayed"
+        );
+        assert!(
+            has_secret(&memory, &SecretKey::Gateway(id)),
+            "a gateway secret was removed"
+        );
+        assert!(
+            has_secret(&memory, &SecretKey::Ssh(id)),
+            "an SSH secret was removed"
+        );
+        assert!(
+            has_secret(&memory, &SecretKey::Profile(profile)),
+            "a profile secret was removed"
+        );
+        assert!(
+            !launcher.credentials.contains_key(&id),
+            "the copy in memory stayed"
+        );
+        assert!(
+            launcher.store.get(id).is_some(),
+            "the connection itself was removed"
+        );
+    }
+
+    /// A launcher whose session program is a shell script that runs until it is stopped.
+    #[cfg(unix)]
+    fn launcher_with_fake_session(dir: &std::path::Path, ctx: &Context) -> Launcher {
         let store = Store::open(StorePaths::in_dir(dir)).expect("open temp store");
-        // The program does not exist: starting a session fails with a toast, which is fine here.
-        Launcher::new(ctx, store, PathBuf::from("/nonexistent/ferrolink"))
+        let program = dir.join("fake-session.sh");
+        std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").expect("write the script");
+        std::fs::set_permissions(
+            &program,
+            std::os::unix::fs::PermissionsExt::from_mode(0o755),
+        )
+        .expect("make it executable");
+        let secrets: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
+        Launcher::new(ctx, store, program, secrets)
+    }
+
+    /// Stops the session processes a test started, and only those.
+    #[cfg(unix)]
+    fn stop_sessions(launcher: &Launcher) {
+        for process in launcher.sessions.values() {
+            let _ = std::process::Command::new("kill")
+                .arg(process.pid.to_string())
+                .status();
+        }
+    }
+
+    #[test]
+    fn insecure_tick_clears_after_connect() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        // The program does not exist, so no session starts; the tick is used up all the same.
+        let mut launcher = launcher(dir.path(), &ctx);
+        launcher.quick.old_server = true;
+        launcher.apply(
+            &ctx,
+            Action::ConnectText {
+                text: "old-srv.example".to_owned(),
+                admin: false,
+                legacy: true,
+            },
+        );
+        let saved = launcher.store.connections();
+        assert_eq!(
+            saved[0].settings.legacy_security,
+            Some(true),
+            "the tick was not applied"
+        );
+        assert!(
+            !launcher.quick.old_server,
+            "the tick stayed for the next server"
+        );
+    }
+
+    #[test]
+    fn insecure_tick_clears_after_saved_connect() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        let conn = Connection::new("saved.example");
+        let id = conn.id;
+        launcher
+            .store
+            .upsert_connection(conn)
+            .expect("save temp connection");
+        launcher.quick.old_server = true;
+        launcher.apply(
+            &ctx,
+            Action::Connect {
+                target: LaunchTarget::Saved(id),
+                admin: false,
+            },
+        );
+        assert!(
+            !launcher.quick.old_server,
+            "the tick stayed after a saved connect"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn insecure_tick_clears_when_the_server_is_already_open() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher_with_fake_session(dir.path(), &ctx);
+        let host = |text: &str| Action::ConnectText {
+            text: text.to_owned(),
+            admin: false,
+            legacy: false,
+        };
+        launcher.apply(&ctx, host("open-srv.example"));
+        assert_eq!(
+            launcher.sessions.len(),
+            1,
+            "the first connect did not start"
+        );
+        launcher.quick.old_server = true;
+        launcher.apply(&ctx, host("open-srv.example"));
+        assert!(
+            !launcher.quick.old_server,
+            "the tick stayed after an already open server"
+        );
+        stop_sessions(&launcher);
+    }
+
+    #[test]
+    fn insecure_tick_kept_on_invalid_host() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        launcher.quick.old_server = true;
+        launcher.apply(
+            &ctx,
+            Action::ConnectText {
+                text: "not a host".to_owned(),
+                admin: false,
+                legacy: true,
+            },
+        );
+        assert!(
+            launcher.quick.old_server,
+            "an invalid host cleared the tick"
+        );
+        assert!(
+            launcher.store.connections().is_empty(),
+            "an invalid host was saved"
+        );
     }
 
     #[test]
@@ -421,17 +792,9 @@ mod tests {
     fn a_server_gets_only_one_session_process() {
         let dir = tempfile::tempdir().expect("temp dir");
         let ctx = Context::default();
-        let store = Store::open(StorePaths::in_dir(dir.path())).expect("open temp store");
         // A script that ignores its arguments and runs until it is stopped. (GNU `yes` exits at
         // once on an option it does not know, which made the test fail on Linux.)
-        let program = dir.path().join("fake-session.sh");
-        std::fs::write(&program, "#!/bin/sh\nexec sleep 60\n").expect("write the script");
-        std::fs::set_permissions(
-            &program,
-            std::os::unix::fs::PermissionsExt::from_mode(0o755),
-        )
-        .expect("make it executable");
-        let mut launcher = Launcher::new(&ctx, store, program);
+        let mut launcher = launcher_with_fake_session(dir.path(), &ctx);
         let target = |host: &str| {
             LaunchTarget::Host(crate::dialogs::connection_form::HostInput {
                 host: host.to_owned(),

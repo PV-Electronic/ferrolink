@@ -9,6 +9,7 @@ use std::time::Duration;
 use egui::{
     Align2, Area, Context, CornerRadius, Frame, Id, Margin, Order, Pos2, Rect, Response, Stroke, Ui,
 };
+use ferrolink_core::store::PanelState;
 use ferrolink_session::api::SecurityInfo;
 use ferrolink_transport::TlsInfo;
 
@@ -22,6 +23,13 @@ pub const HIDE_DELAY_SECS: f64 = 1.5;
 
 /// Distance of the panel from the top of the window until the user drags it (the owner's choice).
 const TOOLBAR_TOP: f32 = 50.0;
+/// Points of the panel that must stay inside the window, so that it can always be dragged back.
+const PANEL_REACH: f32 = 40.0;
+/// Hover text of the smart sizing button when it cannot change the picture.
+pub const SMART_UNAVAILABLE: &str =
+    "Not available: this server cannot change the screen size, or the connection uses a fixed size";
+/// Hover text of the zoom buttons when the server cannot change the screen size.
+pub const ZOOM_UNAVAILABLE: &str = "Not available: this server cannot change the screen size";
 
 /// What the toolbar shows. Built by the session controller for every frame.
 #[derive(Debug, Clone, PartialEq)]
@@ -38,6 +46,10 @@ pub struct ToolbarInfo {
     pub smart_sizing: bool,
     /// Display scale in percent, shown next to the zoom buttons.
     pub scale_percent: u16,
+    /// Whether smart sizing can change the picture (the server resizes and the size is not fixed).
+    pub smart_available: bool,
+    /// Whether the zoom buttons work (the server can change the screen size).
+    pub zoom_available: bool,
 }
 
 /// An action the user chose in the toolbar.
@@ -72,6 +84,11 @@ pub struct Toolbar {
     hide_at: Option<f64>,
     /// Where the toolbar was drawn last frame, to tell whether the pointer is over it.
     last_rect: Option<Rect>,
+    /// Where the panel is, as `PanelState::pos` (x fraction of the window, y in points).
+    /// Set from the stored state, then from the last frame the panel was drawn.
+    pos: Option<(f32, f32)>,
+    /// Set when the user toggled the panel or ended a drag; read by `take_save_request`.
+    save_requested: bool,
     /// Fixed ids, so egui remembers where the user dragged the panel.
     panel_id: Id,
     toggle_id: Id,
@@ -84,6 +101,8 @@ impl Default for Toolbar {
             panel_hidden: false,
             hide_at: None,
             last_rect: None,
+            pos: None,
+            save_requested: false,
             panel_id: Id::unique("ferrolink-session-toolbar"),
             toggle_id: Id::unique("ferrolink-session-panel-toggle"),
         }
@@ -110,10 +129,14 @@ impl Toolbar {
             return None;
         }
         let mut action = None;
-        let width = ctx.content_rect().width();
+        let rect = ctx.content_rect();
+        let (width, height) = (rect.width(), rect.height());
+        let start = self.pos.map_or(Pos2::new(width / 2.0, TOOLBAR_TOP), |pos| {
+            panel_pixels(pos, (width, height))
+        });
         let area = Area::new(self.panel_id)
             .pivot(Align2::CENTER_TOP)
-            .default_pos(Pos2::new(width / 2.0, TOOLBAR_TOP))
+            .default_pos(start)
             .movable(true)
             .order(Order::Foreground)
             .show(ctx, |ui| {
@@ -129,7 +152,36 @@ impl Toolbar {
                     });
             });
         self.last_rect = Some(area.response.rect);
+        self.pos = Some(fraction_of(area.response.rect.center_top(), width));
+        if area.response.drag_stopped() {
+            self.save_requested = true;
+        }
         action
+    }
+
+    /// Starts from the stored state: the hidden flag, and the position if it is usable.
+    pub fn restore(&mut self, state: PanelState) {
+        self.panel_hidden = state.hidden;
+        self.pos = sanitize_pos(state.pos);
+    }
+
+    /// The state to store: the hidden flag and the last known position.
+    pub fn panel_state(&self) -> PanelState {
+        PanelState {
+            hidden: self.panel_hidden,
+            pos: self.pos,
+        }
+    }
+
+    /// Shows or hides the action panel and asks for the new state to be saved.
+    pub fn toggle_panel(&mut self) {
+        self.panel_hidden = !self.panel_hidden;
+        self.save_requested = true;
+    }
+
+    /// Whether the user changed the panel since the last call (a toggle or the end of a drag).
+    pub fn take_save_request(&mut self) -> bool {
+        std::mem::take(&mut self.save_requested)
     }
 
     /// The small button in the top right corner that hides or shows the action panel.
@@ -148,7 +200,7 @@ impl Toolbar {
             })
             .inner;
         if clicked {
-            self.panel_hidden = !self.panel_hidden;
+            self.toggle_panel();
         }
     }
 
@@ -206,7 +258,9 @@ fn toolbar_row(ui: &mut Ui, info: &ToolbarInfo) -> Option<ToolbarAction> {
     } else {
         "Smart sizing: off"
     };
-    let response = ui.button(smart);
+    let response = ui
+        .add_enabled(info.smart_available, egui::Button::new(smart))
+        .on_disabled_hover_text(SMART_UNAVAILABLE);
     pick(&mut action, response, ToolbarAction::ToggleSmartSizing);
     let screen = if info.fullscreen {
         "Exit full screen"
@@ -215,14 +269,52 @@ fn toolbar_row(ui: &mut Ui, info: &ToolbarInfo) -> Option<ToolbarAction> {
     };
     let response = ui.button(screen);
     pick(&mut action, response, ToolbarAction::ToggleFullscreen);
-    let response = ui.button("Zoom out");
+    let zoom = |ui: &mut Ui, text: &str| {
+        ui.add_enabled(info.zoom_available, egui::Button::new(text))
+            .on_disabled_hover_text(ZOOM_UNAVAILABLE)
+    };
+    let response = zoom(ui, "Zoom out");
     pick(&mut action, response, ToolbarAction::ScaleDown);
     muted_label(ui, &format!("{} %", info.scale_percent));
-    let response = ui.button("Zoom in");
+    let response = zoom(ui, "Zoom in");
     pick(&mut action, response, ToolbarAction::ScaleUp);
     let response = ui.button("Disconnect");
     pick(&mut action, response, ToolbarAction::Disconnect);
     action
+}
+
+/// The usable part of a stored position: `None` when a coordinate is not finite, x clamped to
+/// the window width (0 to 1).
+pub fn sanitize_pos(pos: Option<(f32, f32)>) -> Option<(f32, f32)> {
+    let (x, y) = pos?;
+    if !x.is_finite() || !y.is_finite() {
+        return None;
+    }
+    Some((x.clamp(0.0, 1.0), y))
+}
+
+/// Keeps the top of the panel between the window's top edge and a point where the panel can
+/// still be grabbed, also in a window shorter than `PANEL_REACH`.
+pub fn clamp_panel_y(y: f32, window_height: f32) -> f32 {
+    y.clamp(0.0, (window_height - PANEL_REACH).max(0.0))
+}
+
+/// Where the top centre of the panel is drawn, for a stored position and the window size.
+pub fn panel_pixels(pos: (f32, f32), window: (f32, f32)) -> Pos2 {
+    Pos2::new(
+        pos.0.clamp(0.0, 1.0) * window.0,
+        clamp_panel_y(pos.1, window.1),
+    )
+}
+
+/// The stored form of a point: x as a fraction of the window width, y unchanged.
+fn fraction_of(pos: Pos2, window_width: f32) -> (f32, f32) {
+    let x = if window_width > 0.0 {
+        (pos.x / window_width).clamp(0.0, 1.0)
+    } else {
+        0.5
+    };
+    (x, pos.y)
 }
 
 /// The six dots that mark where to take hold of the panel. It does not take the pointer
@@ -378,6 +470,73 @@ mod tests {
 
         bar.update_visibility(15.0, false, false);
         assert!(bar.visible, "still hidden after leaving full screen");
+    }
+
+    #[test]
+    fn panel_state_round_trips_through_pixels() {
+        let window = (1000.0, 600.0);
+        let pixels = panel_pixels((0.25, 80.0), window);
+        assert_eq!(pixels, Pos2::new(250.0, 80.0));
+        assert_eq!(fraction_of(pixels, window.0), (0.25, 80.0));
+        let mut bar = Toolbar::default();
+        bar.restore(PanelState {
+            hidden: true,
+            pos: Some((0.25, 80.0)),
+        });
+        assert_eq!(
+            bar.panel_state(),
+            PanelState {
+                hidden: true,
+                pos: Some((0.25, 80.0)),
+            }
+        );
+    }
+
+    #[test]
+    fn panel_position_is_clamped() {
+        // x is a fraction of the width: anything outside 0 to 1 is pulled back.
+        assert_eq!(panel_pixels((1.7, 10.0), (1000.0, 600.0)).x, 1000.0);
+        assert_eq!(panel_pixels((-0.5, 10.0), (1000.0, 600.0)).x, 0.0);
+        // y stays on the window, and the grip stays reachable.
+        assert_eq!(panel_pixels((0.5, 900.0), (1000.0, 600.0)).y, 560.0);
+        assert_eq!(panel_pixels((0.5, -5.0), (1000.0, 600.0)).y, 0.0);
+        // A window shorter than the reach puts the panel at the top.
+        assert_eq!(panel_pixels((0.5, 300.0), (1000.0, 30.0)).y, 0.0);
+        assert_eq!(clamp_panel_y(12.0, 0.0), 0.0);
+    }
+
+    #[test]
+    fn bad_stored_position_is_ignored() {
+        assert_eq!(sanitize_pos(Some((f32::NAN, 10.0))), None);
+        assert_eq!(sanitize_pos(Some((0.5, f32::INFINITY))), None);
+        assert_eq!(sanitize_pos(Some((2.0, 10.0))), Some((1.0, 10.0)));
+        assert_eq!(sanitize_pos(None), None);
+        let mut bar = Toolbar::default();
+        bar.restore(PanelState {
+            hidden: true,
+            pos: Some((f32::NAN, 10.0)),
+        });
+        // The hidden flag is kept; the position falls back to the default.
+        assert_eq!(
+            bar.panel_state(),
+            PanelState {
+                hidden: true,
+                pos: None,
+            }
+        );
+    }
+
+    #[test]
+    fn toggling_the_panel_asks_for_a_save_once() {
+        let mut bar = Toolbar::default();
+        bar.restore(PanelState::default());
+        assert!(!bar.take_save_request(), "restoring is not a change");
+        bar.update_visibility(0.0, false, true);
+        assert!(!bar.take_save_request(), "auto-hide is not a change");
+        bar.toggle_panel();
+        assert!(bar.panel_hidden);
+        assert!(bar.take_save_request());
+        assert!(!bar.take_save_request(), "asked twice");
     }
 
     #[test]

@@ -127,6 +127,8 @@ pub struct ConnectionSettings {
     /// Allow Standard RDP Security (RC4) for servers that offer nothing else. `None` inherits;
     /// the default is off. Never set by an import or a `.rdp` file without the user's say.
     pub legacy_security: Option<bool>,
+    /// Windows keyboard layout id sent to the server; `None` inherits.
+    pub keyboard_layout: Option<u32>,
 }
 
 /// Fully resolved values used to start a session.
@@ -167,6 +169,8 @@ pub struct ResolvedSettings {
     /// Standard RDP Security (RC4) is allowed for this connection (still needs the user's
     /// confirmation per connect). Default false.
     pub legacy_security: bool,
+    /// Windows keyboard layout id sent to the server; `None` follows the system.
+    pub keyboard_layout: Option<u32>,
 }
 
 impl ResolvedSettings {
@@ -190,6 +194,7 @@ impl ResolvedSettings {
             ssh_port: 22,
             ssh_username: None,
             legacy_security: false,
+            keyboard_layout: None,
         }
     }
 }
@@ -364,6 +369,7 @@ pub fn resolve(
         ssh_port: first_some(c, |s| &s.ssh_port).unwrap_or(defaults.ssh_port),
         ssh_username: first_some(c, |s| &s.ssh_username).or_else(|| defaults.ssh_username.clone()),
         legacy_security: first_some(c, |s| &s.legacy_security).unwrap_or(defaults.legacy_security),
+        keyboard_layout: first_some(c, |s| &s.keyboard_layout).or(defaults.keyboard_layout),
     }
 }
 
@@ -531,6 +537,33 @@ mod tests {
         // an explicit off on the connection beats the profile
         conn.settings.legacy_security = Some(false);
         assert!(!resolve(&conn, &[], &[p], &defaults()).legacy_security);
+    }
+
+    #[test]
+    fn keyboard_layout_inherits_and_overrides() {
+        assert_eq!(
+            ResolvedSettings::microsoft_rdp_direct().keyboard_layout,
+            None
+        );
+        assert_eq!(ConnectionSettings::default().keyboard_layout, None);
+        let mut conn = Connection::new("host.example");
+        assert_eq!(resolve(&conn, &[], &[], &defaults()).keyboard_layout, None);
+        let mut d = defaults();
+        d.keyboard_layout = Some(0x0407);
+        assert_eq!(resolve(&conn, &[], &[], &d).keyboard_layout, Some(0x0407));
+        let p = profile(
+            "p",
+            ConnectionSettings {
+                keyboard_layout: Some(0x0807),
+                ..Default::default()
+            },
+        );
+        conn.profile = Some(p.id);
+        let via_profile = resolve(&conn, &[], std::slice::from_ref(&p), &d);
+        assert_eq!(via_profile.keyboard_layout, Some(0x0807));
+        // the connection's own choice beats the profile
+        conn.settings.keyboard_layout = Some(0x040C);
+        assert_eq!(resolve(&conn, &[], &[p], &d).keyboard_layout, Some(0x040C));
     }
 
     #[test]

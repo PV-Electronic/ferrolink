@@ -28,7 +28,7 @@ pub fn run(store: Store, rdp_path: PathBuf) -> anyhow::Result<()> {
     let store_dir = store.paths().dir.clone();
     let default_dir = StorePaths::beside_executable().ok().map(|paths| paths.dir);
     let app = EditApp {
-        form: ConnectionForm::edit(&imported.connection),
+        form: ConnectionForm::edit_rdp(&imported.connection),
         defaults: store.defaults(),
         theme: store.settings().theme,
         original,

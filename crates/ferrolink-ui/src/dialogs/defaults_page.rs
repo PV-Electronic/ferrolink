@@ -90,7 +90,7 @@ impl DefaultsPage {
             Grid::new("defaults-advanced")
                 .num_columns(3)
                 .spacing(spacing)
-                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit));
+                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit, true));
         });
         if ui.button("Reset to Microsoft RDP direct").clicked() {
             self.settings = ConnectionSettings::default();

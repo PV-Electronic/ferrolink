@@ -26,6 +26,8 @@ struct Demo {
     clipboard_on: bool,
     smart_sizing: bool,
     scale_percent: u16,
+    /// Whether the sample server can change the screen size (greys out smart sizing and zoom).
+    server_resizes: bool,
     legacy_security: bool,
     last_event: String,
     show_first_trust: bool,
@@ -62,6 +64,7 @@ impl Default for Demo {
             clipboard_on: true,
             smart_sizing: true,
             scale_percent: 100,
+            server_resizes: true,
             legacy_security: false,
             last_event: "nothing yet".to_owned(),
             show_first_trust: false,
@@ -112,6 +115,8 @@ impl Demo {
             fullscreen: self.fullscreen,
             smart_sizing: self.smart_sizing,
             scale_percent: self.scale_percent,
+            smart_available: self.server_resizes,
+            zoom_available: self.server_resizes,
         };
         if let Some(action) = self.toolbar.show(ctx, &info) {
             self.apply(action);
@@ -136,6 +141,10 @@ impl Demo {
             ui.selectable_value(&mut self.theme, Theme::Light, "Light");
             ui.selectable_value(&mut self.theme, Theme::Dark, "Dark");
             ui.checkbox(&mut self.legacy_security, "Legacy security (toolbar badge)");
+            ui.checkbox(
+                &mut self.server_resizes,
+                "Server can change the screen size",
+            );
         });
         ui.label(format!("Last toolbar action: {}", self.last_event));
         ui.horizontal(|ui| {

@@ -4,12 +4,32 @@ use egui::{Context, Key, KeyboardShortcut, Modifiers};
 
 use super::actions::Action;
 use super::app::Launcher;
+use crate::theme::Platform;
 
 const FOCUS_QUICK: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::K);
 const NEW: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::N);
 const EDIT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::E);
 const FAVORITE: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::D);
 const SETTINGS: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::Comma);
+
+/// Whether `key` deletes the selected connection on `platform`. Delete does everywhere. The
+/// key labelled "delete" on a Mac sends Backspace, so Backspace counts there too.
+pub fn deletes_selection(key: Key, platform: Platform) -> bool {
+    match key {
+        Key::Delete => true,
+        Key::Backspace => platform == Platform::MacOs,
+        _ => false,
+    }
+}
+
+/// Whether a key that deletes the selection was pressed this frame.
+fn delete_pressed(ctx: &Context, platform: Platform) -> bool {
+    ctx.input(|i| {
+        [Key::Delete, Key::Backspace]
+            .into_iter()
+            .any(|key| deletes_selection(key, platform) && i.key_pressed(key))
+    })
+}
 
 impl Launcher {
     /// Reads the shortcuts of this frame and returns the actions they start. Nothing acts while
@@ -36,7 +56,7 @@ impl Launcher {
                 actions.push(Action::ToggleFavorite(id));
             }
             // Delete only when no text field has the keyboard.
-            if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.key_pressed(Key::Delete)) {
+            if !ctx.egui_wants_keyboard_input() && delete_pressed(ctx, Platform::current()) {
                 actions.push(Action::Delete(id));
             }
         }
@@ -50,7 +70,9 @@ mod tests {
     use egui::{Event, RawInput};
     use ferrolink_core::model::{Connection, ConnectionId};
     use ferrolink_core::store::{Store, StorePaths};
+    use ferrolink_secrets::{MemoryStore, SecretStore};
     use std::path::PathBuf;
+    use std::sync::Arc;
 
     /// One key press with `modifiers`, as the window would deliver it.
     fn press(key: Key, modifiers: Modifiers) -> RawInput {
@@ -79,7 +101,11 @@ mod tests {
         let conn = Connection::new("srv01.example");
         let id = conn.id;
         store.upsert_connection(conn).expect("save temp connection");
-        (Launcher::new(ctx, store, PathBuf::from("ferrolink")), id)
+        let secrets: Arc<dyn SecretStore> = Arc::new(MemoryStore::default());
+        (
+            Launcher::new(ctx, store, PathBuf::from("ferrolink"), secrets),
+            id,
+        )
     }
 
     #[test]
@@ -89,6 +115,17 @@ mod tests {
         let (mut launcher, _) = launcher(dir.path(), &ctx);
         let actions = frame(&ctx, &mut launcher, press(Key::N, Modifiers::COMMAND));
         assert_eq!(actions, vec![Action::New]);
+    }
+
+    #[test]
+    fn backspace_deletes_on_macos_only() {
+        assert!(deletes_selection(Key::Backspace, Platform::MacOs));
+        assert!(!deletes_selection(Key::Backspace, Platform::Windows));
+        assert!(!deletes_selection(Key::Backspace, Platform::Linux));
+        for platform in [Platform::MacOs, Platform::Windows, Platform::Linux] {
+            assert!(deletes_selection(Key::Delete, platform));
+        }
+        assert!(!deletes_selection(Key::Enter, Platform::MacOs));
     }
 
     #[test]

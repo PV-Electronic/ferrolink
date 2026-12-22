@@ -1,5 +1,28 @@
 # FerroLink release notes
 
+## 0.5.172 (2026-12-22)
+
+**Launcher**
+- New list **All connections**: every saved connection, favorites included, sorted by name.
+- The right-click menu of a connection now has **Connect**, **Connect as Admin**, **Edit…**, **More** (**Duplicate**, **Copy Hostname**, **Forget Saved Password**) and **Delete**.
+- **Forget Saved Password** removes the saved password of one connection. The connection stays, and the next connect asks for the password again.
+- Deleting a connection also removes its saved passwords, once **Undo** is no longer offered. **Undo** keeps the password.
+- The **Allow old, insecure RDP security** tick in quick connect clears after each connect and when the field is emptied.
+- On a Mac, the key labelled delete removes the selected connection.
+
+**Connection form**
+- New row **Keyboard layout** under **Advanced**. **Follow system** uses your computer's language and region. Many more languages and regions now map to the right layout, for example Switzerland, Austria, Belgium, the Nordic countries, Poland, Czechia, Hungary, Turkey, Portugal and Brazil.
+- Esc or a click outside a changed form asks **Discard your changes?**. An unchanged form closes at once, and **Cancel** always closes at once.
+
+**Session window**
+- A message says when the password could not be saved, or when the choice **Never for this host** could not be stored.
+- The action panel remembers whether it is hidden and where it is. A session started with `/public` remembers nothing.
+- **Smart sizing** and the zoom buttons are grey when they cannot work. The hover text says why.
+- While connecting, the window shows the step (for example **Looking up the server**) and a **Cancel** button. Esc cancels too. Once connected, Esc goes to the remote computer.
+
+**macOS**
+- Files opened from Finder are no longer lost after an internal error.
+
 ## 0.5.169 (2026-12-21)
 
 - **Repository moved** to `github.com/PV-Electronic/ferrolink`. The update check and all links in the app and manual use the new address; the old address redirects.

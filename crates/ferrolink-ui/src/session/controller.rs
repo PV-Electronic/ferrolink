@@ -24,7 +24,7 @@ use ferrolink_core::display;
 use ferrolink_core::model::{
     CertPin, ClipboardMode, ConnectResult, Connection, DisplayMode, RecentEntry, ResolvedSettings,
 };
-use ferrolink_core::store::Store;
+use ferrolink_core::store::{PanelState, Store};
 use ferrolink_secrets::{Credentials, SecretKey, SecretStore};
 use ferrolink_session::api::{
     DisconnectReason, InputEvent, MouseButton, Rect, SecurityInfo, SessionCommand, SessionConfig,
@@ -47,6 +47,10 @@ const PUMP_LIMIT: usize = 1024;
 pub const SAVED_REJECTED: &str = "Saved credentials were rejected";
 /// Shown above the prompt when typed credentials failed.
 pub const TYPED_REJECTED: &str = "Sign-in failed. Check the user name, domain and password";
+/// Error bar text when the password could not be written to the keychain.
+pub const SAVE_FAILED: &str = "Could not save the password. You will be asked again next time.";
+/// Error bar text when the "never save for this host" choice could not be written.
+pub const NEVER_SAVE_FAILED: &str = "Could not remember your choice for this server.";
 
 /// What the controller is doing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,6 +355,7 @@ pub struct Controller {
     legacy_confirmed: bool,
     save_offer: bool,
     notice: Option<Notice>,
+    save_error: Option<String>,
 
     stage: &'static str,
     security: Option<SecurityInfo>,
@@ -401,6 +406,7 @@ impl Controller {
             legacy_confirmed: false,
             save_offer: false,
             notice: None,
+            save_error: None,
             stage: "",
             security: None,
             rtt: None,
@@ -501,6 +507,47 @@ impl Controller {
         self.notice.as_ref()
     }
 
+    /// The error bar for a failed save, until the user closes it.
+    pub fn save_error(&self) -> Option<&str> {
+        self.save_error.as_deref()
+    }
+
+    /// The "Close" button of the save error bar.
+    pub fn dismiss_save_error(&mut self) {
+        self.save_error = None;
+    }
+
+    /// The action panel as stored; `None` in public mode, where nothing is read or written.
+    pub fn panel_state(&self) -> Option<PanelState> {
+        (!self.public_mode).then(|| self.store.state().session_panel)
+    }
+
+    /// Stores the action panel if it differs from the stored state. Returns whether it wrote.
+    /// Public mode writes nothing; a failed write is only logged.
+    pub fn save_panel(&mut self, panel: PanelState) -> bool {
+        if self.public_mode || self.store.state().session_panel == panel {
+            return false;
+        }
+        match self.store.set_session_panel(panel) {
+            Ok(()) => true,
+            Err(error) => {
+                tracing::warn!(%error, "could not save the action panel");
+                false
+            }
+        }
+    }
+
+    /// Smart sizing changes the picture only when the server can resize and the size is not
+    /// fixed (`effective_smart` ignores the switch in the other cases).
+    pub fn smart_available(&self) -> bool {
+        self.resize_available && !matches!(self.settings.display, DisplayMode::Fixed { .. })
+    }
+
+    /// The zoom buttons work when the server can change the screen size.
+    pub fn zoom_available(&self) -> bool {
+        self.resize_available
+    }
+
     /// Security of the running session.
     pub fn security(&self) -> Option<&SecurityInfo> {
         self.security.as_ref()
@@ -528,6 +575,8 @@ impl Controller {
             fullscreen,
             smart_sizing: self.effective_smart(),
             scale_percent: self.scale_percent,
+            smart_available: self.smart_available(),
+            zoom_available: self.zoom_available(),
         }
     }
 
@@ -594,7 +643,7 @@ impl Controller {
         }
     }
 
-    /// The "Close" button of the session-ended bar.
+    /// The "Close" button of the session-ended bar, and Cancel or Esc while connecting.
     pub fn request_close(&mut self) {
         self.ports.window(WindowOp::Close);
     }
@@ -664,6 +713,8 @@ impl Controller {
         self.last_resize = Some((config.initial_size, config.scale_percent));
         self.phase = Phase::Connecting;
         self.session_up = false;
+        // A new attempt has no outcome yet: a cancel now exits with 0.
+        self.exit = 0;
         self.stage = "";
         self.security = None;
         self.rtt = None;
@@ -687,7 +738,10 @@ impl Controller {
             client_name: client_name_from(&gethostname::gethostname().to_string_lossy()),
             initial_size: self.desired_size(client),
             scale_percent: self.scale_percent,
-            keyboard_layout: keymap::keyboard_layout_klid(),
+            keyboard_layout: self
+                .settings
+                .keyboard_layout
+                .unwrap_or_else(keymap::keyboard_layout_klid),
             wake_ui: self.ports.waker(),
             require_nla: true,
             // The owner's decision: the switch saved on this connection is the consent, without
@@ -779,6 +833,7 @@ impl Controller {
                 self.save_offer = false;
                 if let Err(error) = self.store.add_never_save_host(&self.connection.host) {
                     tracing::warn!(%error, "could not remember the never-save choice");
+                    self.save_error = Some(NEVER_SAVE_FAILED.to_owned());
                 }
             }
         }
@@ -789,6 +844,7 @@ impl Controller {
         let key = SecretKey::Connection(self.connection.id);
         if self.secrets.set(&key, creds).is_err() {
             tracing::warn!("the credentials could not be saved");
+            self.save_error = Some(SAVE_FAILED.to_owned());
         }
     }
 
@@ -799,8 +855,10 @@ impl Controller {
             ToolbarAction::ToggleClipboard => self.toggle_clipboard(),
             ToolbarAction::ToggleFullscreen => self.ports.window(WindowOp::ToggleFullscreen),
             ToolbarAction::ToggleSmartSizing => {
-                self.smart = !self.effective_smart();
-                self.sync_smart();
+                if self.smart_available() {
+                    self.smart = !self.effective_smart();
+                    self.sync_smart();
+                }
             }
             ToolbarAction::ScaleUp => self.change_scale(true),
             ToolbarAction::ScaleDown => self.change_scale(false),
@@ -1164,7 +1222,7 @@ mod tests {
     use super::*;
     use crate::session::testing::FakeSession;
     use ferrolink_core::store::StorePaths;
-    use ferrolink_secrets::MemoryStore;
+    use ferrolink_secrets::{MemoryStore, SecretError};
     use ferrolink_session::api::SessionCommand as Cmd;
     use ferrolink_transport::TlsInfo;
     use secrecy::SecretString;
@@ -1180,6 +1238,25 @@ mod tests {
         old_pin: bool,
         /// The connection uses a profile; its secret is stored under the profile key.
         profile: bool,
+        /// Keyboard layout chosen for the resolved settings; `None` follows the system.
+        layout: Option<u32>,
+        /// The keychain refuses every write, as a locked keychain does.
+        failing_keychain: bool,
+    }
+
+    /// A keychain whose writes fail. Reads find nothing.
+    struct FailingKeychain;
+
+    impl SecretStore for FailingKeychain {
+        fn get(&self, _key: &SecretKey) -> Result<Option<Credentials>, SecretError> {
+            Ok(None)
+        }
+        fn set(&self, _key: &SecretKey, _creds: &Credentials) -> Result<(), SecretError> {
+            Err(SecretError::Backend("locked".to_owned()))
+        }
+        fn delete(&self, _key: &SecretKey) -> Result<(), SecretError> {
+            Ok(())
+        }
     }
 
     struct Rig {
@@ -1214,6 +1291,7 @@ mod tests {
         }
         let mut settings = ResolvedSettings::microsoft_rdp_direct();
         settings.prompt_for_credentials = o.prompt_flag;
+        settings.keyboard_layout = o.layout;
         settings.username = Some("prefilled".to_owned());
         let secrets = Arc::new(MemoryStore::default());
         if o.stored {
@@ -1226,10 +1304,15 @@ mod tests {
                 .set(&SecretKey::Profile(profile_id), &creds("profile-user", "p"))
                 .expect("set profile");
         }
+        let deps_secrets: Arc<dyn SecretStore> = if o.failing_keychain {
+            Arc::new(FailingKeychain)
+        } else {
+            secrets.clone()
+        };
         let fake = FakeSession::default();
         let deps = SessionWindowDeps {
             store,
-            secrets: secrets.clone(),
+            secrets: deps_secrets,
             connection,
             settings,
             public_mode: o.public,
@@ -1317,6 +1400,16 @@ mod tests {
         });
         assert_eq!(r.ctrl.phase(), Phase::NeedCredentials);
         assert_eq!(r.fake.started(), 0);
+    }
+
+    #[test]
+    fn chosen_keyboard_layout_is_sent() {
+        let r = rig(Opts {
+            stored: true,
+            layout: Some(0x100C),
+            ..Opts::default()
+        });
+        assert_eq!(r.fake.with_last_config(|c| c.keyboard_layout), Some(0x100C));
     }
 
     #[test]
@@ -1690,5 +1783,198 @@ mod tests {
             window_title("h.example", "h.example", None, false),
             "h.example"
         );
+    }
+
+    #[test]
+    fn failed_password_save_is_shown() {
+        let mut r = rig(Opts {
+            failing_keychain: true,
+            ..Opts::default()
+        });
+        r.connect_typed();
+        assert!(r.ctrl.save_offer());
+        r.ctrl.on_save_choice(SaveChoice::Save);
+        assert_eq!(r.ctrl.save_error(), Some(SAVE_FAILED));
+        assert_eq!(r.ctrl.phase(), Phase::Connected, "the session goes on");
+    }
+
+    #[test]
+    fn save_error_can_be_dismissed() {
+        let mut r = rig(Opts {
+            failing_keychain: true,
+            ..Opts::default()
+        });
+        r.connect_typed();
+        r.ctrl.on_save_choice(SaveChoice::Save);
+        assert!(r.ctrl.save_error().is_some());
+        r.ctrl.dismiss_save_error();
+        assert_eq!(r.ctrl.save_error(), None);
+        assert_eq!(r.ctrl.phase(), Phase::Connected);
+    }
+
+    #[test]
+    fn failed_never_save_is_shown() {
+        let mut r = rig(Opts::default());
+        r.connect_typed();
+        // The store can no longer be written: its folder is gone.
+        std::fs::remove_dir_all(r._dir.path()).expect("remove the store folder");
+        r.ctrl.on_save_choice(SaveChoice::NeverForHost);
+        assert_eq!(r.ctrl.save_error(), Some(NEVER_SAVE_FAILED));
+        assert_eq!(r.ctrl.phase(), Phase::Connected);
+    }
+
+    #[test]
+    fn panel_is_saved_only_on_change() {
+        let mut r = rig(Opts::default());
+        let panel = PanelState {
+            hidden: true,
+            pos: Some((0.25, 80.0)),
+        };
+        assert!(r.ctrl.save_panel(panel), "the first save writes");
+        assert!(
+            !r.ctrl.save_panel(panel),
+            "the same state is not written again"
+        );
+        assert_eq!(r.ctrl.panel_state(), Some(panel));
+        // Only a toggle or the end of a drag asks for a save.
+        let mut bar = crate::session::overlay::Toolbar::default();
+        bar.restore(panel);
+        assert!(!bar.take_save_request(), "restoring is not a change");
+        bar.toggle_panel();
+        assert!(bar.take_save_request());
+        assert!(!bar.take_save_request());
+    }
+
+    #[test]
+    fn public_session_never_writes_the_panel() {
+        let mut r = rig(Opts {
+            public: true,
+            ..Opts::default()
+        });
+        assert_eq!(r.ctrl.panel_state(), None);
+        let panel = PanelState {
+            hidden: true,
+            pos: Some((0.5, 10.0)),
+        };
+        assert!(!r.ctrl.save_panel(panel));
+        let reopened = Store::open(StorePaths::in_dir(r._dir.path())).expect("store");
+        assert_eq!(reopened.state().session_panel, PanelState::default());
+    }
+
+    #[test]
+    fn smart_and_zoom_availability() {
+        let mut r = rig(Opts::default());
+        let info = r.ctrl.toolbar_info(false);
+        assert!(!info.smart_available && !info.zoom_available);
+        r.event(SessionEvent::ResizeAvailable);
+        let info = r.ctrl.toolbar_info(false);
+        assert!(info.smart_available && info.zoom_available);
+        r.ctrl.settings.display = DisplayMode::Fixed {
+            width: 800,
+            height: 600,
+        };
+        let info = r.ctrl.toolbar_info(false);
+        assert!(!info.smart_available, "a fixed size has nothing to scale");
+        assert!(info.zoom_available);
+    }
+
+    #[test]
+    fn cancel_while_connecting_disconnects_and_exits_zero() {
+        let mut r = rig(Opts {
+            stored: true,
+            ..Opts::default()
+        });
+        // An earlier sign-in failed (exit 3); the next attempt is cancelled while connecting.
+        r.event(SessionEvent::Disconnected(DisconnectReason::AuthFailed(
+            String::new(),
+        )));
+        assert_eq!(r.ctrl.exit_code(), 3);
+        r.ctrl.submit_credentials(creds("alice", "retry"));
+        assert_eq!(r.ctrl.phase(), Phase::Connecting);
+        r.fake.take_commands();
+        r.ctrl.request_close();
+        assert!(r.fake.take_ops().contains(&WindowOp::Close));
+        // The event loop ends and the program calls `finish`: the session is told to stop.
+        r.ctrl.finish();
+        let commands = r.fake.take_commands();
+        assert!(commands.iter().any(|c| matches!(c, Cmd::Disconnect)));
+        assert_eq!(r.ctrl.exit_code(), 0);
+    }
+
+    /// One frame of the overlay with Escape pressed. Returns whether Escape is still pending
+    /// afterwards, that is, whether nothing took it.
+    fn escape_frame(ctx: &egui::Context, overlay: &mut super::super::Overlay) -> bool {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            events: vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let mut pending = false;
+        let mut output = ctx.run_ui(input, |ui| {
+            overlay.draw(ui.ctx());
+            pending = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        });
+        // No painter here: the textures of this frame are not needed.
+        output.textures_delta.clear();
+        pending
+    }
+
+    /// An overlay over `slot` with nothing open.
+    fn overlay_over(slot: &super::super::Slot) -> super::super::Overlay {
+        use std::{cell::RefCell, rc::Rc};
+        let framebuffer = ferrolink_session::api::Framebuffer {
+            width: 0,
+            height: 0,
+            pixels: Vec::new(),
+        };
+        super::super::Overlay {
+            slot: Rc::clone(slot),
+            shared: Rc::new(RefCell::new(super::super::Shared {
+                framebuffer: Arc::new(parking_lot::Mutex::new(framebuffer)),
+                dirty: Vec::new(),
+            })),
+            toolbar: crate::session::overlay::Toolbar::default(),
+            prompt: None,
+            dialog: None,
+            show_details: false,
+            report_state: false,
+            reported: crate::session_state::SessionState::default(),
+        }
+    }
+
+    #[test]
+    fn esc_goes_to_the_server_when_connected() {
+        use std::{cell::RefCell, rc::Rc};
+        let Rig {
+            ctrl, fake, _dir, ..
+        } = rig(Opts {
+            stored: true,
+            ..Opts::default()
+        });
+        let slot: super::super::Slot = Rc::new(RefCell::new(Some(ctrl)));
+        let mut overlay = overlay_over(&slot);
+        let ctx = egui::Context::default();
+        // Connecting: Esc is taken and asks the window to close.
+        assert!(
+            !escape_frame(&ctx, &mut overlay),
+            "Esc not taken while connecting"
+        );
+        assert!(fake.take_ops().contains(&WindowOp::Close));
+        // Connected: Esc is left alone, so the window sends it to the remote computer.
+        fake.push(connected());
+        assert!(
+            escape_frame(&ctx, &mut overlay),
+            "Esc taken while connected"
+        );
+        assert!(!fake.take_ops().contains(&WindowOp::Close));
     }
 }
