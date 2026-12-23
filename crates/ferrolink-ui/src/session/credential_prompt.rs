@@ -1,7 +1,10 @@
 //! Sign-in prompt shown when a session needs credentials that are not stored. The password is
-//! kept in a `String` only while it is typed. `take_credentials` copies it into a
-//! `SecretString` and zeroizes the field; `Drop` zeroizes it too. The password is never
-//! printed: `Debug` writes "<redacted>".
+//! kept in a `String` only while it is typed. `take_credentials` moves it into a `SecretString`;
+//! `Drop` and every close zeroize the field and forget egui's state of the field (its undo
+//! history included, see `widgets::clear_undo_history`). The password is never printed: `Debug`
+//! writes "<redacted>".
+//!
+//! Not in our control: the input events egui receives in a frame, and the text layout cache.
 
 use std::fmt;
 
@@ -12,8 +15,17 @@ use zeroize::Zeroize;
 
 use super::cert_dialog::printable;
 use crate::widgets::{
-    dialog, dialog_buttons, dialog_title, inline_bar, BarKind, ConfirmStyle, DialogChoice,
+    clear_undo_history, dialog, dialog_buttons, dialog_title, forget_field, inline_bar, BarKind,
+    ConfirmStyle, DialogChoice,
 };
+
+/// Capacity of the typed password, so that typing does not copy it into a larger buffer.
+const PASSWORD_CAPACITY: usize = 256;
+
+/// The identity of the password field.
+fn password_id() -> Id {
+    Id::unique("ferrolink-credential-password")
+}
 
 /// Width of the prompt, in points.
 const DIALOG_WIDTH: f32 = 420.0;
@@ -34,6 +46,8 @@ pub struct CredentialPrompt {
     password: String,
     /// Focus goes to the first empty field (or the password) on the first frame.
     focus_initial: bool,
+    /// The context the prompt was last drawn in; used to forget the field's state.
+    ctx: Option<Context>,
 }
 
 impl CredentialPrompt {
@@ -43,8 +57,9 @@ impl CredentialPrompt {
         Self {
             user: user.to_owned(),
             domain: domain.to_owned(),
-            password: String::new(),
+            password: String::with_capacity(PASSWORD_CAPACITY),
             focus_initial: true,
+            ctx: None,
         }
     }
 
@@ -66,6 +81,7 @@ impl CredentialPrompt {
         host: &str,
         error: Option<&str>,
     ) -> Option<PromptOutcome> {
+        self.ctx = Some(ctx.clone());
         let host = printable(host);
         let mut choice = None;
         let modal = dialog(ctx, Id::unique("ferrolink-credential-prompt")).show(ctx, |ui| {
@@ -80,12 +96,16 @@ impl CredentialPrompt {
                 choice = Some(DialogChoice::Confirm);
             }
         });
-        match choice {
+        let outcome = match choice {
             Some(DialogChoice::Confirm) => Some(PromptOutcome::Submit(self.take_credentials())),
             Some(DialogChoice::Cancel) => self.cancel(),
             None if modal.should_close() => self.cancel(),
             None => None,
+        };
+        if outcome.is_some() {
+            forget_field(ctx, password_id());
         }
+        outcome
     }
 
     /// Draws the three fields. Returns true when Return was pressed this frame.
@@ -114,6 +134,7 @@ impl CredentialPrompt {
                 ui.label("Password");
                 let password = ui.add(
                     TextEdit::singleline(&mut self.password)
+                        .id(password_id())
                         .password(true)
                         .desired_width(f32::INFINITY),
                 );
@@ -128,13 +149,16 @@ impl CredentialPrompt {
                     }
                 }
             });
+        // egui keeps an undo history of the field; the password must not stay in it.
+        clear_undo_history(ui.ctx(), password_id());
         ui.input(|i| i.key_pressed(Key::Enter))
     }
 
-    /// Ends the prompt with a submit: the password moves into a `SecretString` and the field is
-    /// zeroized.
+    /// Ends the prompt with a submit: the password is copied into a `SecretString` and the field
+    /// is zeroized in place. It is copied, not moved: `SecretString::from(String)` shrinks the
+    /// buffer, which may reallocate and leave the old bytes unwiped.
     pub fn take_credentials(&mut self) -> Credentials {
-        let password = SecretString::from(self.password.clone());
+        let password = SecretString::from(self.password.as_str());
         self.password.zeroize();
         let domain = self.domain.trim();
         let domain = (!domain.is_empty()).then_some(domain);
@@ -156,8 +180,12 @@ fn name(response: &Response, label: &str) {
 }
 
 impl Drop for CredentialPrompt {
+    /// Zeroizes the password and forgets the field's state.
     fn drop(&mut self) {
         self.password.zeroize();
+        if let Some(ctx) = &self.ctx {
+            forget_field(ctx, password_id());
+        }
     }
 }
 
@@ -209,5 +237,93 @@ mod tests {
         let credentials = prompt.take_credentials();
         assert_eq!(credentials.username, "carol");
         assert_eq!(credentials.domain.as_deref(), Some("CORP"));
+    }
+
+    /// The texts egui's undo history of the password field still holds.
+    fn undo_history_texts(ctx: &Context) -> Vec<String> {
+        let Some(state) = egui::text_edit::TextEditState::load(ctx, password_id()) else {
+            return Vec::new();
+        };
+        let mut undoer = state.undoer();
+        let current = (
+            egui::text::CCursorRange::one(egui::text::CCursor::new(0)),
+            String::new(),
+        );
+        let mut texts = Vec::new();
+        for _ in 0..100 {
+            match undoer.undo(&current) {
+                Some((_, text)) => texts.push(text.clone()),
+                None => break,
+            }
+        }
+        texts
+    }
+
+    /// One frame at `time` seconds with `events`; returns the outcome of the prompt.
+    fn frame_at(
+        ctx: &Context,
+        prompt: &mut CredentialPrompt,
+        events: Vec<egui::Event>,
+        time: f64,
+    ) -> Option<PromptOutcome> {
+        let input = egui::RawInput {
+            events,
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut outcome = None;
+        let mut output = ctx.run_ui(input, |ui| {
+            outcome = prompt.show(ui.ctx(), "host.example.com", None);
+        });
+        output.textures_delta.clear();
+        outcome
+    }
+
+    #[test]
+    fn typed_password_leaves_no_undo_history() {
+        const SECRET: &str = "typed-secret-prompt";
+        let ctx = Context::default();
+        let mut prompt = CredentialPrompt::new("alice", "");
+        frame_at(&ctx, &mut prompt, Vec::new(), 10.0);
+        frame_at(
+            &ctx,
+            &mut prompt,
+            vec![egui::Event::Text(SECRET.to_owned())],
+            20.0,
+        );
+        for time in [30.0, 40.0, 50.0, 60.0] {
+            frame_at(&ctx, &mut prompt, Vec::new(), time);
+        }
+        assert_eq!(prompt.password, SECRET, "the text did not reach the field");
+        assert!(
+            undo_history_texts(&ctx)
+                .iter()
+                .all(|text| !text.contains(SECRET)),
+            "the undo history holds the password"
+        );
+        let key = egui::Event::Key {
+            key: Key::Enter,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let outcome = frame_at(&ctx, &mut prompt, vec![key], 70.0);
+        match outcome {
+            Some(PromptOutcome::Submit(credentials)) => {
+                assert_eq!(credentials.password.expose_secret(), SECRET);
+            }
+            _ => panic!("Enter did not submit"),
+        }
+        assert!(
+            egui::text_edit::TextEditState::load(&ctx, password_id()).is_none(),
+            "the field state was kept after submit"
+        );
+        assert!(prompt.password.is_empty(), "the field kept the password");
+        assert!(
+            prompt.password.capacity() >= PASSWORD_CAPACITY,
+            "the field lost its capacity: {}",
+            prompt.password.capacity()
+        );
     }
 }

@@ -3,22 +3,28 @@
 //! Widgets only collect `Action` values while they draw; `Launcher::apply` runs them after the
 //! drawing, so that no widget borrows the launcher while it changes.
 
+use std::collections::HashSet;
 use std::path::PathBuf;
 
 use egui::Context;
-use ferrolink_core::model::{Connection, ConnectionId, ConnectionSettings, ResolvedSettings};
-use ferrolink_core::store::Store;
+use ferrolink_core::model::{
+    Connection, ConnectionId, ConnectionSettings, FolderId, ResolvedSettings,
+};
+use ferrolink_core::store::{DeleteFolderMode, DeletedFolder, Store};
 use uuid::Uuid;
 
 use super::app::Launcher;
+use super::folder_question::{FolderQuestion, QuestionChoice};
 use super::spawn::{file_args, spawn_args, spawn_process, LaunchTarget, DEFAULT_PORT};
 use crate::dialogs::about::AboutPage;
 use crate::dialogs::connection_form::{parse_host, store_overrides, ConnectionForm};
 use crate::dialogs::defaults_page::DefaultsPage;
+use crate::dialogs::folder_form::FolderForm;
+use crate::dialogs::move_dialog::MoveDialog;
 use crate::handoff;
 use crate::widgets::ToastId;
 
-/// Most removed connections kept for Undo.
+/// Most removed items kept for Undo.
 const UNDO_LIMIT: usize = 10;
 
 /// One user request from the launcher.
@@ -59,17 +65,74 @@ pub enum Action {
     },
     /// Empty the recent list.
     ClearRecents,
-    /// Open the connection form for a new connection.
+    /// Open the connection form for a new connection at the top level.
     New,
+    /// Open the connection form for a new connection inside this folder.
+    NewIn(FolderId),
+    /// Open the folder form for a new folder under `parent` (the top level for `None`).
+    NewFolder { parent: Option<FolderId> },
+    /// Open the import wizard.
+    Import,
+    /// Open the folder form for this folder.
+    EditFolder(FolderId),
+    /// Delete the folder: at once when it is empty, otherwise after a question.
+    DeleteFolder(FolderId),
+    /// Expand or collapse the folder in the tree.
+    ToggleFolder(FolderId),
+    /// Open the dialog that moves this connection to another folder.
+    MoveTo(ConnectionId),
     /// Show the About page.
     About,
     /// Open the defaults page.
     Settings,
 }
 
+impl Action {
+    /// Whether the action opens a dialog. Only one dialog is open at a time.
+    fn opens_dialog(&self) -> bool {
+        matches!(
+            self,
+            Self::Edit(_)
+                | Self::EditHost { .. }
+                | Self::New
+                | Self::NewIn(_)
+                | Self::NewFolder { .. }
+                | Self::Import
+                | Self::EditFolder(_)
+                | Self::DeleteFolder(_)
+                | Self::MoveTo(_)
+                | Self::About
+                | Self::Settings
+        )
+    }
+}
+
+/// A removed item that Undo can bring back.
+#[derive(Debug, Clone)]
+pub enum Removed {
+    /// A deleted connection, as it was.
+    Connection(Box<Connection>),
+    /// A deleted folder with what the delete removed or moved.
+    Folder(DeletedFolder),
+}
+
+impl Removed {
+    /// The connections whose saved passwords go when this item is not restored.
+    pub fn connection_ids(&self) -> Vec<ConnectionId> {
+        match self {
+            Self::Connection(conn) => vec![conn.id],
+            Self::Folder(deleted) => deleted.connections.iter().map(|c| c.id).collect(),
+        }
+    }
+}
+
 impl Launcher {
     /// Runs one action.
     pub(super) fn apply(&mut self, ctx: &Context, action: Action) {
+        // One dialog at a time: two dialogs share field ids, which egui rejects.
+        if self.dialog_open() && action.opens_dialog() {
+            return;
+        }
         match action {
             Action::Connect { target, admin } => {
                 if let LaunchTarget::Saved(id) = target {
@@ -104,26 +167,22 @@ impl Launcher {
                 }
             },
             Action::Select(id) => self.selected = Some(id),
-            Action::Edit(_) if self.dialog_open() => {}
             Action::Edit(id) => self.open_edit(id),
             Action::Duplicate(id) => self.duplicate(id),
             Action::CopyHost(host) => ctx.copy_text(host),
             Action::Delete(id) => self.delete(id),
             Action::ForgetPassword(id) => self.forget_password(id),
             Action::ToggleFavorite(id) => self.toggle_favorite(id),
-            // One dialog at a time: two dialogs share field ids, which egui rejects.
-            Action::New | Action::Settings | Action::About if self.dialog_open() => {}
             Action::About => self.about = Some(AboutPage::default()),
-            Action::New => {
-                self.form = Some(ConnectionForm::new_with_defaults(&self.store.defaults()));
-            }
+            Action::Import => self.open_import(ctx),
+            Action::New => self.form = Some(ConnectionForm::new_in_folder(None)),
+            Action::NewIn(folder) => self.form = Some(ConnectionForm::new_in_folder(Some(folder))),
             Action::FavoriteHost { host, port } => {
                 let mut conn = Connection::new(&host);
                 conn.settings.port = (port != DEFAULT_PORT).then_some(port);
                 conn.favorite = true;
                 self.write(conn);
             }
-            Action::EditHost { .. } if self.dialog_open() => {}
             Action::EditHost { host, port } => {
                 let defaults = self.store.defaults();
                 self.form = Some(ConnectionForm::for_host(
@@ -152,6 +211,11 @@ impl Launcher {
             Action::Settings => {
                 self.defaults = Some(DefaultsPage::new(default_overrides(&self.store)));
             }
+            Action::NewFolder { parent } => self.folder_form = Some(FolderForm::new(parent)),
+            Action::EditFolder(id) => self.open_edit_folder(id),
+            Action::DeleteFolder(id) => self.request_folder_delete(id),
+            Action::ToggleFolder(id) => self.toggle_folder(id),
+            Action::MoveTo(id) => self.move_dialog = MoveDialog::new(&self.store, id),
         }
     }
 
@@ -173,9 +237,15 @@ impl Launcher {
         }
     }
 
-    /// Whether the connection form or the defaults page is open.
-    fn dialog_open(&self) -> bool {
-        self.form.is_some() || self.defaults.is_some() || self.about.is_some()
+    /// Whether a connection, folder or defaults dialog is open.
+    pub(super) fn dialog_open(&self) -> bool {
+        self.form.is_some()
+            || self.defaults.is_some()
+            || self.about.is_some()
+            || self.folder_form.is_some()
+            || self.move_dialog.is_some()
+            || self.folder_question.is_some()
+            || self.import.as_ref().is_some_and(|wizard| wizard.open)
     }
 
     /// Starts one session process. Failures are shown as a toast.
@@ -216,16 +286,17 @@ impl Launcher {
         }
     }
 
-    /// Host (lower case) and port of a target: what makes it "the same server".
+    /// Host (lower case) and port of a target: what makes it "the same server". A saved
+    /// connection without its own port uses the port its folders and the defaults give.
     fn server_key(&self, target: &LaunchTarget) -> Option<(String, u16)> {
         let (host, port) = match target {
             LaunchTarget::Saved(id) => {
                 let conn = self.store.get(*id)?;
-                (conn.host.clone(), conn.settings.port)
+                (conn.host.as_str(), self.store.resolve(conn).port)
             }
-            LaunchTarget::Host(input) => (input.host.clone(), input.port),
+            LaunchTarget::Host(input) => (input.host.as_str(), input.port.unwrap_or(DEFAULT_PORT)),
         };
-        Some((host.to_lowercase(), port.unwrap_or(DEFAULT_PORT)))
+        Some((host.to_lowercase(), port))
     }
 
     /// Starts one process per .rdp file the OS handed over.
@@ -258,6 +329,75 @@ impl Launcher {
         }
     }
 
+    fn open_edit_folder(&mut self, id: FolderId) {
+        if let Some(folder) = self.store.folder(id) {
+            self.folder_form = Some(FolderForm::edit(folder));
+        }
+    }
+
+    /// Expands or collapses a folder. A folder that has gone is left alone.
+    fn toggle_folder(&mut self, id: FolderId) {
+        let open = self.store.state().expanded_folders.contains(&id);
+        if let Err(err) = self.store.set_folder_expanded(id, !open) {
+            tracing::warn!(error = %err, "could not change the folder");
+            self.toasts.push(format!("Could not change: {err}"), None);
+        }
+    }
+
+    /// Deletes an empty folder at once; a folder with contents first asks how to delete it.
+    fn request_folder_delete(&mut self, id: FolderId) {
+        let Some(folder) = self.store.folder(id).cloned() else {
+            return;
+        };
+        let (connections, folders) = super::tree::contents(&self.store, id);
+        if connections + folders == 0 {
+            self.delete_folder_now(id, DeleteFolderMode::MoveChildrenToParent);
+        } else {
+            self.folder_question = Some(FolderQuestion::new(&folder, connections, folders));
+        }
+    }
+
+    /// Runs the answer of the folder question.
+    pub(super) fn answer_folder_question(&mut self, id: FolderId, choice: QuestionChoice) {
+        let mode = match choice {
+            QuestionChoice::Cancel => return,
+            QuestionChoice::KeepContents => DeleteFolderMode::MoveChildrenToParent,
+            QuestionChoice::DeleteEverything => DeleteFolderMode::DeleteChildren,
+        };
+        self.delete_folder_now(id, mode);
+    }
+
+    /// Removes a folder and offers Undo. Passwords of removed connections wait for Undo.
+    pub(super) fn delete_folder_now(&mut self, id: FolderId, mode: DeleteFolderMode) {
+        match self.store.delete_folder(id, mode) {
+            Ok(deleted) => {
+                for conn in &deleted.connections {
+                    self.credentials.remove(&conn.id);
+                }
+                if self
+                    .selected
+                    .is_some_and(|sel| deleted.connections.iter().any(|c| c.id == sel))
+                {
+                    self.selected = None;
+                }
+                let name = deleted
+                    .folders
+                    .first()
+                    .map(|f| f.name.clone())
+                    .unwrap_or_default();
+                let toast = self
+                    .toasts
+                    .push(format!("Deleted folder {name}"), Some("Undo"));
+                self.undo.push((toast, Removed::Folder(deleted)));
+                self.trim_undo();
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "could not delete the folder");
+                self.toasts.push(format!("Could not delete: {err}"), None);
+            }
+        }
+    }
+
     fn duplicate(&mut self, id: ConnectionId) {
         let Some(original) = self.store.get(id).cloned() else {
             return;
@@ -285,15 +425,10 @@ impl Launcher {
                 if self.selected == Some(id) {
                     self.selected = None;
                 }
-                let toast = self
-                    .toasts
-                    .push(format!("Deleted {}", conn.name), Some("Undo"));
-                self.undo.push((toast, conn));
-                if self.undo.len() > UNDO_LIMIT {
-                    // Pushed out of Undo: its passwords go now.
-                    let (_, oldest) = self.undo.remove(0);
-                    self.purge_secrets(oldest.id);
-                }
+                let name = conn.name.clone();
+                let toast = self.toasts.push(format!("Deleted {name}"), Some("Undo"));
+                self.undo.push((toast, Removed::Connection(Box::new(conn))));
+                self.trim_undo();
             }
             Err(err) => {
                 tracing::warn!(error = %err, "could not delete the connection");
@@ -302,11 +437,65 @@ impl Launcher {
         }
     }
 
-    /// Puts back the connection a delete toast removed.
+    /// Drops the oldest Undo entries over the limit; their passwords go now.
+    fn trim_undo(&mut self) {
+        let mut pushed_out = Vec::new();
+        while self.undo.len() > UNDO_LIMIT {
+            let (_, oldest) = self.undo.remove(0);
+            pushed_out.extend(oldest.connection_ids());
+        }
+        self.purge_secrets(pushed_out);
+    }
+
+    /// Puts back what a delete toast removed. When the store refuses, the item is kept: a new
+    /// toast offers Undo again, and its passwords stay until that toast ends.
     pub(super) fn undo_delete(&mut self, toast: ToastId) {
-        if let Some(pos) = self.undo.iter().position(|(id, _)| *id == toast) {
-            let (_, conn) = self.undo.remove(pos);
-            self.write(conn);
+        let Some(pos) = self.undo.iter().position(|(id, _)| *id == toast) else {
+            return;
+        };
+        let (_, removed) = self.undo.remove(pos);
+        let result = match &removed {
+            Removed::Connection(conn) => self.store.upsert_connection((**conn).clone()),
+            Removed::Folder(deleted) => self.store.restore_folder(deleted.clone()),
+        };
+        if let Err(err) = result {
+            tracing::warn!(error = %err, "could not undo the delete");
+            let again = self
+                .toasts
+                .push(format!("Could not restore: {err}"), Some("Undo"));
+            self.undo.push((again, removed));
+        }
+    }
+
+    /// Expands a folder and every folder above it, so that a row changed inside it shows.
+    pub(super) fn reveal_folder(&mut self, id: FolderId) {
+        let mut seen = HashSet::new();
+        let mut current = Some(id);
+        while let Some(folder) = current {
+            if !seen.insert(folder) {
+                break;
+            }
+            let parent = self.store.folder(folder).and_then(|f| f.parent);
+            if let Err(err) = self.store.set_folder_expanded(folder, true) {
+                tracing::warn!(error = %err, "could not expand the folder");
+                break;
+            }
+            current = parent;
+        }
+    }
+
+    /// Moves a connection to a folder (the top level for `None`) and shows it there.
+    pub(super) fn move_to(&mut self, connection: ConnectionId, folder: Option<FolderId>) {
+        match self.store.move_connection(connection, folder) {
+            Ok(()) => {
+                if let Some(folder) = folder {
+                    self.reveal_folder(folder);
+                }
+            }
+            Err(err) => {
+                tracing::warn!(error = %err, "could not move the connection");
+                self.toasts.push(format!("Could not move: {err}"), None);
+            }
         }
     }
 }
@@ -325,13 +514,17 @@ pub fn default_overrides(store: &Store) -> ConnectionSettings {
 
 #[cfg(test)]
 mod tests {
+    use super::super::folder_question::QuestionChoice;
     use super::super::secrets::{purge_keys, EXIT_WAIT};
     use super::*;
+    use crate::dialogs::import_wizard::ImportWizard;
     use egui::RawInput;
+    use ferrolink_core::model::Folder;
     use ferrolink_core::store::StorePaths;
     use ferrolink_secrets::{Credentials, MemoryStore, SecretKey, SecretStore};
     use std::path::PathBuf;
     use std::sync::Arc;
+    use std::time::{Duration, Instant};
 
     /// A launcher over a temp store, and the memory store it uses (kept for the test to read).
     fn launcher_with_secrets(dir: &std::path::Path, ctx: &Context) -> (Launcher, Arc<MemoryStore>) {
@@ -831,5 +1024,572 @@ mod tests {
             },
         );
         assert!(launcher.store.connections().is_empty());
+    }
+
+    /// A folder with no contents, saved in the launcher's store.
+    fn empty_folder(launcher: &mut Launcher, name: &str) -> FolderId {
+        let folder = Folder {
+            id: Uuid::new_v4(),
+            name: name.to_owned(),
+            parent: None,
+            settings: ConnectionSettings::default(),
+            profile: None,
+        };
+        let id = folder.id;
+        launcher
+            .store
+            .upsert_folder(folder)
+            .expect("save temp folder");
+        id
+    }
+
+    /// A folder with one connection in it, which has saved secrets. Returns both ids.
+    fn folder_with_secret_contents(
+        launcher: &mut Launcher,
+        memory: &MemoryStore,
+    ) -> (FolderId, ConnectionId) {
+        let folder = empty_folder(launcher, "Ops");
+        let id = saved_with_secrets(launcher, memory, "srv01");
+        launcher
+            .store
+            .move_connection(id, Some(folder))
+            .expect("move the connection");
+        (folder, id)
+    }
+
+    #[test]
+    fn delete_empty_folder_has_undo() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, _memory) = launcher_with_secrets(dir.path(), &ctx);
+        let folder = empty_folder(&mut launcher, "Empty");
+        frame_at(&ctx, &mut launcher, 0.0);
+        launcher.apply(&ctx, Action::DeleteFolder(folder));
+        assert!(
+            launcher.folder_question.is_none(),
+            "an empty folder asked first"
+        );
+        assert!(launcher.store.folder(folder).is_none(), "the folder stayed");
+        assert_eq!(launcher.undo.len(), 1, "no Undo entry");
+        let toast = launcher.undo[0].0;
+        launcher.undo_delete(toast);
+        assert!(
+            launcher.store.folder(folder).is_some(),
+            "Undo did not restore the folder"
+        );
+    }
+
+    #[test]
+    fn delete_folder_keep_contents_and_undo() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, memory) = launcher_with_secrets(dir.path(), &ctx);
+        let (folder, id) = folder_with_secret_contents(&mut launcher, &memory);
+        frame_at(&ctx, &mut launcher, 0.0);
+        launcher.apply(&ctx, Action::DeleteFolder(folder));
+        assert!(
+            launcher.folder_question.is_some(),
+            "a folder with contents did not ask"
+        );
+        launcher.answer_folder_question(folder, QuestionChoice::KeepContents);
+        assert!(launcher.store.folder(folder).is_none());
+        assert_eq!(launcher.store.get(id).map(|c| c.folder), Some(None));
+        let toast = launcher.undo[0].0;
+        launcher.undo_delete(toast);
+        assert!(
+            launcher.store.folder(folder).is_some(),
+            "Undo did not restore the folder"
+        );
+        assert_eq!(launcher.store.get(id).map(|c| c.folder), Some(Some(folder)));
+    }
+
+    #[test]
+    fn delete_folder_with_contents_purges_passwords_after_undo_only() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, memory) = launcher_with_secrets(dir.path(), &ctx);
+        let (folder, id) = folder_with_secret_contents(&mut launcher, &memory);
+        frame_at(&ctx, &mut launcher, 0.0);
+        launcher.answer_folder_question(folder, QuestionChoice::DeleteEverything);
+        assert!(launcher.store.get(id).is_none(), "the connection stayed");
+        launcher.secret_jobs.wait(EXIT_WAIT);
+        assert!(
+            has_secret(&memory, &SecretKey::Connection(id)),
+            "purged while Undo was still open"
+        );
+        frame_at(&ctx, &mut launcher, 1.0);
+        frame_at(&ctx, &mut launcher, 7.5);
+        launcher.sweep_undo();
+        launcher.secret_jobs.wait(EXIT_WAIT);
+        for key in purge_keys(id) {
+            assert!(
+                !has_secret(&memory, &key),
+                "{key:?} stayed after Undo ended"
+            );
+        }
+    }
+
+    #[test]
+    fn undo_restores_folder_and_keeps_passwords() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, memory) = launcher_with_secrets(dir.path(), &ctx);
+        let (folder, id) = folder_with_secret_contents(&mut launcher, &memory);
+        frame_at(&ctx, &mut launcher, 0.0);
+        launcher.answer_folder_question(folder, QuestionChoice::DeleteEverything);
+        let toast = launcher.undo[0].0;
+        launcher.undo_delete(toast);
+        assert!(
+            launcher.store.folder(folder).is_some(),
+            "the folder was not restored"
+        );
+        assert_eq!(launcher.store.get(id).map(|c| c.folder), Some(Some(folder)));
+        frame_at(&ctx, &mut launcher, 1.0);
+        frame_at(&ctx, &mut launcher, 7.5);
+        launcher.sweep_undo();
+        launcher.secret_jobs.wait(EXIT_WAIT);
+        for key in purge_keys(id) {
+            assert!(has_secret(&memory, &key), "{key:?} was lost by Undo");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inherited_port_finds_the_open_session() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher_with_fake_session(dir.path(), &ctx);
+        let folder = Folder {
+            id: Uuid::new_v4(),
+            name: "Lab".to_owned(),
+            parent: None,
+            settings: ConnectionSettings {
+                port: Some(3390),
+                ..ConnectionSettings::default()
+            },
+            profile: None,
+        };
+        let folder_id = folder.id;
+        launcher
+            .store
+            .upsert_folder(folder)
+            .expect("save temp folder");
+        let mut conn = Connection::new("inherit.example");
+        conn.folder = Some(folder_id);
+        let id = conn.id;
+        launcher
+            .store
+            .upsert_connection(conn)
+            .expect("save temp connection");
+        launcher.apply(
+            &ctx,
+            Action::Connect {
+                target: LaunchTarget::Saved(id),
+                admin: false,
+            },
+        );
+        assert!(
+            launcher
+                .sessions
+                .contains_key(&("inherit.example".to_owned(), 3390)),
+            "the session is not keyed by the folder's port"
+        );
+        // The same server typed with its port is the open session, not a second one.
+        launcher.launch(
+            &LaunchTarget::Host(crate::dialogs::connection_form::HostInput {
+                host: "inherit.example".to_owned(),
+                port: Some(3390),
+            }),
+            false,
+        );
+        assert_eq!(launcher.sessions.len(), 1, "a second session started");
+        stop_sessions(&launcher);
+    }
+
+    #[test]
+    fn a_folder_dialog_waits_for_the_open_one() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        launcher.apply(&ctx, Action::NewFolder { parent: None });
+        assert!(launcher.folder_form.is_some());
+        launcher.apply(&ctx, Action::New);
+        assert!(launcher.form.is_none(), "the connection form must wait");
+        launcher.apply(&ctx, Action::MoveTo(ConnectionId::from_u128(3)));
+        assert!(launcher.move_dialog.is_none(), "the move dialog must wait");
+    }
+
+    /// Makes the config folder read-only (or writable again): the store cannot write into it.
+    #[cfg(unix)]
+    fn set_read_only(dir: &std::path::Path, read_only: bool) {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if read_only { 0o555 } else { 0o755 };
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(mode))
+            .expect("change the folder mode");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn undo_failure_can_be_tried_again() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, memory) = launcher_with_secrets(dir.path(), &ctx);
+        let id = saved_with_secrets(&mut launcher, &memory, "srv01");
+        frame_at(&ctx, &mut launcher, 0.0);
+        launcher.apply(&ctx, Action::Delete(id));
+        assert!(
+            launcher.store.get(id).is_none(),
+            "the delete did not happen"
+        );
+        let toast = launcher.undo[0].0;
+
+        // The store cannot write: Undo must keep the item and offer Undo again.
+        set_read_only(dir.path(), true);
+        launcher.undo_delete(toast);
+        set_read_only(dir.path(), false);
+        assert!(
+            launcher.store.get(id).is_none(),
+            "the write should have failed"
+        );
+        assert_eq!(launcher.undo.len(), 1, "the removed connection was dropped");
+        let again = launcher.undo[0].0;
+        assert_ne!(again, toast, "the retry needs a toast of its own");
+        assert!(
+            has_secret(&memory, &SecretKey::Connection(id)),
+            "the passwords were purged after a failed Undo"
+        );
+
+        launcher.undo_delete(again);
+        assert!(
+            launcher.store.get(id).is_some(),
+            "the retry did not restore it"
+        );
+        assert!(launcher.undo.is_empty());
+    }
+
+    #[test]
+    fn move_into_a_collapsed_folder_reveals_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        let outer = empty_folder(&mut launcher, "Outer");
+        let inner = Folder {
+            id: Uuid::new_v4(),
+            name: "Inner".to_owned(),
+            parent: Some(outer),
+            settings: ConnectionSettings::default(),
+            profile: None,
+        };
+        let inner_id = inner.id;
+        launcher
+            .store
+            .upsert_folder(inner)
+            .expect("save inner folder");
+        let conn = Connection::new("srv.example");
+        let conn_id = conn.id;
+        launcher
+            .store
+            .upsert_connection(conn)
+            .expect("save connection");
+        assert!(launcher.store.state().expanded_folders.is_empty());
+
+        launcher.move_to(conn_id, Some(inner_id));
+        let expanded = &launcher.store.state().expanded_folders;
+        assert!(
+            expanded.contains(&inner_id),
+            "the target folder stayed closed"
+        );
+        assert!(expanded.contains(&outer), "the folder above stayed closed");
+        assert_eq!(
+            launcher.store.get(conn_id).map(|c| c.folder),
+            Some(Some(inner_id))
+        );
+    }
+
+    #[test]
+    fn delete_question_counts_follow_the_store() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        let folder = empty_folder(&mut launcher, "Ops");
+        let first = Connection::new("one.example");
+        let first_id = first.id;
+        launcher
+            .store
+            .upsert_connection(first)
+            .expect("save connection");
+        launcher
+            .store
+            .move_connection(first_id, Some(folder))
+            .expect("move the connection");
+        launcher.request_folder_delete(folder);
+        let counts = |launcher: &Launcher| launcher.folder_question.as_ref().map(|q| q.counts());
+        assert_eq!(counts(&launcher), Some((1, 0)));
+
+        // A connection added while the question is open shows on the next frame.
+        let second = Connection::new("two.example");
+        let second_id = second.id;
+        launcher
+            .store
+            .upsert_connection(second)
+            .expect("save connection");
+        launcher
+            .store
+            .move_connection(second_id, Some(folder))
+            .expect("move the connection");
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            launcher.folder_question_show(ui.ctx());
+        });
+        output.textures_delta.clear();
+        assert_eq!(counts(&launcher), Some((2, 0)));
+    }
+
+    #[test]
+    fn import_button_opens_the_wizard() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        launcher.apply(&ctx, Action::Import);
+        assert!(launcher.import.is_some(), "Import did not open the wizard");
+        assert!(
+            launcher.dialog_open(),
+            "the wizard does not count as a dialog"
+        );
+        // One dialog at a time: a second Import does nothing to the open wizard.
+        launcher.apply(&ctx, Action::About);
+        assert!(
+            launcher.about.is_none(),
+            "a second dialog opened over the wizard"
+        );
+    }
+
+    /// One frame of the import wizard with `events`; returns the full output of the frame.
+    fn import_frame(
+        ctx: &Context,
+        launcher: &mut Launcher,
+        events: Vec<egui::Event>,
+    ) -> egui::FullOutput {
+        let input = RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(560.0, 480.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| launcher.import_show(ui.ctx()));
+        output.textures_delta.clear();
+        output
+    }
+
+    /// The texts painted in a frame, for checking what the user reads.
+    fn painted_text(output: &egui::FullOutput) -> Vec<String> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+                egui::Shape::Vec(shapes) => {
+                    for shape in shapes {
+                        walk(shape, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for clipped in &output.shapes {
+            walk(&clipped.shape, &mut out);
+        }
+        out
+    }
+
+    /// Lays out the wizard's result step, then clicks its Done button.
+    fn click_done(ctx: &Context, launcher: &mut Launcher) {
+        let mut output = import_frame(ctx, launcher, Vec::new());
+        for _ in 0..3 {
+            output = import_frame(ctx, launcher, Vec::new());
+        }
+        let nodes: Vec<_> = output
+            .platform_output
+            .accesskit_update
+            .map(|u| u.nodes)
+            .unwrap_or_default();
+        let (node, _) = nodes
+            .iter()
+            .find(|(_, n)| n.label() == Some("Done"))
+            .expect("the Done button is in the result step");
+        let click = egui::Event::AccessKitActionRequest(egui::accesskit::ActionRequest {
+            action: egui::accesskit::Action::Click,
+            target_node: *node,
+            target_tree: egui::accesskit::TreeId::ROOT,
+            data: None,
+        });
+        import_frame(ctx, launcher, vec![click]);
+    }
+
+    #[test]
+    fn import_into_a_folder_reveals_it() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let mut launcher = launcher(dir.path(), &ctx);
+        let outer = empty_folder(&mut launcher, "Outer");
+        let inner = Folder {
+            id: Uuid::new_v4(),
+            name: "Inner".to_owned(),
+            parent: Some(outer),
+            settings: ConnectionSettings::default(),
+            profile: None,
+        };
+        let inner_id = inner.id;
+        launcher
+            .store
+            .upsert_folder(inner)
+            .expect("save inner folder");
+        let other = empty_folder(&mut launcher, "Other");
+
+        launcher.import = Some(ImportWizard::finished_for_test(&ctx, Some(inner_id)));
+        click_done(&ctx, &mut launcher);
+
+        let expanded = &launcher.store.state().expanded_folders;
+        assert!(
+            expanded.contains(&inner_id),
+            "the target folder stayed closed"
+        );
+        assert!(
+            expanded.contains(&outer),
+            "the folder above the target stayed closed"
+        );
+        assert!(
+            !expanded.contains(&other),
+            "a folder that is not the target opened"
+        );
+    }
+
+    #[test]
+    fn import_to_the_top_level_expands_nothing() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        ctx.enable_accesskit();
+        let mut launcher = launcher(dir.path(), &ctx);
+        let _ = empty_folder(&mut launcher, "Existing");
+        launcher.import = Some(ImportWizard::finished_for_test(&ctx, None));
+        click_done(&ctx, &mut launcher);
+        assert!(
+            launcher.store.state().expanded_folders.is_empty(),
+            "a top-level import opened folders"
+        );
+    }
+
+    #[test]
+    fn late_password_failure_shows_a_toast() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        let (mut wizard, gate) = ImportWizard::with_password_job_for_test(&ctx, 2);
+        wizard.open = false;
+        launcher.import = Some(wizard);
+        gate.finish(0, 2);
+        import_frame(&ctx, &mut launcher, Vec::new());
+        assert!(
+            launcher.import.is_none(),
+            "the wizard stayed after its job ended"
+        );
+
+        let sentence =
+            "2 passwords could not be saved. FerroLink will ask for them when you connect.";
+        let mut output = ctx.run_ui(RawInput::default(), |ui| {
+            let _ = launcher.toasts.show(ui.ctx());
+        });
+        output.textures_delta.clear();
+        for _ in 0..2 {
+            output = ctx.run_ui(RawInput::default(), |ui| {
+                let _ = launcher.toasts.show(ui.ctx());
+            });
+            output.textures_delta.clear();
+        }
+        output.textures_delta.clear();
+        assert!(
+            painted_text(&output).iter().any(|t| t == sentence),
+            "the failure is not on screen: {:?}",
+            painted_text(&output)
+        );
+    }
+
+    #[test]
+    fn wizard_is_kept_while_saving() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        let (mut wizard, gate) = ImportWizard::with_password_job_for_test(&ctx, 1);
+        wizard.open = false;
+        launcher.import = Some(wizard);
+        assert!(
+            !launcher.dialog_open(),
+            "a closed wizard counts as an open dialog"
+        );
+        assert!(launcher.import_saving());
+        import_frame(&ctx, &mut launcher, Vec::new());
+        assert!(
+            launcher.import.is_some(),
+            "the wizard was dropped while saving"
+        );
+        gate.finish(1, 0);
+        import_frame(&ctx, &mut launcher, Vec::new());
+        assert!(
+            launcher.import.is_none(),
+            "the wizard stayed after its job ended"
+        );
+    }
+
+    #[test]
+    fn exit_waits_for_import_passwords() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let mut launcher = launcher(dir.path(), &ctx);
+        let (mut wizard, gate) = ImportWizard::with_password_job_for_test(&ctx, 1);
+        wizard.open = false;
+        launcher.import = Some(wizard);
+        let started = Instant::now();
+        let saver = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(200));
+            gate.finish(1, 0);
+        });
+        launcher.shut_down();
+        saver.join().expect("the saver thread");
+        assert!(
+            started.elapsed() >= Duration::from_millis(150),
+            "exit did not wait for the passwords"
+        );
+        assert!(
+            !launcher.import_saving(),
+            "the passwords were not saved before exit"
+        );
+    }
+
+    #[test]
+    fn purge_waits_for_the_import_job() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let ctx = Context::default();
+        let (mut launcher, memory) = launcher_with_secrets(dir.path(), &ctx);
+        let id = saved_with_secrets(&mut launcher, &memory, "srv01");
+        frame_at(&ctx, &mut launcher, 0.0);
+        // Deleted right after the import: its password job is still saving.
+        let (mut wizard, gate) = ImportWizard::with_password_job_for_test(&ctx, 1);
+        wizard.open = false;
+        launcher.import = Some(wizard);
+        launcher.apply(&ctx, Action::Delete(id));
+        launcher.purge_secrets(vec![id]);
+        assert!(
+            has_secret(&memory, &SecretKey::Connection(id)),
+            "the purge ran while the import was saving"
+        );
+        assert_eq!(launcher.deferred_purge, vec![id], "the purge was not kept");
+
+        gate.finish(1, 0);
+        import_frame(&ctx, &mut launcher, Vec::new());
+        launcher.secret_jobs.wait(EXIT_WAIT);
+        for key in purge_keys(id) {
+            assert!(!has_secret(&memory, &key), "{key:?} stayed after the purge");
+        }
     }
 }

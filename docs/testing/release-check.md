@@ -79,3 +79,74 @@ Access** (Passwords or login keychain). On Windows, look for entries with `ferro
 | N11 | Optional, if the password store can be made to refuse access (for example lock the keychain on a test account): connect with a typed password and choose **Save**. | A message in the session window says **Could not save the password. You will be asked again next time.** with **Close**. | |
 | N12 | Open the **Recent** list, right-click an entry, choose **Remove from recent**. Use the trash icon on another entry. Check **All connections**. | Both entries leave **Recent**. The saved connections stay in **Favorites** (if starred) and in **All connections**. | |
 | N13 | With no saved connection, look at **All connections**. Then add one. | The text **Add a connection to see it here.** is shown first; after the save, the connection is listed by name. | |
+
+## 6. Checks for 1.0 milestone 1: folders, tags and import
+
+Status: the code for folders, tags and import is built. None of it is accepted by hand yet. Run
+these checks on a Mac and on a Windows PC with a build of this version. Use a test profile and example
+data only: host names such as `server01.example.com`, never a real server name. Write results in a copy
+of this page.
+
+Not tested automatically, so these checks are the only proof:
+
+- A real mRemoteNG export and a real Remote Desktop Connection Manager file. The automatic tests use
+  files that we made ourselves. mRemoteNG files from versions 2.7 to 2.9 are tested only with those
+  files.
+- The look and the keyboard handling on Windows and macOS, and the file dialogs of both systems.
+- Screen reader behaviour of the tree and the wizard.
+- Very small windows, except the sizes that the automatic tests draw.
+- The password store of each system (Keychain, Credential Manager). The automatic tests use an
+  in-memory store.
+
+### Folders, tags and the tree
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| F1 | With the mouse, click a folder name, then click it again. Point at the count at the right of the folder. | The folder opens and closes. The tooltip says **N connections** (or **1 connection**). | |
+| F2 | With the keyboard only, press **Tab** from the first row until the focus passes the first screen of rows. Press **Enter** and **Space** on a folder row. | The focus is always visible. The list scrolls with the focus. Enter and Space open and close the folder. | |
+| F3 | Choose **New Folder…** on the **All connections** line. Enter the name `Customers`, choose **Save**. Right-click `Customers`, choose **New Folder…**, enter `Web`, **Save**. Enter `a/b` as a name. | `Customers` is at the top level, `Web` inside it. For `a/b` the message **the folder name must not contain '/'** appears and the form stays open. | |
+| F4 | Right-click a folder, choose **New Connection Here…**. | The form opens with the folder already chosen in **Folder**. | |
+| F5 | Right-click a connection, **More**, **Move to Folder…**. Choose `Customers/Web`, choose **Move**. Repeat with **Cancel**. | The connection moves and the folder opens to show it. **Cancel** changes nothing. The dialog text reads **Choose the folder of “name”.** | |
+| F6 | Right-click an empty folder, choose **Delete Folder**. Then choose **Undo** in the message. | The folder is deleted at once, with the message **Deleted folder** and the name. **Undo** brings it back. | |
+| F7 | Right-click a folder with two connections and one sub-folder, choose **Delete Folder…**. Read the question. Choose **Keep contents**. Then **Undo**. Repeat and choose **Cancel**, then press **Esc**. | The question says **It contains 2 connections and 1 folder.** (the numbers match). **Keep contents** moves the items one level up. **Undo** restores all. **Cancel** and **Esc** change nothing. | |
+| F8 | Repeat F7 with **Delete everything**. Then **Undo** within 6 seconds. | Everything comes back. The connections connect without asking for a password they had saved. | |
+| F9 | Folder `Web` sets **Port** to `3390` in **Settings for everything in this folder**. Create `web01` in `Web` with no port. Open its form. Then set the port of `web01` to `4000` and choose **reset**. | The port field says **inherited from folder or Default**. After the change, the **reset** link is shown; after **reset**, the port follows the folder again (3390). A session of `web01` with no port of its own uses 3390. | |
+| F10 | Open the folder form of `Web` and expand **Advanced**. | There is no **Allow old, insecure RDP security** switch in the folder form. There is no password field. | |
+| F11 | In a connection form, enter the tags `Web, production, web` and save. Open the form of another connection, type `pro` in **Tags** and click the offered tag. | The first connection keeps `Web` and `production` (the second `web` is removed). The second form offers `production` as a small button. | |
+| F12 | In quick connect, type `tag:web`, then `tag:`, then `tag:nothing`. Press **Enter** on the first result. | `tag:web` lists the tagged connections. `tag:` lists every tagged connection. `tag:nothing` shows **No connection has this tag.** and no **Connect to** row. | |
+| F13 | With no connection saved, look at **All connections**. | The text is **Add or import a connection to see it here.** | |
+| F14 | Make the window as small as the program allows. Open the folder form, the **Move to Folder** dialog and the import wizard. | All buttons (**Save**, **Cancel**, **Move**, **Import…**, **Done**) are visible and can be pressed. | |
+| F15 | Open a sign-in dialog, type a password, press the undo shortcut in the password field. | The typed password does not come back from the undo history. | |
+
+### Import
+
+Use a file that you made in the source program with example data. Passwords you use in the test are
+test passwords.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| I1 | Make a mRemoteNG file with two folders (one folder inside the other), two RDP connections that inherit the port of a folder, and one SSH connection. Save it with **AES** and **GCM** and no master password. Import it (**Import…**, **mRemoteNG (confCons.xml)**). | The preview shows the folders and connections. The note says **1 SSH, VNC or other connection was skipped. FerroLink opens only Remote Desktop.** After the import, the inherited port is empty and follows the folder. | |
+| I2 | Save the same file again with a master password. Import it: first with a wrong password, then with the right one. | The wrong one shows **This password does not open the file.** The right one opens the preview. | |
+| I3 | Import a file saved with the old format (CBC) if you have one, or a file with Twofish. | The message says what to change in mRemoteNG, with the words **AES and GCM**. | |
+| I4 | Make a Remote Desktop Connection Manager file (`.rdg`) with one group, a sub-group and two servers. Import it. | The group names become folders. The servers are in the right folder. | |
+| I5 | Import one `.rdp` file, then import two files with the same name, using **Choose files…**. | One connection per file. The second file with the same name becomes `name (2)`. | |
+| I6 | Import with **Save the N passwords from the file** not ticked (the default). Then look in the password store for `dev.ferrolink` entries before and after. | No new password entries. The box is not ticked by default. | |
+| I7 | Import again with the box ticked. Look in the password store. | The result says **N passwords saved.** New entries exist. A connection that already had a password keeps it. | |
+| I8 | Import the same file twice with **Skip connections that already exist** ticked. Then again with it cleared. | The second import with the box ticked says **Imported 0 connections. N already existed and were skipped.** and adds nothing. With the box cleared, the connections are added again. | |
+| I9 | Choose **Import into** a folder, then import. | The connections are in that folder. A folder with the same name in the same place is merged, not doubled. | |
+| I10 | Choose a text file that is not XML as an mRemoteNG file. Choose an `.rdp` file that is empty. | Messages: **The file is not valid XML.** and **None of the .rdp files could be read.**. The wizard stays open; **Back** and **Cancel** work. | |
+| I11 | Open the import wizard on Windows and on macOS. Use **Choose file…** and check the file dialog shows the file type filter for the source. | The file dialog opens on both systems and the filter lists `.xml`, `.rdg` or `.rdp` files. | |
+| I12 | Start an import with passwords while a previous password save is still running (only if you can make it slow). Look at **Import…**. | **Import…** is greyed out, with the tooltip **The passwords of the last import are still being saved.** | |
+
+### Windows and macOS
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| W1 | Run F1 to F15 and I1 to I12 on Windows. Note any difference from macOS. | Same results. Note the differences. | |
+| M1 | Run F1 to F15 and I1 to I12 on macOS. Use **Cmd** where the text says **Ctrl**. | Same results. Note the differences. | |
+
+### After the check
+
+- Record every **F** in `docs/OPEN-TASKS.md`, section F, with the build number.
+- Only the tester may mark an item accepted. Until then the status of V-010, V-013, V-014 and V-034 stays
+  **built, not accepted by hand** (`docs/plan/STATUS.md`).

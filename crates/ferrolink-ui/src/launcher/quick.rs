@@ -34,15 +34,23 @@ pub struct QuickState {
     pub old_server: bool,
 }
 
+/// Whether the text asks for a tag ("tag:" in any case): such a text is never a host.
+pub fn is_tag_query(text: &str) -> bool {
+    text.trim()
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("tag:"))
+}
+
 /// The rows for `query`, best first: "Connect to" first when no saved connection matches the
-/// text exactly, then at most `MAX_MATCHES` saved connections ranked by `Store::find`.
+/// text exactly, then at most `MAX_MATCHES` saved connections ranked by `Store::find`. A tag
+/// query only lists the matches; it never offers to connect to the text.
 pub fn rank_rows(query: &str, store: &Store) -> Vec<QuickRow> {
     let text = query.trim();
     if text.is_empty() {
         return Vec::new();
     }
     let mut rows = Vec::new();
-    if store.find_exact(text).is_none() {
+    if !is_tag_query(text) && store.find_exact(text).is_none() {
         rows.push(QuickRow::ConnectTo(text.to_owned()));
     }
     rows.extend(
@@ -88,6 +96,9 @@ pub fn show(ui: &mut Ui, state: &mut QuickState, store: &Store, actions: &mut Ve
         read_keys(ui, &response, state, &rows, actions);
     }
     list_rows(ui, state, store, &rows, actions);
+    if rows.is_empty() && is_tag_query(&state.text) {
+        muted_label(ui, "No connection has this tag.");
+    }
 }
 
 /// Arrow keys move the highlight, Enter connects (Shift+Enter as admin), Esc clears the field.
@@ -184,6 +195,7 @@ fn name(response: &Response, label: &str) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::dialogs::connection_form::parse_host;
     use ferrolink_core::model::Connection;
     use ferrolink_core::store::StorePaths;
 
@@ -247,5 +259,44 @@ mod tests {
             .count();
         assert_eq!(saved, MAX_MATCHES);
         assert_eq!(rows.len(), MAX_MATCHES + 1);
+    }
+
+    #[test]
+    fn tag_query_offers_no_connect_row() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, ids) = store_with(dir.path(), &[("web01", "web01.example")]);
+        let mut tagged = store.get(ids[0]).cloned().expect("saved connection");
+        tagged.tags = vec!["web".to_owned()];
+        let mut store = store;
+        store.upsert_connection(tagged).expect("tag the connection");
+        // A tag query lists the tagged connection and never "Connect to tag:…".
+        assert_eq!(rank_rows("tag:web", &store), vec![QuickRow::Saved(ids[0])]);
+        assert_eq!(rank_rows("TAG:we", &store), vec![QuickRow::Saved(ids[0])]);
+        // No match: no row at all (the field shows the muted text).
+        assert!(rank_rows("tag:nothing", &store).is_empty());
+        assert!(is_tag_query(" Tag:x "));
+        assert!(!is_tag_query("tagging.example"));
+    }
+
+    #[test]
+    fn enter_on_a_host_never_opens_a_tag_match() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (mut store, ids) = store_with(dir.path(), &[("srv", "srv.example")]);
+        let mut conn = store.get(ids[0]).cloned().expect("saved connection");
+        conn.tags = vec!["lab.example".to_owned()];
+        store.upsert_connection(conn).expect("tag the connection");
+        // The typed host is the first row, so Enter connects to the host, not to the tag match.
+        let rows = rank_rows("lab.example", &store);
+        assert_eq!(rows[0], QuickRow::ConnectTo("lab.example".into()));
+        let action = action_for(&rows[0], false, false);
+        assert_eq!(
+            action,
+            Action::ConnectText {
+                text: "lab.example".into(),
+                admin: false,
+                legacy: false,
+            }
+        );
+        assert!(parse_host("lab.example").is_ok());
     }
 }

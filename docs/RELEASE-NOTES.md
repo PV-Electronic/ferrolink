@@ -1,5 +1,31 @@
 # FerroLink release notes
 
+## Unreleased (1.0)
+
+**Launcher**
+- **All connections** is a tree of folders. Click a folder, or press **Enter** or **Space**, to open it. **Tab** moves between the rows.
+- New buttons on the **All connections** line: **New Folder…** and **Import…**.
+- Folder menu: **New Connection Here…**, **New Folder…**, **Edit Folder…**, **Delete Folder** (empty folder) or **Delete Folder…** (folder with contents).
+- Deleting a folder with contents asks first: **Keep contents** moves the contents one level up, **Delete everything** removes them. **Undo** brings the folder back.
+- **Move to Folder…** in the **More** menu of a connection.
+- Search by tag in quick connect: `tag:web`.
+- The empty list says **Add or import a connection to see it here.**
+
+**Connection and folder forms**
+- Tags: enter them in **Tags**, separated by commas. Existing tags are offered under the field.
+- Folder: choose the folder of a connection. **No folder** is the top level.
+- Settings for everything in a folder. A connection uses its own value first, then its folder, then the defaults. **reset** removes an own value.
+- A folder never holds a password and never turns on old, insecure RDP security.
+
+**Import**
+- Import from mRemoteNG (`confCons.xml`), Remote Desktop Connection Manager (`.rdg`) and `.rdp` files.
+- Preview before the import. Passwords are imported only when you tick the box, and are stored in the password store.
+- Skips connections that already exist, so a second import of the same file adds nothing.
+- RD Gateway settings are kept, but FerroLink does not use them yet.
+
+**Sign-in dialog**
+- A typed password is removed from the undo history of the password field.
+
 ## 0.5.172 (2026-12-22)
 
 **Launcher**

@@ -1,0 +1,55 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Synthetic sample in the RDCMan schema-3 layout. Example names and placeholder values only. -->
+<RDCMan programVersion="2.7" schemaVersion="3">
+  <file>
+    <credentialsProfiles>
+      <credentialsProfile inherit="None">
+        <profileName scope="File">Admins</profileName>
+        <userName>admin</userName>
+        <password>AQAAANCMnd8BFdERjHoAwE-PLACEHOLDER</password>
+        <domain>CORP</domain>
+      </credentialsProfile>
+    </credentialsProfiles>
+    <properties>
+      <expanded>True</expanded>
+      <name>Lab</name>
+    </properties>
+    <remoteDesktop inherit="None">
+      <sameSizeAsClientArea>True</sameSizeAsClientArea>
+      <fullScreen>False</fullScreen>
+      <colorDepth>32</colorDepth>
+    </remoteDesktop>
+    <logonCredentials inherit="None">
+      <profileName scope="File">Admins</profileName>
+      <userName />
+      <password />
+      <domain />
+    </logonCredentials>
+    <connectionSettings inherit="None">
+      <connectToConsole>False</connectToConsole>
+      <port>3389</port>
+    </connectionSettings>
+    <group>
+      <properties>
+        <expanded>True</expanded>
+        <name>Web/Front</name>
+      </properties>
+      <logonCredentials inherit="FromParent" />
+      <server>
+        <properties>
+          <displayName>web one</displayName>
+          <name>web1.example.com:3390</name>
+        </properties>
+        <logonCredentials inherit="FromParent" />
+        <connectionSettings inherit="None">
+          <connectToConsole>False</connectToConsole>
+        </connectionSettings>
+      </server>
+    </group>
+  </file>
+  <smartGroup>
+    <properties>
+      <name>Smart</name>
+    </properties>
+  </smartGroup>
+</RDCMan>

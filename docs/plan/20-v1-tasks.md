@@ -11,6 +11,7 @@ Wave summary: V0 (S2, S3, S4, S6, S7 → C-1) → V1 (V-010 … V-025, parallel)
 ## C-1 Contract extension for 1.0
 
 - Wave V0 (after the spikes) · Model: ferrolink-spike (Sonnet) · Depends: T-033, S2, S3, S6, S7
+- **Milestone 1 (owner decision 2026-12-22):** the folder, tag and import parts of this task are done in `02-contracts.md`, section "1.0, milestone 1". Schema stays 1 (no v2 migration; item 1's `schema_version` 2 and `bulk_update` are dropped for now). Expanded folders are stored in `state.toml` (`StateFile::expanded_folders`), not in `AppSettings.tree_expanded` (item 9). The remaining items (session, term, vault, hooks) stay for later milestones. Milestone 1 has no dependency on T-033 or the spikes S2 to S7.
 - Owns: `docs/plan/02-contracts.md`, `crates/ferrolink-core/src/model.rs` (types only), `crates/*/src/api.rs` (types/signatures only), `crates/*/Cargo.toml`, new crates' skeletons `crates/ferrolink-term`, `crates/ferrolink-import`, `crates/ferrolink-vault`, and the hook stubs listed in item 8
 - Carried over from T-001: `russh` is in no crate because it did not resolve with `ironrdp` 0.17. Resolve this and add it to the transport and term crates; V-017 and V-024 depend on it.
 - Goal: freeze the 1.0 interfaces before parallel work, as T-001 did for MVP, using what the spikes found. Also update any V-task text the spikes made wrong.
@@ -62,6 +63,8 @@ Wave summary: V0 (S2, S3, S4, S6, S7 → C-1) → V1 (V-010 … V-025, parallel)
 ## V-010 Store: folders, tags, bulk edit, schema v2
 
 - Wave V1 · Model: implementer · Depends: C-1
+- **Milestone 1 status (2026-12-22):** built, not accepted by hand.
+- **Milestone 1 (owner decision 2026-12-22):** done without bulk edit (`bulk_update_sets_only_some_fields` is not part of it). Schema stays 1: no migration, so `v1_file_migrates_on_write` is replaced by `schema_version_stays_1`. `concurrent_folder_and_connection_writes` is covered by `two_stores_write_folders_and_connections`. Expanded folders go to `state.toml` (`expanded_folders_survive_reopen`). Tests are in `crates/ferrolink-core/tests/store_folders.rs`. No dependency on T-033 or the spikes.
 - Owns: `crates/ferrolink-core/src/store/mod.rs`, `crates/ferrolink-core/src/store/folders.rs`, `crates/ferrolink-core/tests/store_folders.rs`
 - Steps: implement C-1 Store additions with the same lock → re-read → apply → atomic write pattern. `delete_folder` with `MoveChildrenToParent` re-parents sub-folders and connections; with `DeleteChildren` deletes the subtree and returns the deleted connection ids (caller deletes their secrets). Reject cycles in `upsert_folder` (a folder cannot become its own descendant) with `StoreError::Invalid`. `folder_path` joins names with `/`; `find_by_path` matches case-insensitively, last segment = connection name. Migration: reading schema 1 works; the next write writes 2.
 - Tests: `folder_cycle_rejected`, `delete_folder_moves_children`, `delete_folder_deletes_subtree`, `bulk_update_sets_only_some_fields`, `folder_path_and_find_by_path`, `v1_file_migrates_on_write`, `concurrent_folder_and_connection_writes`.
@@ -90,6 +93,8 @@ Wave summary: V0 (S2, S3, S4, S6, S7 → C-1) → V1 (V-010 … V-025, parallel)
 ## V-013 Import mRemoteNG confCons.xml
 
 - Wave V1 · Model: ferrolink-spike (Sonnet: reverse-engineered format and crypto) · Depends: C-1
+- **Milestone 1 status (2026-12-22):** built, not accepted by hand. The text below about the skeleton is superseded by the build. Real mRemoteNG export not tested.
+- **Milestone 1 (owner decision 2026-12-22), original scope:** only the crate skeleton was in place: `crates/ferrolink-import` with the C11 API, and `mremoteng::plan(path, password)` returns "not available yet" until this task is built. The import security rule (no `legacy_security`, no certificate pin, no password unless `save_passwords`) is in the API module comment. No dependency on T-033 or the spikes for this milestone; the reverse-engineering note above still applies to the implementation.
 - Owns: `crates/ferrolink-import/src/mremoteng.rs`, `crates/ferrolink-import/tests/fixtures/mremoteng/**`, `crates/ferrolink-import/tests/mremoteng.rs`
 - Reads: mRemoteNG source on GitHub: the XML deserializer for confCons (schema 2.6+) and the AEAD cryptography provider (AES-GCM, PBKDF2 key derivation, default password "mR3m"). Verify every detail against the source; do not guess.
 - Steps:
@@ -103,6 +108,8 @@ Wave summary: V0 (S2, S3, S4, S6, S7 → C-1) → V1 (V-010 … V-025, parallel)
 ## V-014 Import RDCMan .rdg and .rdp batches
 
 - Wave V1 · Model: implementer · Depends: C-1
+- **Milestone 1 status (2026-12-22):** built, not accepted by hand. The text below about the skeleton is superseded. A real `.rdg` file is not tested.
+- **Milestone 1 (owner decision 2026-12-22), original scope:** the skeleton was in place: `rdcman::plan`, `rdpbatch::plan` and `apply::apply` return "not available yet" until this task is built. `Store::import_batch` (one atomic write) is available for `apply`. No dependency on T-033 or the spikes for this milestone.
 - Owns: `crates/ferrolink-import/src/rdcman.rs`, `crates/ferrolink-import/src/rdpbatch.rs`, `crates/ferrolink-import/src/lib.rs`, `crates/ferrolink-import/src/api.rs` (bodies), `crates/ferrolink-import/tests/rdcman.rs`, fixtures under `tests/fixtures/rdcman/**`
 - Steps: `.rdg` (schema 3): `group` → Folder, `server/properties/name` → host, `displayName` → name, `logonCredentials` username/domain (passwords are DPAPI-protected and Windows-only: not imported, one warning), `remoteDesktop` size and full-screen, `connectionSettings/port`; `inherit="FromParent"` → `None`. `rdpbatch`: each file through `rdpfile::to_connection`, name collisions get " (2)". `plan_import` dispatches by source; `apply_import` creates folders first (re-mapping ids), then connections, then credentials into the secret store; returns counts.
 - Tests: `rdg_groups_become_folders`, `rdg_inherit_from_parent_is_none`, `rdg_password_warning`, `rdp_batch_name_collisions`, `apply_import_under_folder`.
@@ -234,6 +241,8 @@ Wave summary: V0 (S2, S3, S4, S6, S7 → C-1) → V1 (V-010 … V-025, parallel)
 ## V-034 Import wizard UI
 
 - Wave V2 · Model: implementer · Depends: V-013, V-014
+- **Milestone 1 status (2026-12-22):** built, not accepted by hand. The wizard and the **Import…** button are in `ferrolink-ui`.
+- **Milestone 1 (owner decision 2026-12-22), original scope:** the dependencies `ferrolink-import` and `rfd` are added to `ferrolink-ui` so the wizard can use them; no UI code was planned for milestone 1. Depends on V-013 and V-014 as before, not on T-033 or the spikes.
 - Owns: `crates/ferrolink-ui/src/dialogs/import_wizard.rs`
 - Steps: three steps: choose source (mRemoteNG, RDCMan, .rdp files) and file(s) → password prompt if needed → preview tree with counts and warnings, target folder, "Import credentials into keychain" checkbox → apply and show the summary.
 - Tests: `wizard_step_transitions`, `summary_text`.

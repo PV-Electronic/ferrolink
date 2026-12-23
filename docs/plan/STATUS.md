@@ -48,11 +48,11 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | S4 | Spike: high-res performance | V0 | spike (Sonnet) | T-033 | todo | | |
 | S6 | Spike: Kerberos, KDC proxy, RD Gateway | V0 | spike (Sonnet) | T-033 | todo | | |
 | S7 | Spike: tabs and keyboard grab | V0 | spike (Sonnet) | T-033 | todo | | |
-| V-010 | Store: folders, tags, bulk, v2 | V1 | Haiku | C-1 | todo | | |
+| V-010 | Store: folders, tags, bulk, v2 | V1 | Haiku | C-1 | built, not accepted by hand | | milestone 1 without bulk edit; schema stays 1; tests in crates/ferrolink-core/tests/store_folders.rs |
 | V-011 | Credential profile chain | V1 | Haiku | C-1 | todo | | |
 | V-012 | Encrypted vault | V1 | spike (Sonnet) | C-1 | todo | | |
-| V-013 | Import mRemoteNG | V1 | spike (Sonnet) | C-1 | todo | | |
-| V-014 | Import RDCMan + .rdp batch | V1 | Haiku | C-1 | todo | | |
+| V-013 | Import mRemoteNG | V1 | spike (Sonnet) | C-1 | built, not accepted by hand | | a real mRemoteNG export is not tested; files from 2.7 to 2.9 are tested only with our own files |
+| V-014 | Import RDCMan + .rdp batch | V1 | Haiku | C-1 | built, not accepted by hand | | a real .rdg file is not tested |
 | V-015 | .rdp gateway keys + export | V1 | Haiku | C-1 | todo | | |
 | V-016 | SOCKS5 + HTTP CONNECT | V1 | Haiku | C-1 | todo | | |
 | V-017 | SSH jump host | V1 | Haiku | C-1 | todo | | |
@@ -64,11 +64,11 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | V-023 | PQ policy enforcement | V1 | Haiku | C-1 S3 | todo | | |
 | V-024 | Terminal engine | V1 | Haiku | C-1 V-017 | todo | | |
 | V-025 | Keyboard grab per OS | V1 | spike (Sonnet) | C-1 S7 | todo | | |
-| V-030 | Manager mode | V2 | Haiku | V-010 V-011 T-024 T-025 | todo | | |
+| V-030 | Manager mode | V2 | Haiku | V-010 V-011 T-024 T-025 | todo | | milestone 1 has the folder tree in the launcher (built, not accepted by hand); drag and drop and bulk edit are not in milestone 1 |
 | V-031 | Tabbed workspace | V2 | Haiku | S7 V-025 T-029 | todo | | |
 | V-032 | Form: 1.0 fields | V2 | Haiku | V-010 V-016 V-017 V-018 | todo | | |
 | V-033 | Terminal UI | V2 | Haiku | V-024 V-030 | todo | | |
-| V-034 | Import wizard UI | V2 | Haiku | V-013 V-014 | todo | | |
+| V-034 | Import wizard UI | V2 | Haiku | V-013 V-014 | built, not accepted by hand | | wizard and the Import button are in milestone 1; manual checks in docs/testing/release-check.md section 6 |
 | V-036 | CLI 1.0 | V2 | Haiku | C-1 V-018 | todo | | |
 | V-040 | Signed installers + auto-update | V3 | Haiku | T-032 | todo | | |
 | V-041 | Scale and performance tests | V3 | Haiku | V-010 V-030 | todo | | |

@@ -28,6 +28,23 @@ FerroLink asks again when:
 - the session was started with `/public`, which saves nothing;
 - the password store did not keep the password (see the messages above).
 
+## Folders and tags
+
+| Message | What to do |
+|---|---|
+| the folder name must not be empty | Type a name |
+| the folder name must not contain '/' | Remove the `/`. A name is one level, so use a second folder for the next level |
+| the parent folder does not exist | Choose another parent folder, or **No folder** |
+| a folder cannot be moved into one of its own subfolders | Choose a folder that is not inside the one you move |
+| the parent folder is part of a loop in the folder tree | Choose another parent folder. Such a loop is not allowed in the file |
+| folders can be nested at most 32 levels deep | Move the folder to a higher level |
+| No connection has this tag. | Check the spelling after `tag:`. Tags are not case sensitive |
+
+## Import
+
+Messages about import files, and what to do, are on the [Import connections](import.md) page.
+Passwords that could not be saved during an import are listed there too.
+
 ## Log files
 
 One file per program run, kept for 7 days. Where it is depends on your system: see the page for

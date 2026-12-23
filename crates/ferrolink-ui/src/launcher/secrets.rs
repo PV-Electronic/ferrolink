@@ -81,15 +81,16 @@ impl SecretJobs {
         }
     }
 
-    /// Starts `job` for connection `id`. Returns false when no thread could be started.
-    pub fn start(&mut self, job: Job, id: ConnectionId) -> bool {
+    /// Starts `job` for the connections `ids` in one thread. Returns false when no thread could
+    /// be started.
+    pub fn start(&mut self, job: Job, ids: Vec<ConnectionId>) -> bool {
         let secrets = Arc::clone(&self.secrets);
         let sender = self.sender.clone();
         let ctx = self.ctx.clone();
         let spawned = thread::Builder::new()
             .name("ferrolink-secrets".to_owned())
             .spawn(move || {
-                let ok = delete_keys(secrets.as_ref(), job, id);
+                let ok = delete_keys(secrets.as_ref(), job, &ids);
                 // The receiver lives in the launcher; it is gone only after exit.
                 let _ = sender.send(Outcome { job, ok });
                 ctx.request_repaint();
@@ -98,7 +99,7 @@ impl SecretJobs {
         if started {
             self.running += 1;
         } else {
-            tracing::warn!(connection_id = %id, "could not start the secret deletion thread");
+            tracing::warn!("could not start the secret deletion thread");
         }
         started
     }
@@ -126,13 +127,15 @@ impl SecretJobs {
     }
 }
 
-/// Deletes the keys of one job. A failure is logged with the connection id only.
-fn delete_keys(secrets: &dyn SecretStore, job: Job, id: ConnectionId) -> bool {
+/// Deletes the keys of one job for every connection. A failure is logged with the connection id only.
+fn delete_keys(secrets: &dyn SecretStore, job: Job, ids: &[ConnectionId]) -> bool {
     let mut ok = true;
-    for key in keys_of(job, id) {
-        if let Err(err) = secrets.delete(&key) {
-            log_failure(job, id, &err);
-            ok = false;
+    for &id in ids {
+        for key in keys_of(job, id) {
+            if let Err(err) = secrets.delete(&key) {
+                log_failure(job, id, &err);
+                ok = false;
+            }
         }
     }
     ok
@@ -149,46 +152,56 @@ fn log_failure(job: Job, id: ConnectionId, err: &SecretError) {
 }
 
 impl Launcher {
-    /// Removes the passwords of a removed connection, unless it is back in the store.
-    pub(super) fn purge_secrets(&mut self, id: ConnectionId) {
-        // Another process may have saved the connection again: read the files first.
+    /// Removes the passwords of removed connections, unless they are back in the store. The
+    /// files are read once and all the passwords go to one background job.
+    pub(super) fn purge_secrets(&mut self, ids: Vec<ConnectionId>) {
+        if ids.is_empty() {
+            return;
+        }
+        // An import still saving passwords may write the ones of these connections: wait for it.
+        if self.import_saving() {
+            self.deferred_purge.extend(ids);
+            return;
+        }
+        // Another process may have saved a connection again: read the files first.
         if let Err(err) = self.store.reload_if_changed() {
             tracing::warn!(
-                connection_id = %id,
                 error = %err,
-                "could not reload the connections; the saved password is kept"
+                "could not reload the connections; the saved passwords are kept"
             );
             return;
         }
-        if self.store.get(id).is_some() {
-            // Restored or saved again: its passwords are still in use.
+        // Restored or saved again: its passwords are still in use.
+        let gone: Vec<ConnectionId> = ids
+            .into_iter()
+            .filter(|id| self.store.get(*id).is_none())
+            .collect();
+        if gone.is_empty() {
             return;
         }
-        if !self.secret_jobs.start(Job::Purge, id) {
+        if !self.secret_jobs.start(Job::Purge, gone) {
             self.toasts.push(DELETE_FAILED, None);
         }
     }
 
-    /// Purges the passwords of removed connections whose Undo toast has ended.
+    /// Purges the passwords of removed items whose Undo toast has ended.
     pub(super) fn sweep_undo(&mut self) {
         let toasts = &self.toasts;
         let mut expired = Vec::new();
-        self.undo.retain(|(toast, conn)| {
+        self.undo.retain(|(toast, removed)| {
             let alive = toasts.is_alive(*toast);
             if !alive {
-                expired.push(conn.id);
+                expired.extend(removed.connection_ids());
             }
             alive
         });
-        for id in expired {
-            self.purge_secrets(id);
-        }
+        self.purge_secrets(expired);
     }
 
     /// Removes the saved password of one connection on request.
     pub(super) fn forget_password(&mut self, id: ConnectionId) {
         self.credentials.remove(&id);
-        if !self.secret_jobs.start(Job::Forget, id) {
+        if !self.secret_jobs.start(Job::Forget, vec![id]) {
             self.toasts.push(DELETE_FAILED, None);
         }
     }
@@ -208,11 +221,20 @@ impl Launcher {
         }
     }
 
-    /// On exit: purges every pending Undo, then waits up to `EXIT_WAIT` for the deletions.
+    /// On exit: waits for an import's passwords, purges every pending Undo, then waits for the
+    /// deletions. All the waiting shares one deadline of `EXIT_WAIT`.
     pub(super) fn shut_down(&mut self) {
-        for (_, conn) in std::mem::take(&mut self.undo) {
-            self.purge_secrets(conn.id);
+        let deadline = Instant::now() + EXIT_WAIT;
+        let left = || deadline.saturating_duration_since(Instant::now());
+        if let Some(wizard) = self.import.as_mut() {
+            wizard.wait(left());
         }
-        self.secret_jobs.wait(EXIT_WAIT);
+        let mut pending: Vec<ConnectionId> = std::mem::take(&mut self.undo)
+            .into_iter()
+            .flat_map(|(_, removed)| removed.connection_ids())
+            .collect();
+        pending.append(&mut self.deferred_purge);
+        self.purge_secrets(pending);
+        self.secret_jobs.wait(left());
     }
 }

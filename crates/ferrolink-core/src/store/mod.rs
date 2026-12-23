@@ -1,5 +1,6 @@
 //! Owned by T-011: store files, locking, atomic writes and reload (Contract C2).
 
+mod folders;
 mod io;
 mod lock;
 pub mod state;
@@ -10,11 +11,12 @@ use std::path::{Path, PathBuf};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
+pub use self::folders::{DeleteFolderMode, DeletedFolder};
 use self::io::FileStamp;
 use self::lock::WriteLock;
 use crate::model::{
-    self, CertPin, Connection, ConnectionId, ConnectionSettings, Folder, Profile, RecentEntry,
-    ResolvedSettings,
+    self, CertPin, Connection, ConnectionId, ConnectionSettings, Folder, FolderId, Profile,
+    RecentEntry, ResolvedSettings,
 };
 
 /// Locations of the files of one store.
@@ -173,6 +175,8 @@ pub struct StateFile {
     pub never_save_hosts: Vec<String>,
     /// How the user left the session's action panel.
     pub session_panel: PanelState,
+    /// Folders expanded in the connection tree (1.0), no duplicates.
+    pub expanded_folders: Vec<FolderId>,
 }
 
 /// Position and visibility of the session's action panel. Kept in `state.toml`.
@@ -213,10 +217,16 @@ pub enum StoreError {
     /// Unknown connection id.
     #[error("connection not found: {0}")]
     NotFound(ConnectionId),
+    /// A value breaks a rule; the message is a sentence for the user.
+    #[error("{0}")]
+    Invalid(String),
+    /// Unknown folder id.
+    #[error("folder not found: {0}")]
+    FolderNotFound(FolderId),
 }
 
 /// A store file: its content type and the checks applied when it is read or written.
-trait Document: Serialize + DeserializeOwned + Default {
+trait Document: Serialize + DeserializeOwned + Default + Clone {
     /// Checks content just read from disk.
     fn check(&mut self) -> Result<(), StoreError> {
         Ok(())
@@ -289,7 +299,11 @@ fn mutate<T: Document, R>(
     f: impl FnOnce(&mut T) -> Result<R, StoreError>,
 ) -> Result<R, StoreError> {
     if read_only {
-        return f(&mut doc.value);
+        // Work on a copy: memory changes only when the whole change is valid.
+        let mut copy = doc.value.clone();
+        let result = f(&mut copy)?;
+        doc.value = copy;
+        return Ok(result);
     }
     let _lock = WriteLock::acquire(lock_path)?;
     let (mut value, _) = io::read_toml::<T>(&doc.path)?;
@@ -325,7 +339,8 @@ fn normalize(text: &str) -> String {
     text.trim().to_lowercase()
 }
 
-/// Rank of a connection for a normalized query: 0 exact, 1 prefix, 2 substring.
+/// Rank of a connection for a normalized query: 0 exact, 1 prefix, 2 substring, 3 a tag
+/// contains the query (tags rank last, so they never beat a name or host).
 fn match_rank(conn: &Connection, query: &str) -> Option<u8> {
     let name = conn.name.to_lowercase();
     let host = conn.host.to_lowercase();
@@ -336,6 +351,8 @@ fn match_rank(conn: &Connection, query: &str) -> Option<u8> {
         Some(1)
     } else if fields.iter().any(|f| f.contains(query)) {
         Some(2)
+    } else if conn.tags.iter().any(|t| t.to_lowercase().contains(query)) {
+        Some(3)
     } else {
         None
     }
@@ -419,10 +436,14 @@ impl Store {
 
     /// Case-insensitive match on name or host, best first.
     ///
-    /// Exact matches come first, then prefixes, then substrings; ties are ordered by name
-    /// (case-insensitive), then by id.
+    /// Exact matches come first, then prefixes, then substrings, then tag substrings; ties are
+    /// ordered by name (case-insensitive), then by id. A query `tag:x` returns the connections
+    /// with a tag that starts with `x` (every tagged connection for `tag:` alone), by name.
     pub fn find(&self, query: &str) -> Vec<&Connection> {
         let query = normalize(query);
+        if let Some(prefix) = query.strip_prefix("tag:") {
+            return self.tagged_connections(prefix.trim());
+        }
         let mut hits: Vec<(u8, &Connection)> = self
             .connections()
             .iter()

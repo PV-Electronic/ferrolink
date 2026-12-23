@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use egui::{RichText, Ui};
+use egui::{Align, Button, Label, Layout, RichText, Ui};
 use ferrolink_core::model::{ConnectResult, Connection, ConnectionId};
 use ferrolink_core::store::state::visible_recents;
 use ferrolink_core::store::Store;
@@ -13,8 +13,14 @@ use super::spawn::{LaunchTarget, DEFAULT_PORT};
 use super::time::relative_time;
 use crate::dialogs::connection_form::HostInput;
 use crate::session_state::SessionState;
-use crate::theme::palette;
+use crate::theme::{metrics, palette, Platform};
 use crate::widgets::{icon_button, muted_label, star_toggle};
+
+/// Width of the host column of a saved row, in points.
+const HOST_WIDTH: f32 = 160.0;
+
+/// Narrowest the name of a saved row is cut to, in points.
+const NAME_MIN_WIDTH: f32 = 80.0;
 
 /// The reported state of the servers that have a running session, by (host in lower case, port).
 pub type OpenStates = HashMap<(String, u16), SessionState>;
@@ -37,7 +43,7 @@ fn state_dot(ui: &mut Ui, open: &OpenStates, host: &str, port: u16, last_failed:
 const RECENT_ROWS: usize = 10;
 
 /// What a menu entry does with a saved connection.
-type MenuAction = fn(&Connection) -> Action;
+pub(super) type MenuAction = fn(&Connection) -> Action;
 
 /// Direct entries before the More submenu, in order. The menu is drawn from these tables.
 const MENU_BEFORE_MORE: [(&str, MenuAction); 3] = [
@@ -53,11 +59,12 @@ const MENU_BEFORE_MORE: [(&str, MenuAction); 3] = [
 ];
 
 /// Entries of the More submenu (2 to 6).
-const MENU_MORE_ITEMS: [(&str, MenuAction); 3] = [
+const MENU_MORE_ITEMS: [(&str, MenuAction); 4] = [
     (MENU_DUPLICATE, |conn| Action::Duplicate(conn.id)),
     (MENU_COPY_HOSTNAME, |conn| {
         Action::CopyHost(conn.host.clone())
     }),
+    (MENU_MOVE, |conn| Action::MoveTo(conn.id)),
     (MENU_FORGET_PASSWORD, |conn| Action::ForgetPassword(conn.id)),
 ];
 
@@ -76,6 +83,8 @@ pub const MENU_MORE: &str = "More";
 pub const MENU_DUPLICATE: &str = "Duplicate";
 /// Menu text: copy the host name to the clipboard.
 pub const MENU_COPY_HOSTNAME: &str = "Copy Hostname";
+/// Menu text: choose another folder for the connection; opens a dialog, so it carries the ellipsis.
+pub const MENU_MOVE: &str = "Move to Folder\u{2026}";
 /// Menu text: delete the saved password of this connection.
 pub const MENU_FORGET_PASSWORD: &str = "Forget Saved Password";
 /// Menu text: remove the connection (Undo is offered).
@@ -126,6 +135,8 @@ fn row_label(conn: &Connection) -> String {
 
 /// The newest recent entries, as rows.
 pub fn recent_rows(store: &Store) -> Vec<RecentRow> {
+    // A saved connection is matched by the port it really uses, inherited ones included. Only
+    // connections on the recent host are resolved.
     visible_recents(store.state(), RECENT_ROWS)
         .into_iter()
         .map(|entry| {
@@ -136,7 +147,7 @@ pub fn recent_rows(store: &Store) -> Vec<RecentRow> {
                 .or_else(|| {
                     store.connections().iter().find(|c| {
                         c.host.eq_ignore_ascii_case(&entry.host)
-                            && c.settings.port.unwrap_or(DEFAULT_PORT) == entry.port
+                            && store.resolve(c).port == entry.port
                     })
                 });
             let target = match saved {
@@ -173,38 +184,8 @@ pub fn favorites(
         muted_label(ui, "No favorites yet.");
     }
     for conn in rows {
-        saved_row(ui, conn, open, selected == Some(conn.id), actions);
-    }
-}
-
-/// Every saved connection, favorites included, by name without regard to case; ties by host.
-pub fn all_rows(store: &Store) -> Vec<&Connection> {
-    sorted_by_name(store.connections().iter().collect())
-}
-
-/// Sorts connections by name, then host, ignoring case.
-fn sorted_by_name(mut rows: Vec<&Connection>) -> Vec<&Connection> {
-    rows.sort_by_cached_key(|conn| (conn.name.to_lowercase(), conn.host.to_lowercase()));
-    rows
-}
-
-/// Draws every saved connection. Rows get their own id salt, so they do not clash with the
-/// same connection in Favorites or Recent. A click connects.
-pub fn all_connections(
-    ui: &mut Ui,
-    store: &Store,
-    open: &OpenStates,
-    selected: Option<ConnectionId>,
-    actions: &mut Vec<Action>,
-) {
-    let rows = all_rows(store);
-    if rows.is_empty() {
-        muted_label(ui, "Add a connection to see it here.");
-        return;
-    }
-    for conn in rows {
-        ui.push_id(("all-connections", conn.id), |ui| {
-            saved_row(ui, conn, open, selected == Some(conn.id), actions);
+        ui.push_id(("favorite", conn.id), |ui| {
+            saved_row(ui, store, conn, open, selected == Some(conn.id), actions);
         });
     }
 }
@@ -273,24 +254,49 @@ pub fn recents(ui: &mut Ui, store: &Store, open: &OpenStates, actions: &mut Vec<
     }
 }
 
-/// One saved connection in the favorites: star, name, host, and the context menu.
-fn saved_row(
+/// One saved connection: state dot, star, name, host, edit button, and the context menu. The
+/// name is cut off to the width left over, so a long name never widens the window. The port
+/// is the one the connection really uses (its folders and the defaults included).
+pub fn saved_row(
     ui: &mut Ui,
+    store: &Store,
     conn: &Connection,
     open: &OpenStates,
     selected: bool,
     actions: &mut Vec<Action>,
-) {
+) -> Vec<egui::Id> {
+    let port = store.resolve(conn).port;
+    let height = metrics(Platform::current()).control_height;
+    let mut ids = Vec::new();
     ui.horizontal(|ui| {
-        let port = conn.settings.port.unwrap_or(DEFAULT_PORT);
         state_dot(ui, open, &conn.host, port, false);
         let mut favorite = conn.favorite;
-        if star_toggle(ui, &mut favorite).clicked() {
+        let star = star_toggle(ui, &mut favorite);
+        ids.push(star.id);
+        if star.clicked() {
             actions.push(Action::ToggleFavorite(conn.id));
         }
-        let row = ui.selectable_label(selected, &conn.name);
-        muted_label(ui, &conn.host);
-        if icon_button(ui, "\u{270f}", MENU_EDIT).clicked() {
+        // The gaps between the widgets are taken off the name, so the row stays in its width.
+        let gap = ui.spacing().item_spacing.x;
+        let name_width =
+            (ui.available_width() - HOST_WIDTH - height - 2.0 * gap).max(NAME_MIN_WIDTH);
+        let row = ui
+            .allocate_ui_with_layout(
+                egui::vec2(name_width, height),
+                Layout::left_to_right(Align::Center),
+                |ui| ui.add(Button::selectable(selected, conn.name.as_str()).truncate()),
+            )
+            .inner;
+        ids.push(row.id);
+        let colour = palette(ui.visuals().dark_mode).muted;
+        ui.allocate_ui_with_layout(
+            egui::vec2(HOST_WIDTH, height),
+            Layout::left_to_right(Align::Center),
+            |ui| ui.add(Label::new(RichText::new(conn.host.as_str()).color(colour)).truncate()),
+        );
+        let edit = icon_button(ui, "\u{270f}", MENU_EDIT);
+        ids.push(edit.id);
+        if edit.clicked() {
             actions.push(Action::Edit(conn.id));
         }
         if row.clicked() {
@@ -304,10 +310,11 @@ fn saved_row(
         }
         row.context_menu(|ui| context_menu(ui, conn, actions));
     });
+    ids
 }
 
 /// One button of a menu; closes the menu and returns true when it was clicked.
-fn menu_item(ui: &mut Ui, label: &str) -> bool {
+pub(super) fn menu_item(ui: &mut Ui, label: &str) -> bool {
     let clicked = ui.button(label).clicked();
     if clicked {
         ui.close();
@@ -316,7 +323,7 @@ fn menu_item(ui: &mut Ui, label: &str) -> bool {
 }
 
 /// The right-click menu of a saved connection, drawn from the menu tables.
-fn context_menu(ui: &mut Ui, conn: &Connection, actions: &mut Vec<Action>) {
+pub(super) fn context_menu(ui: &mut Ui, conn: &Connection, actions: &mut Vec<Action>) {
     menu_entries(ui, conn, &MENU_BEFORE_MORE, actions);
     ui.menu_button(MENU_MORE, |ui| {
         menu_entries(ui, conn, &MENU_MORE_ITEMS, actions)
@@ -369,37 +376,6 @@ mod tests {
     }
 
     #[test]
-    fn all_connections_sorted_by_name() {
-        let dir = tempfile::tempdir().expect("temp dir");
-        let mut store = Store::open(StorePaths::in_dir(dir.path())).expect("open temp store");
-        // (name, host, favorite): favorites are listed too.
-        for (name, host, favorite) in [
-            ("charlie", "c.example", false),
-            ("Bravo", "b.example", true),
-            ("alpha", "z.example", false),
-            ("alpha", "a.example", true),
-        ] {
-            let mut conn = Connection::new(host);
-            conn.name = name.to_owned();
-            conn.favorite = favorite;
-            store.upsert_connection(conn).expect("save temp connection");
-        }
-        let order: Vec<(&str, &str)> = all_rows(&store)
-            .iter()
-            .map(|c| (c.name.as_str(), c.host.as_str()))
-            .collect();
-        assert_eq!(
-            order,
-            [
-                ("alpha", "a.example"),
-                ("alpha", "z.example"),
-                ("Bravo", "b.example"),
-                ("charlie", "c.example"),
-            ]
-        );
-    }
-
-    #[test]
     fn context_menu_follows_the_menu_rules() {
         use std::collections::HashSet;
         // Direct entries: the two tables before and after More, plus More itself.
@@ -425,10 +401,10 @@ mod tests {
                     "not Title Case: {label}"
                 );
             }
-            // The ellipsis only on entries that open a dialog: Edit.
+            // The ellipsis only on entries that open a dialog: Edit and Move to Folder.
             assert_eq!(
                 label.ends_with('\u{2026}'),
-                label == MENU_EDIT,
+                [MENU_EDIT, MENU_MOVE].contains(&label),
                 "ellipsis on {label}"
             );
         }

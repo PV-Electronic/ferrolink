@@ -5,6 +5,8 @@ FerroLink is a remote desktop (RDP) client and connection manager by PV-Electron
 ## All systems
 
 - [Connections](shared/connections.md): quick connect, saved connections, favorites, recent list
+- [Folders and tags](shared/folders-and-tags.md): folders, settings in folders, tags, search by tag
+- [Import connections](shared/import.md): mRemoteNG, Remote Desktop Connection Manager and .rdp files
 - [The session window](shared/session.md): action panel, full screen, clipboard, certificates
 - [Help with problems](shared/troubleshooting.md)
 - [Frequently asked questions](shared/faq.md)

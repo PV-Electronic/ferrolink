@@ -59,7 +59,7 @@ const SIGNATURE_KEYS: &[&str] = &["signature", "signscope"];
 
 const DEFAULT_RDP_PORT: u16 = 3389;
 const DEFAULT_GATEWAY_PORT: u16 = 443;
-const GATEWAY_WARNING: &str = "RD Gateway is supported from 1.0";
+const GATEWAY_WARNING: &str = "RD Gateway settings are kept, but FerroLink does not use them yet.";
 const NLA_WARNING: &str = "this file disables server authentication or NLA; FerroLink always uses NLA and verifies the certificate";
 const PASSWORD_WARNING: &str = "stored mstsc passwords are Windows-only and were not imported";
 
@@ -709,7 +709,7 @@ mod tests {
         );
         assert!(has_warning(
             &result.warnings,
-            "RD Gateway is supported from 1.0"
+            "RD Gateway settings are kept, but FerroLink does not use them yet."
         ));
         assert_eq!(
             result

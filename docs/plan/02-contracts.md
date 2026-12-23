@@ -689,3 +689,124 @@ A connection whose own `legacy_security` is `Some(true)` connects to a Standard-
 server without the warning dialog. Defaults, profiles and .rdp files never count. Without the
 switch the warning shows and "Connect anyway" applies to that attempt only. This replaces "the
 warning appears on every connect" wherever the plan and review documents say so.
+
+## 1.0, milestone 1: folders, tags, import
+
+Owner decisions (2026-12-22) that replace the C-1 text where they differ:
+
+- `schema_version` stays **1**. Folders, tags and folder ids are already in the v1 format and 0.5.x versions keep them when they write, so a bump would only lock users out of older versions. No migration.
+- Expanded folders are stored in `state.toml` (`StateFile::expanded_folders`), not in `settings.toml`.
+- No bulk edit in this milestone (`bulk_update` is dropped from C-1 item 1 for now).
+- This milestone does not depend on T-033 or on the spikes (S2 to S7). It may run before them.
+
+### C2 additions (`ferrolink-core::store`, file `store/folders.rs`)
+
+```rust
+// StoreError gains:
+#[error("{0}")] Invalid(String),            // a rule was broken; the text is a sentence for the user
+#[error("folder not found: {0}")] FolderNotFound(FolderId),
+
+// StateFile gains (serde default, old files load):
+pub expanded_folders: Vec<FolderId>,         // no duplicates; dropped when the folder no longer exists
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteFolderMode { MoveChildrenToParent, DeleteChildren }
+
+#[derive(Debug, Clone)]
+pub struct DeletedFolder {
+    pub folders: Vec<Folder>,                // removed folders as they were; the deleted folder first
+    pub connections: Vec<Connection>,        // removed connections as they were (DeleteChildren only)
+    pub moved_folders: Vec<FolderId>,        // sub-folders moved to the parent (MoveChildrenToParent)
+    pub moved_connections: Vec<ConnectionId>,// connections moved to the parent (MoveChildrenToParent)
+    pub root: FolderId,                      // id of the deleted folder
+}
+
+impl Store {
+    pub fn folder(&self, id: FolderId) -> Option<&Folder>;
+    /// Sorted by name ignoring case, then id. `None` also returns folders that would be hidden
+    /// otherwise: a missing parent, and one folder (smallest id) of each parent cycle.
+    pub fn child_folders(&self, parent: Option<FolderId>) -> Vec<&Folder>;
+    /// Sorted by name then host, ignoring case. `None` also returns connections whose folder does not exist.
+    pub fn connections_in(&self, folder: Option<FolderId>) -> Vec<&Connection>;
+    /// Name trimmed. Empty name, '/' in the name, missing parent, cycle, or more than 32 levels
+    /// (the folder's own subtree included) -> Invalid. Validated on the re-read data; nothing is written on error.
+    pub fn upsert_folder(&mut self, folder: Folder) -> Result<(), StoreError>;
+    /// MoveChildrenToParent re-parents sub-folders and connections (a loop can make a child the
+    /// target itself; it then goes to the top level). DeleteChildren removes the whole subtree.
+    /// Survives cycles in the data.
+    pub fn delete_folder(&mut self, id: FolderId, mode: DeleteFolderMode) -> Result<DeletedFolder, StoreError>;
+    /// Undo in one write. Items whose id exists again are left alone. Moved items go back only
+    /// if they still exist and still sit where the delete put them. A folder whose parent is gone
+    /// is restored at the top level.
+    pub fn restore_folder(&mut self, deleted: DeletedFolder) -> Result<(), StoreError>;
+    /// FolderNotFound for an unknown folder (not for `None`), NotFound for an unknown connection.
+    pub fn move_connection(&mut self, id: ConnectionId, folder: Option<FolderId>) -> Result<(), StoreError>;
+    pub fn set_tags(&mut self, id: ConnectionId, tags: Vec<String>) -> Result<(), StoreError>;
+    /// Trim, drop empty, drop duplicates ignoring case (first spelling kept), order kept.
+    pub fn clean_tags(tags: impl IntoIterator<Item = String>) -> Vec<String>;
+    /// Distinct ignoring case, sorted.
+    pub fn all_tags(&self) -> Vec<String>;
+    /// "Datacenter/Web"; "" for an unknown folder. Loop-safe.
+    pub fn folder_path(&self, id: FolderId) -> String;
+    /// Case-insensitive. The last segment is the connection name; a name may contain '/', so the
+    /// longest folder match is tried first. A path without a folder matches a top-level connection.
+    pub fn find_by_path(&self, path: &str) -> Option<&Connection>;
+    /// Folders and connections in one atomic write. Folders are checked like `upsert_folder`
+    /// against the resulting tree; a connection must name a folder of the result
+    /// (FolderNotFound otherwise); an id listed twice -> Invalid. Replaces items with the same id.
+    pub fn import_batch(&mut self, folders: Vec<Folder>, connections: Vec<Connection>) -> Result<(), StoreError>;
+    /// Expanding an unknown folder -> FolderNotFound. Collapsing never fails.
+    pub fn set_folder_expanded(&mut self, id: FolderId, expanded: bool) -> Result<(), StoreError>;
+}
+```
+
+`Store::find(query)` changes: a query starting with `tag:` returns the connections with a tag that
+starts with the rest (every tagged connection for `tag:` alone), sorted by name. Other queries keep
+their order (exact, prefix, substring) and add a tag substring with rank 3, so tags come last.
+`find_exact` (used by the CLI `/v:` and `--open` path) does not look at tags, so a tag match
+never starts a connection from the command line.
+
+### C11 `ferrolink-import::api` (crate `crates/ferrolink-import`, file `src/api.rs`)
+
+Security rule: an import never sets `legacy_security`, never sets a certificate pin, and never
+writes a password unless `ImportOptions::save_passwords` is true.
+
+```rust
+#[derive(Debug)]
+pub enum ImportSource {
+    MRemoteNg { path: PathBuf, password: Option<SecretString> },
+    RdcMan { path: PathBuf },
+    RdpFiles(Vec<PathBuf>),
+}
+
+#[derive(Clone, Default)]
+pub struct ImportPlan {
+    pub folders: Vec<Folder>,
+    pub connections: Vec<Connection>,
+    pub credentials: Vec<(ConnectionId, Credentials)>,
+    pub warnings: Vec<String>,
+}
+// Debug shows counts only.
+
+#[derive(Debug, thiserror::Error)]
+pub enum ImportError {
+    #[error("cannot read {path}: {source}")] Io { path: PathBuf, source: std::io::Error },
+    #[error("{0}")] Format(String),
+    #[error("the master password of the file is wrong")] WrongPassword,
+    #[error("the store refused the import: {0}")] Store(#[from] StoreError),
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ImportOptions { pub under: Option<FolderId>, pub save_passwords: bool, pub skip_existing: bool }
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ImportSummary { pub folders: usize, pub connections: usize, pub skipped_existing: usize, pub passwords: usize, pub warnings: Vec<String> }
+
+pub fn plan_import(src: &ImportSource) -> Result<ImportPlan, ImportError>;   // dispatches to mremoteng::plan, rdcman::plan, rdpbatch::plan
+pub fn apply_import(plan: ImportPlan, store: &mut Store, secrets: &dyn SecretStore, options: &ImportOptions) -> Result<ImportSummary, ImportError>; // delegates to apply.rs
+```
+
+Module stubs (signatures fixed; bodies return `ImportError::Format("not available yet")` until their task is built):
+`mremoteng::plan(path: &Path, password: Option<&SecretString>)` (V-013), `rdcman::plan(path: &Path)` (V-014), `rdpbatch::plan(paths: &[PathBuf])` (V-014), `apply::apply(plan, store, secrets, options)` (V-014).
+
+Dependency versions resolved together: `aes-gcm` 0.10.3, `pbkdf2` 0.13.0, `sha1` 0.11.0 (the workspace pins, no change).

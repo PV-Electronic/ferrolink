@@ -6,6 +6,7 @@
 mod badge;
 mod bar;
 mod button;
+mod field_state;
 mod focus;
 mod icon;
 mod text;
@@ -19,6 +20,7 @@ pub(crate) use button::destructive_fills;
 pub use button::{
     destructive_button, dialog_buttons, dialog_order, primary_button, ConfirmStyle, DialogChoice,
 };
+pub use field_state::{clear_undo_history, follow_focus, forget_field};
 pub(crate) use focus::install_focus_ring;
 pub use icon::{icon_button, star_toggle, ICON_GLYPHS};
 pub use text::{kbd_hint, kbd_text, muted_label, platform_shortcut, section_header};

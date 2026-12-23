@@ -6,10 +6,11 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{CentralPanel, Context, ScrollArea, Ui};
-use ferrolink_core::model::{Connection, ConnectionId};
+use ferrolink_core::model::{ConnectionId, FolderId};
 use ferrolink_core::store::{Store, StorePaths, Theme};
 
-use super::actions::Action;
+use super::actions::{Action, Removed};
+use super::folder_question::{FolderQuestion, QuestionChoice};
 use super::lists;
 use super::lists::OpenStates;
 use super::quick::{self, QuickState};
@@ -17,9 +18,13 @@ use super::secrets::SecretJobs;
 use super::spawn::SessionProcess;
 use super::spawn::{config_override, LaunchTarget};
 use super::status_bar::{self, StatusInfo};
+use super::tree;
 use crate::dialogs::about::AboutPage;
 use crate::dialogs::connection_form::{ConnectionForm, FormOutcome};
 use crate::dialogs::defaults_page::{DefaultsOutcome, DefaultsPage};
+use crate::dialogs::folder_form::{FolderForm, FolderOutcome};
+use crate::dialogs::import_wizard::ImportWizard;
+use crate::dialogs::move_dialog::{MoveDialog, MoveOutcome};
 use crate::os_integration;
 use crate::resolve::HostCheck;
 use crate::theme;
@@ -41,9 +46,15 @@ pub struct Launcher {
     pub(super) form: Option<ConnectionForm>,
     pub(super) defaults: Option<DefaultsPage>,
     pub(super) about: Option<AboutPage>,
+    /// The folder form (new or edit).
+    pub(super) folder_form: Option<FolderForm>,
+    /// The dialog that moves a connection to another folder.
+    pub(super) move_dialog: Option<MoveDialog>,
+    /// The question about deleting a folder with contents.
+    pub(super) folder_question: Option<FolderQuestion>,
     pub(super) toasts: ToastQueue,
-    /// Removed connections, keyed by the toast that offers to bring them back.
-    pub(super) undo: Vec<(ToastId, Connection)>,
+    /// Removed items, keyed by the toast that offers to bring them back.
+    pub(super) undo: Vec<(ToastId, Removed)>,
     applied_theme: Theme,
     last_poll: Instant,
     was_focused: bool,
@@ -57,6 +68,12 @@ pub struct Launcher {
     pub(super) credentials: HashMap<ConnectionId, Credentials>,
     /// Deletes saved passwords on background threads.
     pub(super) secret_jobs: SecretJobs,
+    /// The import wizard, while it is open or still saving passwords.
+    pub(super) import: Option<ImportWizard>,
+    /// The store the import wizard saves passwords in: the same one as `secret_jobs`.
+    pub(super) import_secrets: Arc<dyn SecretStore>,
+    /// Purges that wait until the import wizard has saved its passwords.
+    pub(super) deferred_purge: Vec<ConnectionId>,
 }
 
 impl Launcher {
@@ -83,6 +100,9 @@ impl Launcher {
             form: None,
             defaults: None,
             about: None,
+            folder_form: None,
+            move_dialog: None,
+            folder_question: None,
             toasts: ToastQueue::default(),
             undo: Vec::new(),
             applied_theme,
@@ -92,6 +112,9 @@ impl Launcher {
             sessions: HashMap::new(),
             ctx: ctx.clone(),
             credentials: HashMap::new(),
+            import: None,
+            import_secrets: Arc::clone(&secrets),
+            deferred_purge: Vec::new(),
             secret_jobs: SecretJobs::new(secrets, ctx.clone()),
         }
     }
@@ -127,8 +150,8 @@ impl Launcher {
                 lists::favorites(ui, &self.store, &open, self.selected, actions);
                 section_header(ui, "Recent");
                 lists::recents(ui, &self.store, &open, actions);
-                section_header(ui, "All connections");
-                lists::all_connections(ui, &self.store, &open, self.selected, actions);
+                tree::header(ui, actions, self.import_saving());
+                tree::section(ui, &self.store, &open, self.selected, actions);
             });
     }
 
@@ -141,9 +164,13 @@ impl Launcher {
             .collect()
     }
 
-    /// Draws the connection form and the defaults page while they are open.
+    /// Draws the open dialogs; only one is open at a time.
     fn dialogs(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
         self.form_dialog(ctx, actions);
+        self.folder_dialog(ctx);
+        self.move_dialog_show(ctx);
+        self.folder_question_show(ctx);
+        self.import_show(ctx);
         self.defaults_dialog(ctx);
         if self.about.as_mut().is_some_and(|page| !page.show(ctx)) {
             self.about = None;
@@ -154,8 +181,7 @@ impl Launcher {
         let Some(form) = self.form.as_mut() else {
             return;
         };
-        let defaults = self.store.defaults();
-        let outcome = form.show(ctx, &defaults);
+        let outcome = form.show_in_store(ctx, &self.store);
         let open = form.open;
         if !open {
             self.form = None;
@@ -165,12 +191,17 @@ impl Launcher {
                 // The user name may have changed.
                 self.credentials.remove(&conn.id);
                 self.check_host(ctx, &conn.host);
-                self.write(conn);
+                let folder = conn.folder;
+                if self.write(conn) {
+                    self.reveal_folder_of(folder);
+                }
             }
             Some(FormOutcome::SaveAndConnect(conn)) => {
                 let id = conn.id;
                 self.credentials.remove(&id);
+                let folder = conn.folder;
                 if self.write(conn) {
+                    self.reveal_folder_of(folder);
                     actions.push(Action::Connect {
                         target: LaunchTarget::Saved(id),
                         admin: false,
@@ -178,6 +209,70 @@ impl Launcher {
                 }
             }
             Some(FormOutcome::Cancel) | None => {}
+        }
+    }
+
+    /// Draws the folder form while it is open.
+    fn folder_dialog(&mut self, ctx: &Context) {
+        let Some(form) = self.folder_form.as_mut() else {
+            return;
+        };
+        // Saved or cancelled: either way the dialog closes. The tree is rebuilt from the store
+        // on every frame, so a saved folder shows at once.
+        let outcome = form.show(ctx, &mut self.store);
+        if !form.open {
+            self.folder_form = None;
+        }
+        // A saved folder shows: its parent and the folders above it open.
+        if let Some(FolderOutcome::Saved(id)) = outcome {
+            if let Some(parent) = self.store.folder(id).and_then(|f| f.parent) {
+                self.reveal_folder(parent);
+            }
+        }
+    }
+
+    /// Opens the folder of a saved connection, so that the connection shows.
+    fn reveal_folder_of(&mut self, folder: Option<FolderId>) {
+        if let Some(folder) = folder {
+            self.reveal_folder(folder);
+        }
+    }
+
+    /// Draws the move dialog and moves the connection when the user chooses a folder.
+    fn move_dialog_show(&mut self, ctx: &Context) {
+        let Some(dialog) = self.move_dialog.as_mut() else {
+            return;
+        };
+        let outcome = dialog.show(ctx, &self.store);
+        if !dialog.open {
+            self.move_dialog = None;
+        }
+        if let Some(MoveOutcome::Move { connection, folder }) = outcome {
+            self.move_to(connection, folder);
+        }
+    }
+
+    /// Draws the question about a folder with contents while it is open. A folder that has
+    /// gone from the store closes the question.
+    pub(super) fn folder_question_show(&mut self, ctx: &Context) {
+        let Some(question) = self.folder_question.as_mut() else {
+            return;
+        };
+        let folder = question.folder;
+        let choice = if self.store.folder(folder).is_some() {
+            // Another process may have added or removed contents: count again on every frame.
+            let (connections, subfolders) = tree::contents(&self.store, folder);
+            question.set_counts(connections, subfolders);
+            question.show(ctx)
+        } else {
+            question.open = false;
+            Some(QuestionChoice::Cancel)
+        };
+        if !question.open {
+            self.folder_question = None;
+        }
+        if let Some(choice) = choice {
+            self.answer_folder_question(folder, choice);
         }
     }
 

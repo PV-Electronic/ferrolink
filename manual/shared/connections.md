@@ -12,9 +12,13 @@ If the server offers only old encryption, see [Servers with old security](server
 
 1. Choose **New connection** (**Ctrl+N**).
 2. Enter the host (the full name, for example `server01.example.com`) and a name.
-3. Change other settings only where you need to. A value you leave alone comes from the defaults.
-   The less common settings are under **Advanced**.
-4. Choose **Save**, or **Save and connect**.
+3. Change other settings only where you need to. A value you leave alone comes from the folder or
+   from the defaults. The less common settings are under **Advanced**.
+4. Choose a **Folder** if the connection belongs in one. **No folder** is the top level.
+5. Enter **Tags** if you want them, separated by commas (see [Folders and tags](folders-and-tags.md)).
+6. Choose **Save**, or **Save and connect**.
+
+To bring in many connections from another program, see [Import connections](import.md).
 
 FerroLink tells you when the host name cannot be found.
 
@@ -39,8 +43,11 @@ The launcher has three lists:
 
 - **Favorites** shows the connections you marked with the star.
 - **Recent** shows the connections you tried last, newest first.
-- **All connections** shows every saved connection, favorites included, sorted by name. If you have
-  no connection yet, it says **Add a connection to see it here.**
+- **All connections** shows every saved connection, favorites included, in a tree of folders. Folders
+  come first at each level, then the connections, each sorted by name. If you have no connection yet,
+  it says **Add or import a connection to see it here.** The line of the list has the buttons
+  **New Folder…** and **Import…**. See [Folders and tags](folders-and-tags.md) and
+  [Import connections](import.md).
 
 The dot in front of a row shows its state: green connected, red error, gray not connected.
 
@@ -50,8 +57,11 @@ shows **This server is already open**. On a Mac the existing window also comes t
 Right-click a saved connection to see its menu:
 
 - **Connect**, **Connect as Admin**, **Edit…**
-- **More**, with **Duplicate**, **Copy Hostname** and **Forget Saved Password**
+- **More**, with **Duplicate**, **Copy Hostname**, **Move to Folder…** and **Forget Saved Password**
 - **Delete**
+
+Right-click a folder to see its menu: **New Connection Here…**, **New Folder…**, **Edit Folder…**,
+and **Delete Folder** or **Delete Folder…**. See [Folders and tags](folders-and-tags.md).
 
 **Duplicate** makes a copy named with **(copy)** after the name.
 
@@ -63,8 +73,11 @@ its favorite mark and **Delete** to remove it. On a Mac, see [macOS](../macos/RE
 
 ## Delete and Undo
 
-A deleted connection is removed at once. A message starts with **Deleted** and the connection name,
-and shows **Undo** for about 6 seconds. **Undo** brings the connection back with its saved password.
+A deleted connection is removed at once. The message **Deleted** and the connection name appears,
+with **Undo**, for about 6 seconds. **Undo** brings the connection back with its saved password.
+
+A deleted folder works the same way, with the message **Deleted folder** and the folder name. Its
+contents come back with it. See [Folders and tags](folders-and-tags.md#delete-a-folder).
 
 ## Defaults
 

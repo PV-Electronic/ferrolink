@@ -8,13 +8,14 @@ use std::net::Ipv6Addr;
 
 use egui::{
     Align, Button, CollapsingHeader, ComboBox, Context, DragValue, Grid, Id, Key, Layout,
-    Modifiers, TextEdit, Ui,
+    Modifiers, ScrollArea, TextEdit, Ui,
 };
 use ferrolink_core::display::PRESETS;
 use ferrolink_core::model::{
     resolve, ClipboardMode, ColorDepth, Connection, ConnectionId, ConnectionSettings, DisplayMode,
-    Gateway, PqPolicy, ResolvedSettings,
+    FolderId, Gateway, PqPolicy, ResolvedSettings,
 };
+use ferrolink_core::store::Store;
 
 use crate::resolve::HostCheck;
 use crate::session::keymap::{layout_name, LAYOUTS};
@@ -41,7 +42,31 @@ pub(crate) const HOST_FIELD: &str = "connection-host";
 pub(crate) const NAME_FIELD: &str = "connection-name";
 pub(crate) const USERNAME_FIELD: &str = "field-username";
 pub(crate) const DOMAIN_FIELD: &str = "field-domain";
-const TEXT_FIELDS: [&str; 4] = [HOST_FIELD, NAME_FIELD, USERNAME_FIELD, DOMAIN_FIELD];
+/// Widget id of the Tags field.
+pub(crate) const TAGS_FIELD: &str = "connection-tags";
+const TEXT_FIELDS: [&str; 5] = [
+    HOST_FIELD,
+    NAME_FIELD,
+    TAGS_FIELD,
+    USERNAME_FIELD,
+    DOMAIN_FIELD,
+];
+/// Most tag suggestions offered below the Tags field.
+const MAX_SUGGESTIONS: usize = 5;
+/// Text of the folder drop-down entry for a connection in no folder.
+pub(crate) const NO_FOLDER: &str = "No folder";
+
+/// Height of the dialog outside its fields, in points: title, error bar, question bar, buttons
+/// and margins. The fields scroll in what is left.
+const DIALOG_CHROME_HEIGHT: f32 = 260.0;
+/// The fields never get less than this, however small the window.
+const MIN_FIELDS_HEIGHT: f32 = 160.0;
+
+/// The largest height for the fields of a dialog, so that the title, the error bar, the question
+/// bar and the buttons still fit in the window. Taller fields scroll.
+pub(crate) fn dialog_scroll_height(ctx: &Context) -> f32 {
+    (ctx.content_rect().height() - DIALOG_CHROME_HEIGHT).max(MIN_FIELDS_HEIGHT)
+}
 
 /// Label of the legacy security switch.
 pub(crate) const LEGACY_SWITCH: &str = "Allow old, insecure RDP security";
@@ -187,6 +212,22 @@ pub enum Field {
     KeyboardLayout,
 }
 
+/// Every field the form edits.
+const ALL_FIELDS: [Field; 12] = [
+    Field::Port,
+    Field::Username,
+    Field::Domain,
+    Field::AdminSession,
+    Field::Display,
+    Field::ColorDepth,
+    Field::RemoteScale,
+    Field::SmartSizing,
+    Field::Clipboard,
+    Field::PromptForCredentials,
+    Field::LegacySecurity,
+    Field::KeyboardLayout,
+];
+
 /// Whether the effective value of `field` differs from the inherited one.
 pub fn is_overridden(eff: &ResolvedSettings, inherited: &ResolvedSettings, field: Field) -> bool {
     match field {
@@ -227,6 +268,79 @@ pub fn reset_field(eff: &mut ResolvedSettings, inherited: &ResolvedSettings, fie
     }
 }
 
+/// Id of the temporary value that a "reset" link sets to the field it reset.
+fn reset_key() -> Id {
+    Id::unique("cf-reset-field")
+}
+
+/// Makes the value shown for `field` an own value of the connection, even when it equals the
+/// inherited one: it is dropped only when the connection is saved (see `store_form`).
+fn set_own(settings: &mut ConnectionSettings, eff: &ResolvedSettings, field: Field) {
+    match field {
+        Field::Port => settings.port = Some(eff.port),
+        Field::Username => settings.username.clone_from(&eff.username),
+        Field::Domain => settings.domain.clone_from(&eff.domain),
+        Field::AdminSession => settings.admin_session = Some(eff.admin_session),
+        Field::Display => settings.display = Some(eff.display),
+        Field::ColorDepth => settings.color_depth = Some(eff.color_depth),
+        Field::RemoteScale => settings.remote_scale_percent = eff.remote_scale_percent,
+        Field::SmartSizing => settings.smart_sizing = Some(eff.smart_sizing),
+        Field::Clipboard => settings.clipboard = Some(eff.clipboard),
+        Field::PromptForCredentials => {
+            settings.prompt_for_credentials = Some(eff.prompt_for_credentials);
+        }
+        Field::LegacySecurity => settings.legacy_security = eff.legacy_security.then_some(true),
+        Field::KeyboardLayout => settings.keyboard_layout = eff.keyboard_layout,
+    }
+}
+
+/// Removes the own value of `field`: the connection inherits it again.
+fn clear_own(settings: &mut ConnectionSettings, field: Field) {
+    match field {
+        Field::Port => settings.port = None,
+        Field::Username => settings.username = None,
+        Field::Domain => settings.domain = None,
+        Field::AdminSession => settings.admin_session = None,
+        Field::Display => settings.display = None,
+        Field::ColorDepth => settings.color_depth = None,
+        Field::RemoteScale => settings.remote_scale_percent = None,
+        Field::SmartSizing => settings.smart_sizing = None,
+        Field::Clipboard => settings.clipboard = None,
+        Field::PromptForCredentials => settings.prompt_for_credentials = None,
+        Field::LegacySecurity => settings.legacy_security = None,
+        Field::KeyboardLayout => settings.keyboard_layout = None,
+    }
+}
+
+/// Keeps this frame's edits in the draft. A field whose shown value changed becomes an own
+/// value; a field reset by its link becomes inherited again. Other own values stay as they are,
+/// also when they equal the inherited value, so that a folder change does not lose them.
+fn keep_edits(
+    settings: &mut ConnectionSettings,
+    before: &ResolvedSettings,
+    eff: &ResolvedSettings,
+    reset: Option<Field>,
+) {
+    for field in ALL_FIELDS {
+        if reset == Some(field) {
+            clear_own(settings, field);
+        } else if is_overridden(eff, before, field) {
+            set_own(settings, eff, field);
+        }
+    }
+}
+
+/// Where the note under an inherited field names its layers: "Default" for a connection with
+/// neither a folder nor a profile, else the layers that can apply, e.g. "folder or Default".
+pub(crate) fn inherit_source(folder: bool, profile: bool) -> &'static str {
+    match (folder, profile) {
+        (false, false) => "Default",
+        (true, false) => "folder or Default",
+        (false, true) => "profile or Default",
+        (true, true) => "folder, profile or Default",
+    }
+}
+
 /// Writes the edited values as overrides. A value equal to the inherited one becomes `None`,
 /// so the connection keeps following the defaults. Fields the form does not edit are not
 /// touched.
@@ -254,6 +368,30 @@ pub fn store_overrides(
         override_of(&eff.keyboard_layout, &inherited.keyboard_layout).flatten();
 }
 
+/// The settings that saving would store for `settings` on top of `inherited`: values equal to
+/// the inherited ones are dropped, legacy security is kept only as `Some(true)`.
+fn saved_settings(
+    settings: &ConnectionSettings,
+    inherited: &ResolvedSettings,
+) -> ConnectionSettings {
+    let mut eff = resolve_settings(settings, inherited);
+    eff.legacy_security = settings.legacy_security == Some(true);
+    let mut saved = settings.clone();
+    store_form(&eff, inherited, &mut saved);
+    saved
+}
+
+/// Writes the form's values as overrides against `inherited` (see `store_overrides`). Legacy
+/// security is stored only as `Some(true)` on the connection itself.
+fn store_form(
+    eff: &ResolvedSettings,
+    inherited: &ResolvedSettings,
+    settings: &mut ConnectionSettings,
+) {
+    store_overrides(eff, inherited, settings);
+    settings.legacy_security = eff.legacy_security.then_some(true);
+}
+
 /// `Some(value)` when it differs from the inherited value, else `None`.
 fn override_of<T: Clone + PartialEq>(value: &T, inherited: &T) -> Option<T> {
     (value != inherited).then(|| value.clone())
@@ -267,6 +405,73 @@ pub(crate) fn resolve_settings(
     let mut conn = Connection::new("");
     conn.settings = settings.clone();
     resolve(&conn, &[], &[], defaults)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Folders and tags: pure rules for the drop-down and the Tags field.
+// ---------------------------------------------------------------------------------------------
+
+/// The tags typed in the Tags field: split at commas, cleaned like `Store::clean_tags`.
+pub fn split_tags(text: &str) -> Vec<String> {
+    Store::clean_tags(text.split(',').map(str::to_owned))
+}
+
+/// The tags as the Tags field shows them: "a, b".
+pub fn join_tags(tags: &[String]) -> String {
+    tags.join(", ")
+}
+
+/// Existing tags that start with the word being typed (the text after the last comma, ignoring
+/// case). Tags already listed before that comma are left out. None when no word is typed.
+pub fn tag_suggestions(text: &str, existing: &[String]) -> Vec<String> {
+    let word = text.rsplit(',').next().unwrap_or("").trim().to_lowercase();
+    if word.is_empty() {
+        return Vec::new();
+    }
+    let before = text.rsplit_once(',').map_or("", |(before, _)| before);
+    let listed: Vec<String> = split_tags(before)
+        .iter()
+        .map(|tag| tag.to_lowercase())
+        .collect();
+    existing
+        .iter()
+        .filter(|tag| {
+            let key = tag.to_lowercase();
+            key.starts_with(&word) && !listed.contains(&key)
+        })
+        .take(MAX_SUGGESTIONS)
+        .cloned()
+        .collect()
+}
+
+/// The Tags text with its last word replaced by `tag`.
+pub fn complete_tag(text: &str, tag: &str) -> String {
+    match text.rsplit_once(',') {
+        Some((before, _)) => format!("{before}, {tag}"),
+        None => tag.to_owned(),
+    }
+}
+
+/// The entries of the folder drop-down as (value, text): "No folder" first, then every folder
+/// by its full path, sorted ignoring case.
+pub fn folder_options(store: &Store) -> Vec<(Option<FolderId>, String)> {
+    let mut folders: Vec<(Option<FolderId>, String)> = store
+        .folders()
+        .iter()
+        .map(|folder| (Some(folder.id), store.folder_path(folder.id)))
+        .collect();
+    folders.sort_by_cached_key(|(_, path)| path.to_lowercase());
+    folders.insert(0, (None, NO_FOLDER.to_owned()));
+    folders
+}
+
+/// The text of the folder drop-down for `folder`: its full path, or "No folder" when it is none
+/// or does not exist.
+pub fn folder_label(store: &Store, folder: Option<FolderId>) -> String {
+    match folder.filter(|id| store.folder(*id).is_some()) {
+        Some(id) => store.folder_path(id),
+        None => NO_FOLDER.to_owned(),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -509,15 +714,19 @@ fn note(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>, field: Fi
         return;
     };
     if is_overridden(eff, inherit.from, field) {
-        if ui.link("reset").clicked() {
+        let link = ui.link("reset");
+        record(ui, &format!("reset {field:?}"), link.id);
+        if link.clicked() {
             reset_field(eff, inherit.from, field);
+            ui.ctx()
+                .data_mut(|d| d.insert_temp(reset_key(), Some(field)));
         }
     } else {
         muted_label(ui, &format!("inherited from {source}"));
     }
 }
 
-/// A row for a 1.0 feature: a disabled drop-down with the hint "Available in 1.0".
+/// A row for a feature that is not available yet: a disabled drop-down with the hint "Not available yet".
 fn later_row(ui: &mut Ui, label: &str, selected: &str) {
     label_cell(ui, label);
     ui.add_enabled_ui(false, |ui| {
@@ -525,7 +734,7 @@ fn later_row(ui: &mut Ui, label: &str, selected: &str) {
             .selected_text(selected)
             .show_ui(ui, |_| {});
     });
-    muted_label(ui, "Available in 1.0");
+    muted_label(ui, "Not available yet");
     ui.end_row();
 }
 
@@ -547,11 +756,14 @@ fn text_option(ui: &mut Ui, id: &str, label: egui::Id, value: &mut Option<String
 }
 
 fn display_control(ui: &mut Ui, eff: &mut ResolvedSettings) {
-    ComboBox::from_id_salt("display")
+    let response = ComboBox::from_id_salt("display")
         .selected_text(display_label(eff.display))
         .show_ui(ui, |ui| {
-            ui.selectable_value(&mut eff.display, DisplayMode::FitWindow, "Fit window");
-            ui.selectable_value(&mut eff.display, DisplayMode::Fullscreen, "Full screen");
+            let fit = ui.selectable_value(&mut eff.display, DisplayMode::FitWindow, "Fit window");
+            record(ui, "Display Fit window", fit.id);
+            let full =
+                ui.selectable_value(&mut eff.display, DisplayMode::Fullscreen, "Full screen");
+            record(ui, "Display Full screen", full.id);
             for (width, height) in PRESETS {
                 let mode = DisplayMode::Fixed { width, height };
                 ui.selectable_value(&mut eff.display, mode, display_label(mode));
@@ -563,7 +775,9 @@ fn display_control(ui: &mut Ui, eff: &mut ResolvedSettings) {
                     height: 720,
                 };
             }
-        });
+        })
+        .response;
+    record(ui, "Display", response.id);
     if let DisplayMode::Fixed { width, height } = &mut eff.display {
         ui.horizontal(|ui| {
             ui.label("Width");
@@ -791,6 +1005,42 @@ pub struct ConnectionForm {
     asking: bool,
     /// Whether the form edits a .rdp file, which has no key for the keyboard layout.
     rdp_file: bool,
+    /// The text of the Tags field. It is split at commas into the draft's tags on every frame.
+    tags_text: String,
+    /// The widget that the scroll area last followed, so that focus moves scroll once.
+    followed_focus: Option<Id>,
+}
+
+/// The values of the fields for one frame.
+struct FieldValues {
+    /// The inherited values after this frame's folder choice.
+    inherited: ResolvedSettings,
+    /// The values shown before the widgets changed anything.
+    before: ResolvedSettings,
+    /// The values shown after the widgets.
+    eff: ResolvedSettings,
+    /// The field whose reset link was clicked, if any.
+    reset: Option<Field>,
+}
+
+/// Where the inherited values come from: the defaults alone (the .rdp editor), or the store's
+/// profile, folders and defaults.
+#[derive(Clone, Copy)]
+enum Source<'a> {
+    /// Only these defaults.
+    Defaults(&'a ResolvedSettings),
+    /// The folders and profile of the connection, then the store's defaults.
+    Store(&'a Store),
+}
+
+impl<'a> Source<'a> {
+    /// The store, when the form may show the folder and tag rows.
+    fn store(self) -> Option<&'a Store> {
+        match self {
+            Self::Defaults(_) => None,
+            Self::Store(store) => Some(store),
+        }
+    }
 }
 
 impl ConnectionForm {
@@ -807,6 +1057,8 @@ impl ConnectionForm {
             snapshot: None,
             asking: false,
             rdp_file: false,
+            tags_text: String::new(),
+            followed_focus: None,
         }
     }
 
@@ -815,6 +1067,13 @@ impl ConnectionForm {
         let mut form = Self::new_with_defaults(defaults);
         form.draft = Connection::new(host);
         form.draft.settings.port = (port != default_port).then_some(port);
+        form
+    }
+
+    /// A form for a new connection placed in `folder` (the top level for `None`).
+    pub fn new_in_folder(folder: Option<FolderId>) -> Self {
+        let mut form = Self::new_with_defaults(&ResolvedSettings::microsoft_rdp_direct());
+        form.draft.folder = folder;
         form
     }
 
@@ -831,6 +1090,8 @@ impl ConnectionForm {
             snapshot: None,
             asking: false,
             rdp_file: false,
+            tags_text: String::new(),
+            followed_focus: None,
         }
     }
 
@@ -843,17 +1104,30 @@ impl ConnectionForm {
         }
     }
 
+    /// Draws the dialog for a connection of `store`: inherited values come from its folders,
+    /// profile and defaults, and the folder and tag rows are shown.
+    pub fn show_in_store(&mut self, ctx: &Context, store: &Store) -> Option<FormOutcome> {
+        self.show_from(ctx, Source::Store(store))
+    }
+
     /// Draws the dialog and returns the outcome once the user has chosen one.
     pub fn show(&mut self, ctx: &Context, defaults: &ResolvedSettings) -> Option<FormOutcome> {
+        self.show_from(ctx, Source::Defaults(defaults))
+    }
+
+    /// The dialog with the values inherited from `source`.
+    fn show_from(&mut self, ctx: &Context, source: Source<'_>) -> Option<FormOutcome> {
         if !self.open {
             return None;
         }
         let modal =
-            dialog(ctx, Id::unique("connection-form")).show(ctx, |ui| self.body(ui, defaults));
+            dialog(ctx, Id::unique("connection-form")).show(ctx, |ui| self.body(ui, source));
         // A drop-down open at the start of the frame takes Esc and the outside click: they close
         // it, and must not ask about the form.
         let requested = modal.should_close() && !modal.any_popup_open;
-        let outcome = modal.inner.or_else(|| self.close_request(requested));
+        let outcome = modal
+            .inner
+            .or_else(|| self.close_request(requested, source));
         if outcome.is_some() {
             self.open = false;
         }
@@ -862,11 +1136,11 @@ impl ConnectionForm {
 
     /// Acts on an Esc or an outside click: closes when nothing changed, otherwise asks first,
     /// and a second request while the question shows goes back to editing.
-    fn close_request(&mut self, requested: bool) -> Option<FormOutcome> {
+    fn close_request(&mut self, requested: bool, source: Source<'_>) -> Option<FormOutcome> {
         if !requested {
             return None;
         }
-        match close_step(self.changed(), self.asking) {
+        match close_step(self.changed(source), self.asking) {
             CloseStep::Close => Some(FormOutcome::Cancel),
             CloseStep::Ask => {
                 self.asking = true;
@@ -879,11 +1153,17 @@ impl ConnectionForm {
         }
     }
 
-    /// Whether the draft differs from the snapshot taken after the first frame.
-    fn changed(&self) -> bool {
-        self.snapshot
-            .as_ref()
-            .is_some_and(|snap| *snap != self.draft)
+    /// Whether saving now would store something else than the snapshot taken after the first
+    /// frame. Own values that equal the inherited ones are not stored, so an edit that the user
+    /// took back is no change.
+    fn changed(&self, source: Source<'_>) -> bool {
+        let Some(snapshot) = self.snapshot.as_ref() else {
+            return false;
+        };
+        let inherited = self.inherited(source);
+        let mut now = self.draft.clone();
+        now.settings = saved_settings(&now.settings, &inherited);
+        now != *snapshot
     }
 
     /// Whether Enter saves the form this frame. `enter_pressed` leaves Enter to a focused
@@ -929,42 +1209,76 @@ impl ConnectionForm {
         }
     }
 
-    fn body(&mut self, ui: &mut Ui, defaults: &ResolvedSettings) -> Option<FormOutcome> {
-        let enter = self.take_enter(ui);
-        ui.set_width(DIALOG_WIDTH.min(ui.ctx().content_rect().width() - 80.0));
-        let mut eff = resolve_settings(&self.draft.settings, defaults);
-        dialog_title(ui, self.title());
-        self.identity(ui);
-        if let Some(check) = self.check.as_mut() {
-            if check.found() == Some(false) {
-                inline_bar(ui, BarKind::Warning, &HostCheck::warning(&check.host), &[]);
+    /// The values the draft inherits: from its profile and folders (nearest first), then the
+    /// defaults. Its own settings are ignored. Read again after every change of the folder.
+    fn inherited(&self, source: Source<'_>) -> ResolvedSettings {
+        match source {
+            Source::Defaults(defaults) => defaults.clone(),
+            Source::Store(store) => {
+                let mut bare = self.draft.clone();
+                bare.settings = ConnectionSettings::default();
+                store.resolve(&bare)
             }
         }
+    }
+
+    /// The values shown: the draft's own settings on top of `inherited`. Legacy security counts
+    /// only when the connection itself saved it, so a folder or the defaults never turn it on.
+    fn effective(&self, inherited: &ResolvedSettings) -> ResolvedSettings {
+        let mut eff = resolve_settings(&self.draft.settings, inherited);
+        eff.legacy_security = self.draft.settings.legacy_security == Some(true);
+        eff
+    }
+
+    /// The first frame's normalisation: tags are cleaned and shown as "a, b", and a folder that
+    /// does not exist is dropped. Neither is a change.
+    fn normalise(&mut self, source: Source<'_>) {
+        if self.snapshot.is_some() {
+            return;
+        }
+        self.draft.tags = Store::clean_tags(std::mem::take(&mut self.draft.tags));
+        self.tags_text = join_tags(&self.draft.tags);
+        if let Source::Store(store) = source {
+            if self
+                .draft
+                .folder
+                .is_some_and(|id| store.folder(id).is_none())
+            {
+                self.draft.folder = None;
+            }
+        }
+    }
+
+    /// Adds a suggested tag in place of the word being typed.
+    fn complete_tag(&mut self, tag: &str) {
+        self.tags_text = complete_tag(&self.tags_text, tag);
+    }
+
+    fn body(&mut self, ui: &mut Ui, source: Source<'_>) -> Option<FormOutcome> {
+        let enter = self.take_enter(ui);
+        ui.set_width(DIALOG_WIDTH.min(ui.ctx().content_rect().width() - 80.0));
+        self.normalise(source);
+        dialog_title(ui, self.title());
         if !self.errors.is_empty() {
             inline_bar(ui, BarKind::Error, &self.errors.join("; "), &[]);
         }
-        let inherit = Inherit {
-            source: Some("Default"),
-            from: defaults,
-        };
-        let spacing = metrics(Platform::current()).item_spacing;
-        Grid::new("connection-fields")
-            .num_columns(3)
-            .spacing(spacing)
-            .show(ui, |ui| {
-                main_rows(ui, &mut eff, inherit);
-                legacy_row(ui, &mut eff, inherit);
-            });
-        let show_layout = !self.rdp_file;
-        let advanced = CollapsingHeader::new("Advanced").show(ui, |ui| {
-            Grid::new("connection-advanced")
-                .num_columns(3)
-                .spacing(spacing)
-                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit, show_layout));
-        });
-        record(ui, "Advanced", advanced.header_response.id);
-        store_overrides(&eff, defaults, &mut self.draft.settings);
-        // The first frame has normalised the draft: that is not a change.
+        let store = if self.rdp_file { None } else { source.store() };
+        let scrolled = ScrollArea::vertical()
+            .id_salt("connection-fields")
+            .max_height(dialog_scroll_height(ui.ctx()))
+            .auto_shrink([false, true])
+            .show(ui, |ui| self.fields(ui, source, store));
+        let FieldValues {
+            inherited,
+            before,
+            mut eff,
+            reset,
+        } = scrolled.inner;
+        keep_edits(&mut self.draft.settings, &before, &eff, reset);
+        // The first frame drops own values that equal the inherited ones: that is not a change.
+        if self.snapshot.is_none() {
+            store_form(&eff, &inherited, &mut self.draft.settings);
+        }
         self.snapshot.get_or_insert_with(|| self.draft.clone());
         if let Some(outcome) = self.discard_question(ui) {
             return Some(outcome);
@@ -982,11 +1296,86 @@ impl ConnectionForm {
                 DialogAction::SaveAndConnect,
             )
         };
-        action.and_then(|action| self.submit(action, &mut eff, defaults))
+        action.and_then(|action| self.submit(action, &mut eff, &inherited))
     }
 
-    /// The host row, and the display name row with the favourite star.
-    fn identity(&mut self, ui: &mut Ui) {
+    /// The fields in the scroll area: identity, the main rows, the check bar and Advanced.
+    fn fields(&mut self, ui: &mut Ui, source: Source<'_>, store: Option<&Store>) -> FieldValues {
+        ui.ctx()
+            .data_mut(|d| d.remove_temp::<Option<Field>>(reset_key()).flatten());
+        self.identity(ui, store);
+        // A new folder changes the inherited values: the rows below read them from it.
+        let inherited = self.inherited(source);
+        let before = self.effective(&inherited);
+        let mut eff = before.clone();
+        #[cfg(test)]
+        ui.ctx()
+            .data_mut(|d| d.insert_temp(Id::unique("cf-shown-display"), eff.display));
+        if let Some(check) = self.check.as_mut() {
+            if check.found() == Some(false) {
+                inline_bar(ui, BarKind::Warning, &HostCheck::warning(&check.host), &[]);
+            }
+        }
+        let (folder, profile) = match source {
+            Source::Defaults(_) => (false, false),
+            Source::Store(_) => (self.draft.folder.is_some(), self.draft.profile.is_some()),
+        };
+        let inherit = Inherit {
+            source: Some(inherit_source(folder, profile)),
+            from: &inherited,
+        };
+        // The legacy switch shows the connection's own value only, so it has no inherited note.
+        let legacy_inherit = Inherit {
+            source: None,
+            from: &inherited,
+        };
+        let spacing = metrics(Platform::current()).item_spacing;
+        Grid::new("connection-fields")
+            .num_columns(3)
+            .spacing(spacing)
+            .show(ui, |ui| {
+                main_rows(ui, &mut eff, inherit);
+                legacy_row(ui, &mut eff, legacy_inherit);
+            });
+        let show_layout = !self.rdp_file;
+        let advanced = CollapsingHeader::new("Advanced").show(ui, |ui| {
+            Grid::new("connection-advanced")
+                .num_columns(3)
+                .spacing(spacing)
+                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit, show_layout));
+        });
+        record(ui, "Advanced", advanced.header_response.id);
+        self.follow_focus(ui);
+        let reset = ui
+            .ctx()
+            .data_mut(|d| d.remove_temp::<Option<Field>>(reset_key()).flatten());
+        FieldValues {
+            inherited,
+            before,
+            eff,
+            reset,
+        }
+    }
+
+    /// Scrolls the field that just got the focus (Tab) into view. Buttons outside the fields do
+    /// not scroll.
+    fn follow_focus(&mut self, ui: &mut Ui) {
+        let focused = ui.ctx().memory(|m| m.focused());
+        if focused == self.followed_focus {
+            return;
+        }
+        self.followed_focus = focused;
+        let rect = focused
+            .and_then(|id| ui.ctx().read_response(id))
+            .map(|response| response.rect);
+        if let Some(rect) = rect.filter(|rect| ui.min_rect().contains(rect.center())) {
+            ui.scroll_to_rect(rect, None);
+        }
+    }
+
+    /// The host row, the display name row with the favourite star, and, when `store` is given,
+    /// the folder and tag rows.
+    fn identity(&mut self, ui: &mut Ui, store: Option<&Store>) {
         let spacing = metrics(Platform::current()).item_spacing;
         let height = ui.spacing().interact_size.y;
         let host_width = (ui.available_width() - LABEL_WIDTH - spacing.x).max(NAME_WIDTH);
@@ -1032,7 +1421,65 @@ impl ConnectionForm {
                     star_toggle(ui, &mut self.draft.favorite);
                 });
                 ui.end_row();
+                if let Some(store) = store {
+                    self.folder_row(ui, store);
+                    self.tags_row(ui, store);
+                }
             });
+    }
+
+    /// The folder drop-down: "No folder" first, then every folder by its full path.
+    fn folder_row(&mut self, ui: &mut Ui, store: &Store) {
+        let label = label_cell(ui, "Folder");
+        let selected = folder_label(store, self.draft.folder);
+        let response = ComboBox::from_id_salt("connection-folder")
+            .selected_text(selected)
+            .show_ui(ui, |ui| {
+                for (value, text) in folder_options(store) {
+                    let response = ui.selectable_value(&mut self.draft.folder, value, text.clone());
+                    record(ui, &format!("Folder entry {text}"), response.id);
+                }
+            })
+            .response
+            .labelled_by(label);
+        record(ui, "Folder", response.id);
+        ui.end_row();
+    }
+
+    /// The Tags field (comma separated) and, below it, up to five existing tags that complete
+    /// the word being typed.
+    fn tags_row(&mut self, ui: &mut Ui, store: &Store) {
+        let label = label_cell(ui, "Tags");
+        let response = ui
+            .add(
+                TextEdit::singleline(&mut self.tags_text)
+                    .id(Id::unique(TAGS_FIELD))
+                    .desired_width(FIELD_WIDTH)
+                    .hint_text("web, production"),
+            )
+            .labelled_by(label);
+        record(ui, "Tags", response.id);
+        self.draft.tags = split_tags(&self.tags_text);
+        ui.end_row();
+        let suggestions = tag_suggestions(&self.tags_text, &store.all_tags());
+        if suggestions.is_empty() {
+            return;
+        }
+        label_cell(ui, "");
+        let mut picked = None;
+        ui.horizontal_wrapped(|ui| {
+            for tag in &suggestions {
+                let response = ui.small_button(tag);
+                record(ui, &format!("Tag {tag}"), response.id);
+                if response.clicked() {
+                    picked = Some(tag.clone());
+                }
+            }
+        });
+        ui.end_row();
+        if let Some(tag) = picked {
+            self.complete_tag(&tag);
+        }
     }
 
     /// Turns a button into an outcome. Errors keep the dialog open.
@@ -1040,12 +1487,12 @@ impl ConnectionForm {
         &mut self,
         action: DialogAction,
         eff: &mut ResolvedSettings,
-        defaults: &ResolvedSettings,
+        inherited: &ResolvedSettings,
     ) -> Option<FormOutcome> {
         if action == DialogAction::Cancel {
             return Some(FormOutcome::Cancel);
         }
-        match self.finish(eff, defaults) {
+        match self.finish(eff, inherited) {
             Ok(conn) if action == DialogAction::Save => Some(FormOutcome::Save(conn)),
             Ok(conn) => Some(FormOutcome::SaveAndConnect(conn)),
             Err(errors) => {
@@ -1059,7 +1506,7 @@ impl ConnectionForm {
     fn finish(
         &mut self,
         eff: &mut ResolvedSettings,
-        defaults: &ResolvedSettings,
+        inherited: &ResolvedSettings,
     ) -> Result<Connection, Vec<String>> {
         let text = self.draft.host.clone();
         take_host(&mut self.draft, &mut eff.port, &text).map_err(|e| vec![e])?;
@@ -1069,7 +1516,7 @@ impl ConnectionForm {
         } else {
             name
         };
-        store_overrides(eff, defaults, &mut self.draft.settings);
+        store_form(eff, inherited, &mut self.draft.settings);
         self.errors.clear();
         Ok(self.draft.clone())
     }
@@ -1078,6 +1525,7 @@ impl ConnectionForm {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ferrolink_core::model::Folder;
 
     fn defaults() -> ResolvedSettings {
         ResolvedSettings::microsoft_rdp_direct()
@@ -1254,13 +1702,13 @@ mod tests {
         assert!(!form.open, "the form closes after saving");
     }
 
-    /// One egui frame: requests `focus` first, then presses `keys`, and returns the outcome.
-    fn step(
+    /// One egui frame: requests `focus` first, then presses `keys`, and returns what `show`
+    /// returns.
+    fn press(
         ctx: &egui::Context,
-        form: &mut ConnectionForm,
-        defaults: &ResolvedSettings,
         focus: Option<&str>,
         keys: &[egui::Key],
+        mut show: impl FnMut(&egui::Context) -> Option<FormOutcome>,
     ) -> Option<FormOutcome> {
         if let Some(name) = focus {
             let id = widget(ctx, name);
@@ -1277,8 +1725,19 @@ mod tests {
             })
             .collect();
         let mut outcome = None;
-        draw(ctx, events, |c| outcome = form.show(c, defaults));
+        draw(ctx, events, |c| outcome = show(c));
         outcome
+    }
+
+    /// One egui frame: requests `focus` first, then presses `keys`, and returns the outcome.
+    fn step(
+        ctx: &egui::Context,
+        form: &mut ConnectionForm,
+        defaults: &ResolvedSettings,
+        focus: Option<&str>,
+        keys: &[egui::Key],
+    ) -> Option<FormOutcome> {
+        press(ctx, focus, keys, |c| form.show(c, defaults))
     }
 
     /// The id of a control drawn in an earlier frame (buttons by label, "Advanced", or the
@@ -1698,5 +2157,928 @@ mod tests {
         let outcome = click_at(&ctx, &mut form, &defaults, egui::pos2(5.0, 5.0));
         assert_eq!(outcome, None);
         assert!(form.asking, "an outside click asks like Esc");
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Folders, tags and inherited values (the store path).
+    // -----------------------------------------------------------------------------------------
+
+    /// A test context with the light theme applied.
+    fn new_ctx() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        ctx
+    }
+
+    /// A store in a new temporary directory; the directory lives as long as `dir`.
+    fn store_in(dir: &tempfile::TempDir) -> Store {
+        let paths = ferrolink_core::store::StorePaths::in_dir(&dir.path().join("store"));
+        Store::open(paths).expect("open store")
+    }
+
+    /// A folder with a fixed id, for the tests.
+    fn folder(
+        n: u128,
+        name: &str,
+        parent: Option<FolderId>,
+        settings: ConnectionSettings,
+    ) -> Folder {
+        Folder {
+            id: uuid::Uuid::from_u128(n),
+            name: name.to_owned(),
+            parent,
+            settings,
+            profile: None,
+        }
+    }
+
+    /// Adds the folders in order; each parent must come before its children.
+    fn add_folders(store: &mut Store, folders: Vec<Folder>) {
+        for folder in folders {
+            store.upsert_folder(folder).expect("folder is valid");
+        }
+    }
+
+    /// A connection in `folder`, with a fixed id.
+    fn connection_in(n: u128, folder: Option<FolderId>) -> Connection {
+        let mut conn = Connection::new("10.0.0.1");
+        conn.id = uuid::Uuid::from_u128(n);
+        conn.folder = folder;
+        conn
+    }
+
+    /// Frames of `form` in `store` until the Save button is pressed with Enter; returns the
+    /// saved connection.
+    fn save_in(ctx: &egui::Context, form: &mut ConnectionForm, store: &Store) -> Connection {
+        for _ in 0..4 {
+            press(ctx, None, &[], |c| form.show_in_store(c, store));
+        }
+        match press(ctx, Some("Save"), &[egui::Key::Enter], |c| {
+            form.show_in_store(c, store)
+        }) {
+            Some(FormOutcome::Save(conn)) => conn,
+            other => panic!("expected save, got {other:?}"),
+        }
+    }
+
+    /// Whether a frame of `form` in `store` draws the Folder row (the .rdp editor has none).
+    fn folder_row_drawn(form: &mut ConnectionForm, store: &Store) -> bool {
+        let ctx = new_ctx();
+        for _ in 0..2 {
+            press(&ctx, None, &[], |c| form.show_in_store(c, store));
+        }
+        ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique(("cf-widget", "Folder"))))
+            .is_some()
+    }
+
+    #[test]
+    fn inherited_value_from_folder_is_not_stored() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = store_in(&dir);
+        add_folders(
+            &mut store,
+            vec![folder(
+                1,
+                "Office",
+                None,
+                ConnectionSettings {
+                    display: Some(DisplayMode::Fullscreen),
+                    username: Some("alice".to_owned()),
+                    ..ConnectionSettings::default()
+                },
+            )],
+        );
+        let ctx = new_ctx();
+        let conn = connection_in(2, Some(uuid::Uuid::from_u128(1)));
+        let saved = save_in(&ctx, &mut ConnectionForm::edit(&conn), &store);
+        assert_eq!(
+            saved.settings.display, None,
+            "the folder's display is inherited"
+        );
+        assert_eq!(
+            saved.settings.username, None,
+            "the folder's user is inherited"
+        );
+    }
+
+    #[test]
+    fn changing_folder_updates_inherited_rows() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = store_in(&dir);
+        add_folders(
+            &mut store,
+            vec![
+                folder(
+                    1,
+                    "A",
+                    None,
+                    ConnectionSettings {
+                        display: Some(DisplayMode::Fullscreen),
+                        ..ConnectionSettings::default()
+                    },
+                ),
+                folder(
+                    3,
+                    "B",
+                    None,
+                    ConnectionSettings {
+                        display: Some(DisplayMode::Fixed {
+                            width: 1024,
+                            height: 768,
+                        }),
+                        ..ConnectionSettings::default()
+                    },
+                ),
+            ],
+        );
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&connection_in(2, Some(uuid::Uuid::from_u128(1))));
+        for _ in 0..2 {
+            press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        }
+        form.draft.folder = Some(uuid::Uuid::from_u128(3));
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        let shown = ctx.data(|d| d.get_temp::<DisplayMode>(Id::unique("cf-shown-display")));
+        assert_eq!(
+            shown,
+            Some(DisplayMode::Fixed {
+                width: 1024,
+                height: 768
+            }),
+            "the row shows the value of the new folder in the frame of the change"
+        );
+        let saved = save_in(&ctx, &mut form, &store);
+        assert_eq!(
+            saved.settings.display, None,
+            "the value of the old folder is not stored against the new one"
+        );
+    }
+
+    #[test]
+    fn changing_folder_keeps_overrides() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = store_in(&dir);
+        add_folders(
+            &mut store,
+            vec![
+                folder(1, "A", None, ConnectionSettings::default()),
+                folder(
+                    3,
+                    "B",
+                    None,
+                    ConnectionSettings {
+                        display: Some(DisplayMode::Fullscreen),
+                        ..ConnectionSettings::default()
+                    },
+                ),
+            ],
+        );
+        let own = DisplayMode::Fixed {
+            width: 1280,
+            height: 720,
+        };
+        let mut conn = connection_in(2, Some(uuid::Uuid::from_u128(1)));
+        conn.settings.username = Some("bob".to_owned());
+        conn.settings.display = Some(own);
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&conn);
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        form.draft.folder = Some(uuid::Uuid::from_u128(3));
+        let saved = save_in(&ctx, &mut form, &store);
+        assert_eq!(saved.settings.username.as_deref(), Some("bob"));
+        assert_eq!(saved.settings.display, Some(own), "the own value survives");
+    }
+
+    #[test]
+    fn nearest_folder_wins_in_the_form() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = store_in(&dir);
+        add_folders(
+            &mut store,
+            vec![
+                folder(
+                    1,
+                    "Root",
+                    None,
+                    ConnectionSettings {
+                        display: Some(DisplayMode::Fullscreen),
+                        ..ConnectionSettings::default()
+                    },
+                ),
+                folder(
+                    2,
+                    "Child",
+                    Some(uuid::Uuid::from_u128(1)),
+                    ConnectionSettings {
+                        display: Some(DisplayMode::Fixed {
+                            width: 800,
+                            height: 600,
+                        }),
+                        ..ConnectionSettings::default()
+                    },
+                ),
+            ],
+        );
+        let conn = connection_in(9, Some(uuid::Uuid::from_u128(2)));
+        let form = ConnectionForm::edit(&conn);
+        assert_eq!(
+            form.inherited(Source::Store(&store)).display,
+            DisplayMode::Fixed {
+                width: 800,
+                height: 600
+            },
+            "the child folder wins over its parent and the defaults"
+        );
+        let ctx = new_ctx();
+        let saved = save_in(&ctx, &mut ConnectionForm::edit(&conn), &store);
+        assert_eq!(saved.settings.display, None);
+    }
+
+    #[test]
+    fn legacy_from_folder_or_defaults_shows_off() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = store_in(&dir);
+        add_folders(
+            &mut store,
+            vec![folder(
+                1,
+                "Old",
+                None,
+                ConnectionSettings {
+                    legacy_security: Some(true),
+                    ..ConnectionSettings::default()
+                },
+            )],
+        );
+        store
+            .set_default_overrides(ConnectionSettings {
+                legacy_security: Some(true),
+                ..ConnectionSettings::default()
+            })
+            .expect("defaults saved");
+        let ctx = new_ctx();
+        let in_folder = connection_in(2, Some(uuid::Uuid::from_u128(1)));
+        let form = ConnectionForm::edit(&in_folder);
+        assert!(
+            !form
+                .effective(&form.inherited(Source::Store(&store)))
+                .legacy_security
+        );
+        let saved = save_in(&ctx, &mut ConnectionForm::edit(&in_folder), &store);
+        assert_eq!(
+            saved.settings.legacy_security, None,
+            "a folder does not turn it on"
+        );
+
+        let loose = connection_in(3, None);
+        let saved = save_in(&ctx, &mut ConnectionForm::edit(&loose), &store);
+        assert_eq!(
+            saved.settings.legacy_security, None,
+            "the defaults do not turn it on"
+        );
+    }
+
+    #[test]
+    fn tags_round_trip_and_are_cleaned() {
+        assert_eq!(
+            split_tags(" a ,, A, b "),
+            vec!["a".to_owned(), "b".to_owned()]
+        );
+        assert_eq!(join_tags(&["a".to_owned(), "b".to_owned()]), "a, b");
+
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_in(&dir);
+        let mut conn = connection_in(2, None);
+        conn.tags = vec!["web".to_owned(), "prod".to_owned()];
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&conn);
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        assert_eq!(form.tags_text, "web, prod", "tags show as a comma list");
+        form.tags_text = "web, Prod, web,  , db".to_owned();
+        let saved = save_in(&ctx, &mut form, &store);
+        assert_eq!(
+            saved.tags,
+            vec!["web".to_owned(), "Prod".to_owned(), "db".to_owned()],
+            "tags are split, cleaned and de-duplicated ignoring case"
+        );
+    }
+
+    #[test]
+    fn tag_suggestion_completes_the_word() {
+        let existing: Vec<String> = ["web", "server", "Serv-B", "prod"]
+            .iter()
+            .map(|t| (*t).to_owned())
+            .collect();
+        assert_eq!(tag_suggestions("ser", &existing), ["server", "Serv-B"]);
+        assert_eq!(tag_suggestions("SER", &existing), ["server", "Serv-B"]);
+        assert_eq!(tag_suggestions("web, s", &existing), ["server", "Serv-B"]);
+        assert!(
+            tag_suggestions("web, ", &existing).is_empty(),
+            "no word typed"
+        );
+        assert!(
+            tag_suggestions("web, web", &existing).is_empty(),
+            "already listed"
+        );
+        assert_eq!(complete_tag("web, ser", "server"), "web, server");
+        assert_eq!(complete_tag("ser", "server"), "server");
+
+        let many: Vec<String> = (0..9).map(|i| format!("t{i}")).collect();
+        assert_eq!(tag_suggestions("t", &many).len(), MAX_SUGGESTIONS);
+    }
+
+    #[test]
+    fn folder_and_tags_count_as_changes() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = store_in(&dir);
+        add_folders(
+            &mut store,
+            vec![folder(1, "A", None, ConnectionSettings::default())],
+        );
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&connection_in(2, None));
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        form.draft.folder = Some(uuid::Uuid::from_u128(1));
+        let outcome = press(&ctx, None, &[egui::Key::Escape], |c| {
+            form.show_in_store(c, &store)
+        });
+        assert_eq!(outcome, None, "a folder change asks first");
+        assert!(form.asking);
+
+        let mut form = ConnectionForm::edit(&connection_in(3, None));
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        form.tags_text = "web".to_owned();
+        let outcome = press(&ctx, None, &[egui::Key::Escape], |c| {
+            form.show_in_store(c, &store)
+        });
+        assert_eq!(outcome, None, "a tag change asks first");
+        assert!(form.asking);
+    }
+
+    #[test]
+    fn untidy_tags_do_not_ask() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_in(&dir);
+        let mut conn = connection_in(2, Some(uuid::Uuid::from_u128(77)));
+        conn.tags = vec!["  web ".to_owned(), String::new(), "WEB".to_owned()];
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&conn);
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        assert_eq!(form.tags_text, "web", "the first frame cleans the tags");
+        let outcome = press(&ctx, None, &[egui::Key::Escape], |c| {
+            form.show_in_store(c, &store)
+        });
+        assert_eq!(
+            outcome,
+            Some(FormOutcome::Cancel),
+            "opening and closing never asks"
+        );
+    }
+
+    #[test]
+    fn folder_rows_hidden_for_rdp_files() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_in(&dir);
+        let conn = connection_in(2, None);
+        assert!(folder_row_drawn(&mut ConnectionForm::edit(&conn), &store));
+        assert!(!folder_row_drawn(
+            &mut ConnectionForm::edit_rdp(&conn),
+            &store
+        ));
+        let ctx = new_ctx();
+        let defaults = defaults();
+        let mut form = ConnectionForm::edit(&conn);
+        press(&ctx, None, &[], |c| form.show(c, &defaults));
+        press(&ctx, None, &[], |c| form.show(c, &defaults));
+        let drawn = ctx.data(|d| d.get_temp::<egui::Id>(egui::Id::unique(("cf-widget", "Folder"))));
+        assert!(drawn.is_none(), "the plain show has no folder row");
+    }
+
+    #[test]
+    fn missing_folder_shows_no_folder() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_in(&dir);
+        assert_eq!(
+            folder_label(&store, Some(uuid::Uuid::from_u128(7))),
+            NO_FOLDER
+        );
+        assert_eq!(folder_label(&store, None), NO_FOLDER);
+        let conn = connection_in(2, Some(uuid::Uuid::from_u128(7)));
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&conn);
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        assert_eq!(
+            form.draft.folder, None,
+            "the first frame drops the missing folder"
+        );
+    }
+
+    #[test]
+    fn folder_options_sorted_by_path_with_no_folder_first() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = store_in(&dir);
+        add_folders(
+            &mut store,
+            vec![
+                folder(1, "beta", None, ConnectionSettings::default()),
+                folder(2, "Alpha", None, ConnectionSettings::default()),
+                folder(
+                    3,
+                    "Zeta",
+                    Some(uuid::Uuid::from_u128(2)),
+                    ConnectionSettings::default(),
+                ),
+            ],
+        );
+        let texts: Vec<String> = folder_options(&store).into_iter().map(|(_, t)| t).collect();
+        assert_eq!(texts, [NO_FOLDER, "Alpha", "Alpha/Zeta", "beta"]);
+    }
+
+    #[test]
+    fn new_in_folder_saves_there() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = store_in(&dir);
+        add_folders(
+            &mut store,
+            vec![folder(5, "Web", None, ConnectionSettings::default())],
+        );
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::new_in_folder(Some(uuid::Uuid::from_u128(5)));
+        form.draft.host = "10.0.0.1".to_owned();
+        let saved = save_in(&ctx, &mut form, &store);
+        assert_eq!(saved.folder, Some(uuid::Uuid::from_u128(5)));
+    }
+
+    /// Size of the windows the tests draw in unless they say otherwise.
+    fn draw_size() -> egui::Vec2 {
+        egui::vec2(800.0, 900.0)
+    }
+
+    /// Size of the smallest launcher window.
+    fn small_size() -> egui::Vec2 {
+        egui::vec2(560.0, 480.0)
+    }
+
+    /// A Tab key press.
+    fn key_event(key: egui::Key) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    /// One frame of `show` in a window of `size`, with `events`.
+    fn frame_in(
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+        mut show: impl FnMut(&egui::Context) -> Option<FormOutcome>,
+    ) -> Option<FormOutcome> {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        };
+        let mut outcome = None;
+        let mut output = ctx.run_ui(input, |ui| outcome = show(ui.ctx()));
+        output.textures_delta.clear();
+        outcome
+    }
+
+    /// A pointer click at `pos`: the pointer moves there, then presses and releases, one frame
+    /// each.
+    fn click_in(
+        ctx: &egui::Context,
+        pos: egui::Pos2,
+        mut show: impl FnMut(&egui::Context) -> Option<FormOutcome>,
+    ) -> Option<FormOutcome> {
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        frame_in(
+            ctx,
+            draw_size(),
+            vec![egui::Event::PointerMoved(pos)],
+            &mut show,
+        );
+        frame_in(ctx, draw_size(), vec![button(true)], &mut show);
+        frame_in(ctx, draw_size(), vec![button(false)], &mut show)
+    }
+
+    /// Frames without input until the dialog has settled in its size and place (about eight).
+    fn settle(
+        ctx: &egui::Context,
+        size: egui::Vec2,
+        mut show: impl FnMut(&egui::Context) -> Option<FormOutcome>,
+    ) {
+        for _ in 0..10 {
+            frame_in(ctx, size, vec![], &mut show);
+        }
+    }
+
+    /// The centre of a control drawn in an earlier frame.
+    fn center_of(ctx: &egui::Context, name: &str) -> egui::Pos2 {
+        ctx.read_response(widget(ctx, name))
+            .unwrap_or_else(|| panic!("{name} was not drawn"))
+            .rect
+            .center()
+    }
+
+    /// A store with six connections, each with one tag: web, wifi, wiki, winter, wiring, workshop.
+    fn tagged_store(dir: &tempfile::TempDir) -> Store {
+        let mut store = store_in(dir);
+        for (n, tag) in ["web", "wiki", "wifi", "workshop", "wiring", "winter"]
+            .iter()
+            .enumerate()
+        {
+            let mut conn = connection_in(10 + n as u128, None);
+            conn.tags = vec![(*tag).to_owned()];
+            store.upsert_connection(conn).expect("connection saved");
+        }
+        store
+    }
+
+    /// Whether a rect lies inside a window of `size`.
+    fn inside(rect: egui::Rect, size: egui::Vec2) -> bool {
+        rect.min.x >= 0.0 && rect.min.y >= 0.0 && rect.max.x <= size.x && rect.max.y <= size.y
+    }
+
+    #[test]
+    fn inherit_source_names_the_layers_that_apply() {
+        assert_eq!(inherit_source(false, false), "Default");
+        assert_eq!(inherit_source(true, false), "folder or Default");
+        assert_eq!(inherit_source(false, true), "profile or Default");
+        assert_eq!(inherit_source(true, true), "folder, profile or Default");
+    }
+
+    #[test]
+    fn own_value_survives_a_folder_round_trip() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = store_in(&dir);
+        add_folders(
+            &mut store,
+            vec![
+                folder(1, "A", None, ConnectionSettings::default()),
+                folder(
+                    3,
+                    "B",
+                    None,
+                    ConnectionSettings {
+                        port: Some(3390),
+                        ..ConnectionSettings::default()
+                    },
+                ),
+            ],
+        );
+        let mut conn = connection_in(2, Some(uuid::Uuid::from_u128(1)));
+        conn.settings.port = Some(3390);
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&conn);
+        for _ in 0..2 {
+            press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        }
+        form.draft.folder = Some(uuid::Uuid::from_u128(3));
+        for _ in 0..2 {
+            press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        }
+        assert_eq!(
+            form.draft.settings.port,
+            Some(3390),
+            "kept while folder B gives 3390"
+        );
+        form.draft.folder = Some(uuid::Uuid::from_u128(1));
+        for _ in 0..2 {
+            press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        }
+        assert_eq!(
+            form.draft.settings.port,
+            Some(3390),
+            "kept back in folder A (3389)"
+        );
+        let saved = save_in(&ctx, &mut form, &store);
+        assert_eq!(saved.settings.port, Some(3390), "the own value is saved");
+    }
+
+    #[test]
+    fn form_fits_the_smallest_window() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = tagged_store(&dir);
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::new_in_folder(None);
+        form.draft.host = "10.0.0.1".to_owned();
+        frame_in(&ctx, small_size(), vec![], |c| {
+            form.show_in_store(c, &store)
+        });
+        let id = widget(&ctx, "Advanced");
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame_in(&ctx, small_size(), vec![key_event(egui::Key::Space)], |c| {
+            form.show_in_store(c, &store)
+        });
+        form.tags_text = "w".to_owned();
+        form.errors = vec!["Line 1, column 1: test error".to_owned()];
+        form.asking = true;
+        for _ in 0..3 {
+            frame_in(&ctx, small_size(), vec![], |c| {
+                form.show_in_store(c, &store)
+            });
+        }
+        // The suggestions are drawn: the lookup panics otherwise.
+        let _ = widget(&ctx, "Tag wifi");
+        let dialog = ctx
+            .memory(|m| m.area_rect(egui::Id::unique("connection-form")))
+            .expect("the dialog is shown");
+        assert!(
+            inside(dialog, small_size()),
+            "dialog {dialog:?} leaves the window"
+        );
+        for name in ["Cancel", "Save", "Save and connect"] {
+            let button = ctx.read_response(widget(&ctx, name)).expect("button drawn");
+            assert!(
+                inside(button.rect, small_size()),
+                "{name} is outside the window"
+            );
+        }
+    }
+
+    #[test]
+    fn tab_scrolls_the_focused_field_into_view() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_in(&dir);
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&Connection::new("10.0.0.1"));
+        frame_in(&ctx, small_size(), vec![], |c| {
+            form.show_in_store(c, &store)
+        });
+        let id = widget(&ctx, "Advanced");
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame_in(&ctx, small_size(), vec![key_event(egui::Key::Space)], |c| {
+            form.show_in_store(c, &store)
+        });
+        settle(&ctx, small_size(), |c| form.show_in_store(c, &store));
+        let target = widget(&ctx, "Keyboard layout");
+        for _ in 0..60 {
+            if ctx.memory(|m| m.focused()) == Some(target) {
+                break;
+            }
+            frame_in(&ctx, small_size(), vec![key_event(egui::Key::Tab)], |c| {
+                form.show_in_store(c, &store)
+            });
+        }
+        assert_eq!(
+            ctx.memory(|m| m.focused()),
+            Some(target),
+            "Tab reached the field"
+        );
+        for _ in 0..2 {
+            frame_in(&ctx, small_size(), vec![], |c| {
+                form.show_in_store(c, &store)
+            });
+        }
+        let rect = ctx.read_response(target).expect("field drawn").rect;
+        assert!(
+            inside(rect, small_size()),
+            "the focused field {rect:?} is not in view"
+        );
+    }
+
+    #[test]
+    fn drop_down_opens_over_the_scroll_edge() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_in(&dir);
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&Connection::new("10.0.0.1"));
+        frame_in(&ctx, small_size(), vec![], |c| {
+            form.show_in_store(c, &store)
+        });
+        let id = widget(&ctx, "Advanced");
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame_in(&ctx, small_size(), vec![key_event(egui::Key::Space)], |c| {
+            form.show_in_store(c, &store)
+        });
+        frame_in(&ctx, small_size(), vec![], |c| {
+            form.show_in_store(c, &store)
+        });
+        let id = widget(&ctx, "Keyboard layout");
+        ctx.memory_mut(|m| m.request_focus(id));
+        frame_in(&ctx, small_size(), vec![key_event(egui::Key::Space)], |c| {
+            form.show_in_store(c, &store)
+        });
+        assert!(egui::Popup::is_any_open(&ctx), "the drop-down opened");
+    }
+
+    #[test]
+    fn pointer_click_completes_a_tag_suggestion() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = tagged_store(&dir);
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::new_in_folder(None);
+        form.draft.host = "10.0.0.1".to_owned();
+        settle(&ctx, draw_size(), |c| form.show_in_store(c, &store));
+        form.tags_text = "wi".to_owned();
+        settle(&ctx, draw_size(), |c| form.show_in_store(c, &store));
+        let pos = center_of(&ctx, "Tag wiki");
+        click_in(&ctx, pos, |c| form.show_in_store(c, &store));
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        assert_eq!(form.tags_text, "wiki", "the click completed the word");
+        assert_eq!(form.draft.tags, ["wiki".to_owned()]);
+    }
+
+    #[test]
+    fn pointer_click_changes_the_folder() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = store_in(&dir);
+        add_folders(
+            &mut store,
+            vec![
+                folder(1, "Office", None, ConnectionSettings::default()),
+                folder(2, "Lab", None, ConnectionSettings::default()),
+            ],
+        );
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&connection_in(9, None));
+        settle(&ctx, draw_size(), |c| form.show_in_store(c, &store));
+        let combo = center_of(&ctx, "Folder");
+        click_in(&ctx, combo, |c| form.show_in_store(c, &store));
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        let entry = center_of(&ctx, "Folder entry Lab");
+        click_in(&ctx, entry, |c| form.show_in_store(c, &store));
+        assert_eq!(
+            form.draft.folder,
+            Some(uuid::Uuid::from_u128(2)),
+            "Lab was chosen"
+        );
+    }
+
+    #[test]
+    fn undone_edits_do_not_ask() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = store_in(&dir);
+        add_folders(
+            &mut store,
+            vec![folder(
+                1,
+                "Office",
+                None,
+                ConnectionSettings {
+                    username: Some("alice".to_owned()),
+                    ..ConnectionSettings::default()
+                },
+            )],
+        );
+        let in_office = connection_in(2, Some(uuid::Uuid::from_u128(1)));
+
+        // A text field: a character typed and deleted again.
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&in_office);
+        settle(&ctx, draw_size(), |c| form.show_in_store(c, &store));
+        ctx.memory_mut(|m| m.request_focus(egui::Id::unique(USERNAME_FIELD)));
+        frame_in(
+            &ctx,
+            draw_size(),
+            vec![egui::Event::Text("x".to_owned())],
+            |c| form.show_in_store(c, &store),
+        );
+        frame_in(
+            &ctx,
+            draw_size(),
+            vec![key_event(egui::Key::Backspace)],
+            |c| form.show_in_store(c, &store),
+        );
+        let outcome = frame_in(&ctx, draw_size(), vec![key_event(egui::Key::Escape)], |c| {
+            form.show_in_store(c, &store)
+        });
+        assert_eq!(
+            outcome,
+            Some(FormOutcome::Cancel),
+            "a typed and deleted character does not ask"
+        );
+
+        // The legacy switch: on, then off again.
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&connection_in(3, None));
+        settle(&ctx, draw_size(), |c| form.show_in_store(c, &store));
+        press(&ctx, Some(LEGACY_SWITCH), &[egui::Key::Space], |c| {
+            form.show_in_store(c, &store)
+        });
+        press(&ctx, Some(LEGACY_SWITCH), &[egui::Key::Space], |c| {
+            form.show_in_store(c, &store)
+        });
+        let outcome = press(&ctx, None, &[egui::Key::Escape], |c| {
+            form.show_in_store(c, &store)
+        });
+        assert_eq!(
+            outcome,
+            Some(FormOutcome::Cancel),
+            "switched on and off does not ask"
+        );
+
+        // A choice: Full screen, then Fit window again.
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&connection_in(4, None));
+        settle(&ctx, draw_size(), |c| form.show_in_store(c, &store));
+        let combo = center_of(&ctx, "Display");
+        click_in(&ctx, combo, |c| form.show_in_store(c, &store));
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        let full = center_of(&ctx, "Display Full screen");
+        click_in(&ctx, full, |c| form.show_in_store(c, &store));
+        assert_eq!(
+            form.draft.settings.display,
+            Some(DisplayMode::Fullscreen),
+            "the choice was made"
+        );
+        settle(&ctx, draw_size(), |c| form.show_in_store(c, &store));
+        let combo = center_of(&ctx, "Display");
+        click_in(&ctx, combo, |c| form.show_in_store(c, &store));
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        let fit = center_of(&ctx, "Display Fit window");
+        click_in(&ctx, fit, |c| form.show_in_store(c, &store));
+        settle(&ctx, draw_size(), |c| form.show_in_store(c, &store));
+        let outcome = press(&ctx, None, &[egui::Key::Escape], |c| {
+            form.show_in_store(c, &store)
+        });
+        assert_eq!(
+            outcome,
+            Some(FormOutcome::Cancel),
+            "the choice taken back does not ask"
+        );
+    }
+
+    #[test]
+    fn reset_link_with_pointer_click_clears_own_port() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_in(&dir);
+        let ctx = new_ctx();
+        let mut conn = connection_in(2, None);
+        conn.settings.port = Some(3390);
+        let mut form = ConnectionForm::edit(&conn);
+        settle(&ctx, draw_size(), |c| form.show_in_store(c, &store));
+        let advanced = center_of(&ctx, "Advanced");
+        click_in(&ctx, advanced, |c| form.show_in_store(c, &store));
+        settle(&ctx, draw_size(), |c| form.show_in_store(c, &store));
+        let reset = center_of(&ctx, "reset Port");
+        click_in(&ctx, reset, |c| form.show_in_store(c, &store));
+        press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        assert_eq!(
+            form.draft.settings.port, None,
+            "the reset clears the own port"
+        );
+        let inherited = form.inherited(Source::Store(&store));
+        assert_eq!(
+            form.effective(&inherited).port,
+            inherited.port,
+            "the shown port is inherited"
+        );
+        let saved = save_in(&ctx, &mut form, &store);
+        assert_eq!(saved.settings.port, None, "the saved port is inherited");
+    }
+
+    #[test]
+    fn stale_reset_from_another_dialog_does_not_reset_a_later_form() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_in(&dir);
+        // A reset click in another dialog (the folder form) leaves its flag behind.
+        let ctx = new_ctx();
+        // The folder form's frame: its reset link was clicked and it left the flag behind.
+        frame_in(&ctx, draw_size(), vec![], |c| {
+            c.data_mut(|d| d.insert_temp(reset_key(), Some(Field::Port)));
+            None
+        });
+        let mut conn = connection_in(2, None);
+        conn.settings.port = Some(3390);
+        let mut form = ConnectionForm::edit(&conn);
+        settle(&ctx, draw_size(), |c| form.show_in_store(c, &store));
+        assert_eq!(
+            form.draft.settings.port,
+            Some(3390),
+            "the later form keeps its port"
+        );
+    }
+
+    #[test]
+    fn legacy_switched_on_is_saved_later() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_in(&dir);
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&connection_in(2, None));
+        settle(&ctx, draw_size(), |c| form.show_in_store(c, &store));
+        press(&ctx, Some(LEGACY_SWITCH), &[egui::Key::Space], |c| {
+            form.show_in_store(c, &store)
+        });
+        for _ in 0..5 {
+            press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        }
+        let saved = save_in(&ctx, &mut form, &store);
+        assert_eq!(
+            saved.settings.legacy_security,
+            Some(true),
+            "switched on is stored as true"
+        );
     }
 }

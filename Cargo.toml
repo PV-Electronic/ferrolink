@@ -4,7 +4,7 @@ members = ["crates/*", "apps/*"]
 exclude = ["spikes"]
 
 [workspace.package]
-version = "0.5.172"
+version = "0.5.173"
 edition = "2021"
 license = "MIT"
 authors = ["P. Groner", "with support from Claude Code"]
@@ -20,6 +20,7 @@ unused_workspace_dependencies = "allow"
 [workspace.dependencies]
 # Internal crates
 ferrolink-core = { path = "crates/ferrolink-core" }
+ferrolink-import = { path = "crates/ferrolink-import" }
 ferrolink-cli = { path = "crates/ferrolink-cli" }
 ferrolink-secrets = { path = "crates/ferrolink-secrets" }
 ferrolink-transport = { path = "crates/ferrolink-transport" }

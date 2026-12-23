@@ -13,6 +13,7 @@ workspace = true
 
 [dependencies]
 ferrolink-core.workspace = true
+ferrolink-import.workspace = true
 ferrolink-secrets.workspace = true
 ferrolink-session.workspace = true
 ferrolink-transport.workspace = true
@@ -27,6 +28,7 @@ egui-winit.workspace = true
 gethostname.workspace = true
 parking_lot.workspace = true
 pollster.workspace = true
+rfd.workspace = true
 reqwest.workspace = true
 secrecy.workspace = true
 semver.workspace = true

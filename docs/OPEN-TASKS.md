@@ -105,3 +105,25 @@ Done: steps 1 to 4 of the earlier plan (code fixes A1 to A8, licence texts, push
 3. B15 acceptance run (T-033), once the results are recorded.
 4. C-items as time allows; C28 needs your decision.
 5. After T-033: spikes S2, S3, S4, S6, S7, then contract task C-1 and the V1 tasks (`docs/plan/20-v1-tasks.md`).
+
+## F. 1.0 milestone 1: folders, tags and import
+
+Status: built, not accepted by hand (see `docs/plan/STATUS.md`). The checks are in `docs/testing/release-check.md`, section 6.
+
+| # | Item | Type | Source |
+|---|---|---|---|
+| F1 | Real mRemoteNG export is not tested. Only files made in our own tests are read. Test with a real export (example data only). | [you] | release-check I1 to I3 |
+| F2 | A real Remote Desktop Connection Manager `.rdg` file is not tested. | [you] | release-check I4 |
+| F3 | mRemoteNG files from versions 2.7 to 2.9 are tested only with files we made ourselves. | [you] | `crates/ferrolink-import/tests/mremoteng.rs` |
+| F4 | Bulk edit of connections is not in this milestone. | [code] later | `docs/plan/20-v1-tasks.md`, V-010 and V-030 |
+| F5 | Drag and drop in the connection tree is not in this milestone. Use **Move to Folder…**. | [code] later | `docs/plan/20-v1-tasks.md`, V-030 |
+| F6 | RD Gateway: the value is imported and kept, but the session does not use it, and the form shows **Gateway** greyed out with **Not available yet**. The warnings say **RD Gateway settings are kept, but FerroLink does not use them yet.** (or the counted form for mRemoteNG and RDCMan). Remove that wording when V-015 is built. | [you] decision | `crates/ferrolink-core/src/rdpfile.rs`, `crates/ferrolink-import/src/rdcman.rs`, `connection_form.rs` `later_row` |
+| F7 | No screen chooses a credential profile. The resolution order includes profiles, but profiles can only come from files. | [code] V-011 | `connection_form.rs` |
+| F8 | A folder's own profile is not set by the folder form. | [code] later | `dialogs/folder_form.rs` |
+| F9 | Keyboard access to the folder menu is not checked. Right-click is the only verified way. | [code] check | release-check F4 |
+| F10 | Done: the launcher button is **New Folder…**, the same text as the menu entry. | done | `docs/UI-STANDARD.md` |
+| F11 | The Undo list keeps the last 10 deletions. An older delete loses its Undo, and its passwords are removed then. The manual says this. | [you] decision | C43 |
+| F12 | Where mRemoteNG and Remote Desktop Connection Manager keep their files is not in the manual. The official mRemoteNG documentation page could not be read to confirm the mRemoteNG location, so the manual leaves it out. Add it when it is confirmed. | [code] doc | `manual/shared/import.md` |
+| F13 | Passwords for a `.rdp` batch are never imported; the file's stored passwords are Windows-only. Decide whether a note in the wizard is enough. | [you] check | `crates/ferrolink-import/src/rdpbatch.rs` |
+| F14 | Licences: `packaging/licenses/THIRD-PARTY-LICENSES.txt` was out of date at release 0.5.172 (it was last built on 2026-12-17, and `Cargo.lock` changed on 2026-12-21). It is regenerated in this milestone. `THIRD-PARTY-NOTICES.md` still listed 45 crates that are no longer in the lock file. Both are fixed in this milestone. | done | `scripts/gen-third-party-licenses.py --check` |
+| F15 | `CDLA-Permissive-2.0` (`webpki-root-certs`) is not in `deny.toml` or the generator's `ALLOWED` list. No change needed: the crate is in `Cargo.lock` only and is not part of any Windows, macOS or Linux build (`cargo tree --target`). Ask the owner before a target that uses it is added. | done | `deny.toml` |

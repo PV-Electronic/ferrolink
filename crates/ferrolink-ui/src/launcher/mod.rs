@@ -3,11 +3,14 @@
 //! `run` opens one eframe window. `app` holds the state and the frame loop; `quick` is the
 //! quick connect field, `lists` the favorites and recents, `actions` runs what the user asks
 //! for, `shortcuts` reads the keyboard, `spawn` builds the session command lines and starts the
-//! session processes, `secrets` deletes saved passwords off the UI thread, and `time` formats
-//! the recent times.
+//! session processes, `secrets` deletes saved passwords off the UI thread, `time` formats
+//! the recent times, `tree` draws the folders and connections, and `folder_question` asks how
+//! to delete a folder with contents.
 
 mod actions;
 mod app;
+mod folder_question;
+mod import;
 mod lists;
 mod quick;
 mod secrets;
@@ -15,6 +18,7 @@ mod shortcuts;
 mod spawn;
 mod status_bar;
 mod time;
+mod tree;
 
 use std::sync::{Arc, OnceLock};
 

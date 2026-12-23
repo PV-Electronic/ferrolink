@@ -36,7 +36,7 @@ impl Launcher {
     /// the form or the defaults page is open.
     pub(super) fn shortcuts(&mut self, ctx: &Context) -> Vec<Action> {
         let mut actions = Vec::new();
-        if self.form.is_some() || self.defaults.is_some() || self.about.is_some() {
+        if self.dialog_open() {
             return actions;
         }
         if ctx.input_mut(|i| i.consume_shortcut(&FOCUS_QUICK)) {

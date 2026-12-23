@@ -16,7 +16,15 @@ Texts are as they appear on screen. Source files are in `crates/ferrolink-ui/src
 | Place | Entries | Source |
 |---|---|---|
 | Launcher, menu of a saved connection | Connect; Connect as Admin; Edit…; More (Duplicate; Copy Hostname; Forget Saved Password); Delete | `launcher/lists.rs`, tables `MENU_BEFORE_MORE`, `MENU_MORE_ITEMS`, `MENU_AFTER_MORE` |
-| Launcher, menu of a Recent row | Remove from recent | `launcher/lists.rs` |
+| Launcher, menu of a saved connection, submenu More | Duplicate; Copy Hostname; Move to Folder…; Forget Saved Password | `launcher/lists.rs`, `MENU_MORE_ITEMS` |
+| Launcher, menu of a folder | New Connection Here…; New Folder…; Edit Folder…; separator; Delete Folder (empty) or Delete Folder… (with contents) | `launcher/tree.rs`, `FOLDER_MENU_BEFORE`, `folder_delete_label` |
+| Launcher, All connections line | Heading; small button New Folder… (starts a top-level folder); small button Import… (opens the import wizard; greyed with the tooltip "The passwords of the last import are still being saved." while passwords are saved) | `launcher/tree.rs`, `header` |
+| Launcher, empty list | Add or import a connection to see it here. | `launcher/tree.rs`, `section` |
+| Import wizard | Title Import connections; source choices mRemoteNG (confCons.xml), Remote Desktop Connection Manager (.rdg), .rdp files; Choose file… / Choose files…; Back; Cancel; Open; Import N connections; Done | `dialogs/import_wizard.rs` |
+| Folder form | Title New folder or Edit folder; Save; Cancel; inline question Discard your changes? with Keep editing and Discard changes | `dialogs/folder_form.rs` |
+| Move to Folder dialog | Title Move to Folder; Cancel; Move | `dialogs/move_dialog.rs` |
+| Launcher, question of a folder with contents | Delete the folder “name”?; Delete everything; Keep contents; Cancel | `launcher/folder_question.rs` |
+| Launcher, Recent row menu | Remove from recent | `launcher/lists.rs` |
 | Launcher, Recent row buttons | star (favorite), pencil (Edit…), trash (Remove from recent); Clear recent | `launcher/lists.rs`, `widgets/icon.rs` |
 | Launcher, status bar (Windows and Linux) | About; Settings; + New connection; info text (for example "3 connections · 1 favorite") | `launcher/status_bar.rs` |
 | macOS menu bar | FerroLink menu: About (first item of the app menu), Settings…; File: New Connection | `platform/macos.rs` |
@@ -50,6 +58,13 @@ Texts are as they appear on screen. Source files are in `crates/ferrolink-ui/src
 | Dialogs are centred, have OK and Cancel, and remember the last choice | Forms are centred (checked by review, not by test). The discard question is a bar inside the form, not a dialog. The defaults page has no discard question | By review | C37, C40 |
 | Delete is undoable (a toast with Undo) | Connection delete shows "Deleted …" with Undo; passwords are removed only after Undo ends. Tests `undo_keeps_secrets` and `delete_purges_secrets_after_undo_expires` | Tests named | None |
 | Destructive without undo is asked first | "Forget Saved Password" has no question and no Undo | By review | C36 |
+| Folder menu: at most 6 direct entries | 4 direct entries (New Connection Here…, New Folder…, Edit Folder…, Delete Folder or Delete Folder…); no submenu | Test `folder_menus_follow_the_menu_rules` | None |
+| Every command once in its menu | Folder menu: each command once. Move to Folder… is in the More submenu of a connection, once | Test `folder_menus_follow_the_menu_rules`; the connection menu by review | None |
+| Entries that work on the whole document stay enabled | Folder menu entries are never greyed | By review | None |
+| Delete of a folder with contents is asked first, and Undo is offered | Folder question: Keep contents, Delete everything, Cancel (Cancel is the default, Enter and Esc). Empty folder: Delete Folder at once, with Undo | By review | None |
+| Same command, same text everywhere | "New Folder…" on the All connections line and in the folder menu. The folder form title "New folder" is a dialog title (sentence case, as the other dialog titles) | Test `folder_menus_follow_the_menu_rules`; the button by review | None |
+| Bar text at most 11 characters | "New Folder…" (11), "Import…" (7) | By review | None |
+| Dialogs: one question, centred, OK and Cancel | Folder form and Move to Folder: Save or Move and Cancel. The import wizard has steps and Back, Cancel, Open, Import, Done | By review | C40 (folder form uses an inline discard question, as the connection form does) |
 
 ## 3. Where the rules disagree
 
