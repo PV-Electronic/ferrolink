@@ -28,8 +28,8 @@ use std::time::Duration;
 use ferrolink_core::model::{CertPin, ColorDepth, PqPolicy};
 use ferrolink_transport::rdpsec::{self, LegacyHandle, ServerChoice};
 use ferrolink_transport::{
-    connect_tcp, map_handshake_error, server_public_key, tls_client_config, tls_info, CertCheck,
-    PinState, PresentedCert, TlsInfo, TransportError, TrustDecision,
+    connect_older_tls, connect_tcp, map_handshake_error, server_public_key, tls_client_config,
+    tls_info, CertCheck, PinState, PresentedCert, TlsInfo, TransportError, TrustDecision,
 };
 use ironrdp_cliprdr::backend::CliprdrBackend;
 use ironrdp_connector::{
@@ -201,16 +201,7 @@ async fn secure(
     }
 
     out.emit(SessionEvent::Stage("tls"));
-    let policy = cfg.settings.pq_policy;
-    let (tls_config, pin_state) =
-        tls_client_config(cfg.cert_pin.clone(), policy).map_err(transport_reason)?;
-    let name = ServerName::try_from(cfg.host.clone())
-        .map_err(|_| DisconnectReason::Protocol("invalid server name".to_owned()))?;
-    let handshake = tokio_rustls::TlsConnector::from(tls_config).connect(name, tcp);
-    let tls = guard(cmds, handshake)
-        .await?
-        .map_err(|e| transport_reason(map_handshake_error(&e, policy)))?;
-    let info = tls_info(tls.get_ref().1);
+    let (tls, pin_state, info) = handshake(Arc::clone(&cfg), cmds, tcp).await?;
 
     // Nothing with a password, hash or token has been sent so far.
     let cert =
@@ -220,8 +211,7 @@ async fn secure(
     let _upgraded = ironrdp_tokio::mark_as_upgraded(should_upgrade, &mut connector);
     let nla = connector.should_perform_credssp();
     out.emit(SessionEvent::Stage(if nla { "nla" } else { "licensing" }));
-    let boxed: BoxStream = Box::new(tls);
-    let mut framed: Framed = TokioFramed::new(boxed);
+    let mut framed: Framed = TokioFramed::new(tls);
     let mut network = NoNetwork;
     let finalize = crate::finalize::connect_finalize(
         connector,
@@ -248,6 +238,32 @@ async fn secure(
         legacy: None,
         pump: None,
     })))
+}
+
+/// The TLS handshake, with rustls or, for a connection with older encryption switched on, with
+/// the system's TLS library.
+async fn handshake(
+    cfg: Arc<SessionConfig>,
+    cmds: &mut Commands,
+    tcp: TcpStream,
+) -> Result<(BoxStream, Arc<PinState>, TlsInfo), DisconnectReason> {
+    if cfg.older_tls {
+        tracing::warn!("older tls encryption is allowed for this connection");
+        let attempt = connect_older_tls(&cfg.host, tcp, cfg.cert_pin.clone());
+        let (tls, pin_state, info) = guard(cmds, attempt).await?.map_err(transport_reason)?;
+        return Ok((Box::new(tls), pin_state, info));
+    }
+    let policy = cfg.settings.pq_policy;
+    let (tls_config, pin_state) =
+        tls_client_config(cfg.cert_pin.clone(), policy).map_err(transport_reason)?;
+    let name = ServerName::try_from(cfg.host.clone())
+        .map_err(|_| DisconnectReason::Protocol("invalid server name".to_owned()))?;
+    let connecting = tokio_rustls::TlsConnector::from(tls_config).connect(name, tcp);
+    let tls = guard(cmds, connecting)
+        .await?
+        .map_err(|e| transport_reason(map_handshake_error(&e, policy)))?;
+    let info = tls_info(tls.get_ref().1);
+    Ok((Box::new(tls), pin_state, info))
 }
 
 /// Reads the verifier's record, applies the post-quantum policy and asks the user when needed.

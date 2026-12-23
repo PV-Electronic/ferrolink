@@ -4,7 +4,8 @@
 //! top row with New Connection, Credentials and Settings; `status_bar` the bottom row; `quick` is
 //! the quick connect field, `lists` the favorites and recents, `actions` runs what the user asks
 //! for, `shortcuts` reads the keyboard, `spawn` builds the session command lines and starts the
-//! session processes, `secrets` deletes saved passwords off the UI thread, `credential_jobs`
+//! session processes, `ssh_terminal`
+//! opens SSH in the platform's terminal, `secrets` deletes saved passwords off the UI thread, `credential_jobs`
 //! saves and removes credential passwords off the UI thread, `time` formats
 //! the recent times, `tree` draws the folders and connections, and `folder_question` asks how
 //! to delete a folder with contents.
@@ -20,6 +21,7 @@ mod quick;
 pub(crate) mod secrets;
 mod shortcuts;
 mod spawn;
+mod ssh_terminal;
 mod status_bar;
 mod time;
 mod tree;

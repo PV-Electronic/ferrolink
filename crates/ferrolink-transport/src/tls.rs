@@ -54,6 +54,23 @@ fn tls_error(error: rustls::Error) -> TransportError {
     TransportError::Tls(error.to_string())
 }
 
+/// The certificate check that records into `state`, shared by both TLS libraries.
+pub(crate) fn pin_verifier(
+    pin: Option<CertPin>,
+    provider: Arc<CryptoProvider>,
+    state: Arc<PinState>,
+) -> Result<PinVerifier, TransportError> {
+    let platform: Arc<dyn ServerCertVerifier> = Arc::new(
+        rustls_platform_verifier::Verifier::new(Arc::clone(&provider)).map_err(tls_error)?,
+    );
+    Ok(PinVerifier {
+        platform,
+        provider,
+        pin_sha256_hex: pin.map(|pin| pin.sha256_hex),
+        state,
+    })
+}
+
 /// Builds a configuration for one handshake and the record the verifier writes.
 pub(crate) fn client_config(
     pin: Option<CertPin>,
@@ -62,16 +79,8 @@ pub(crate) fn client_config(
     let provider = Arc::new(provider(policy));
     let groups: Vec<String> = provider.kx_groups.iter().map(|g| group_name(*g)).collect();
     tracing::debug!(?policy, ?groups, "offered key exchange groups");
-    let platform: Arc<dyn ServerCertVerifier> = Arc::new(
-        rustls_platform_verifier::Verifier::new(Arc::clone(&provider)).map_err(tls_error)?,
-    );
     let state = Arc::new(PinState::default());
-    let verifier = PinVerifier {
-        platform,
-        provider: Arc::clone(&provider),
-        pin_sha256_hex: pin.map(|pin| pin.sha256_hex),
-        state: Arc::clone(&state),
-    };
+    let verifier = pin_verifier(pin, Arc::clone(&provider), Arc::clone(&state))?;
     let mut config = rustls::ClientConfig::builder_with_provider(provider)
         .with_protocol_versions(versions(policy))
         .map_err(tls_error)?
@@ -105,6 +114,7 @@ pub(crate) fn info(conn: &rustls::ClientConnection) -> TlsInfo {
         cipher_suite,
         kx_group,
         pq_hybrid,
+        older: false,
     }
 }
 

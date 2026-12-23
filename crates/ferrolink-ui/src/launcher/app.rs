@@ -26,6 +26,7 @@ use crate::dialogs::connection_form::{ConnectionForm, FormOutcome};
 use crate::dialogs::credentials::{credentials_available, CredentialsWindow};
 use crate::dialogs::defaults_page::{DefaultsOutcome, DefaultsPage};
 use crate::dialogs::folder_form::{FolderForm, FolderOutcome};
+use crate::dialogs::help::HelpPage;
 use crate::dialogs::import_wizard::ImportWizard;
 use crate::dialogs::move_dialog::{MoveDialog, MoveOutcome};
 use crate::os_integration;
@@ -49,6 +50,8 @@ pub struct Launcher {
     pub(super) form: Option<ConnectionForm>,
     pub(super) defaults: Option<DefaultsPage>,
     pub(super) about: Option<AboutPage>,
+    /// The Help page while it is open.
+    pub(super) help: Option<HelpPage>,
     /// The folder form (new or edit).
     pub(super) folder_form: Option<FolderForm>,
     /// The dialog that moves a connection to another folder.
@@ -108,6 +111,7 @@ impl Launcher {
             form: None,
             defaults: None,
             about: None,
+            help: None,
             folder_form: None,
             move_dialog: None,
             folder_question: None,
@@ -192,6 +196,9 @@ impl Launcher {
         self.credentials_dialog(ctx);
         if self.about.as_mut().is_some_and(|page| !page.show(ctx)) {
             self.about = None;
+        }
+        if self.help.as_mut().is_some_and(|page| !page.show(ctx)) {
+            self.help = None;
         }
     }
 

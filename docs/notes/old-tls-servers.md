@@ -1,6 +1,10 @@
 # Servers that only support older TLS encryption
 
-Status: analysis for an owner decision (2026-12-16). Nothing here is implemented.
+Status: the owner chose option B (2026-12-23). Implemented with `native-tls` (the system's library)
+instead of a built-in OpenSSL, in `crates/ferrolink-transport/src/oldtls.rs`. Only TLS 1.2, only for
+connections with `older_tls` on, no automatic fallback. The certificate goes through the same check
+as the rustls path, with the leaf certificate only; cipher suite and chain are not reported.
+The text below is the analysis made before the decision (2026-12-16).
 
 ## The problem
 

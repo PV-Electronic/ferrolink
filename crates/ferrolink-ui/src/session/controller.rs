@@ -241,8 +241,8 @@ pub fn describe(reason: &DisconnectReason) -> Option<String> {
             if detail.starts_with("tls: server ended the handshake") =>
         {
             "The server ended the connection while encryption was being set up. Usually it \
-             supports only older encryption, which FerroLink does not offer. Your password \
-             was not sent"
+             supports only older encryption. You can edit the connection and turn on \
+             \"Allow older TLS encryption\". Your password was not sent"
         }
         DisconnectReason::Protocol(detail) if detail.starts_with("tls: ") => {
             "The secure (TLS) connection could not be set up. Your password was not sent"
@@ -776,6 +776,8 @@ impl Controller {
             // .rdp file. Without it the warning dialog decides for one attempt.
             legacy_security: self.legacy_confirmed
                 || self.connection.settings.legacy_security == Some(true),
+            // Like legacy security, only the connection's own switch counts.
+            older_tls: self.connection.settings.older_tls == Some(true),
         }
     }
 

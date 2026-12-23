@@ -127,6 +127,9 @@ pub struct ConnectionSettings {
     /// Allow Standard RDP Security (RC4) for servers that offer nothing else. `None` inherits;
     /// the default is off. Never set by an import or a `.rdp` file without the user's say.
     pub legacy_security: Option<bool>,
+    /// Use the system's TLS library, which also offers older (CBC) encryption. `None` is off.
+    /// Never set by an import or a `.rdp` file.
+    pub older_tls: Option<bool>,
     /// Windows keyboard layout id sent to the server; `None` inherits.
     pub keyboard_layout: Option<u32>,
 }
@@ -169,6 +172,8 @@ pub struct ResolvedSettings {
     /// Standard RDP Security (RC4) is allowed for this connection (still needs the user's
     /// confirmation per connect). Default false.
     pub legacy_security: bool,
+    /// Older TLS encryption (CBC) is allowed for this connection. Default false.
+    pub older_tls: bool,
     /// Windows keyboard layout id sent to the server; `None` follows the system.
     pub keyboard_layout: Option<u32>,
 }
@@ -194,6 +199,7 @@ impl ResolvedSettings {
             ssh_port: 22,
             ssh_username: None,
             legacy_security: false,
+            older_tls: false,
             keyboard_layout: None,
         }
     }
@@ -372,6 +378,7 @@ pub fn resolve(
         ssh_port: first_some(c, |s| &s.ssh_port).unwrap_or(defaults.ssh_port),
         ssh_username: first_some(c, |s| &s.ssh_username).or_else(|| defaults.ssh_username.clone()),
         legacy_security: first_some(c, |s| &s.legacy_security).unwrap_or(defaults.legacy_security),
+        older_tls: first_some(c, |s| &s.older_tls).unwrap_or(defaults.older_tls),
         keyboard_layout: first_some(c, |s| &s.keyboard_layout).or(defaults.keyboard_layout),
     }
 }

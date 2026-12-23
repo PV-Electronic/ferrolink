@@ -2,6 +2,22 @@
 
 ## Unreleased (1.0)
 
+**Credentials**
+- **Move Logins Here…** in the Credentials window turns the logins saved on single connections and folders into shared credentials, after a preview.
+- The Credentials window shows **Used by** for the selected credential.
+
+**SSH**
+- Each connection row has a **screen** icon (remote desktop) and a **console** icon (SSH).
+- **Open SSH Terminal** in a connection's menu runs the system's `ssh` in Windows Terminal, macOS Terminal or your Linux terminal. **SSH user** and **SSH port** are under Advanced.
+- **Help…** shows a script that sets up OpenSSH Server on Windows Server 2012 to 2025, with **Copy Script**. It is also in a connection's **More** menu.
+
+**Older servers**
+- New switch **Allow older TLS encryption** (connection form; off by default) for servers that only offer CBC encryption, such as Windows Server 2012 R2. It uses the operating system's TLS 1.2.
+
+**Windows**
+- No console window opens behind the app when it is started from Explorer or a shortcut (Windows 11 24H2 and later).
+- `ferrolink.exe` has the FerroLink icon.
+
 **Look**
 - Larger text and controls.
 - A bar at the top holds **New Connection…**, **Credentials…** and **Settings…**; the field below is labelled **Quick connect:**.

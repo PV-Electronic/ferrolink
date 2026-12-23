@@ -304,6 +304,7 @@ fn decide_folders(
         if let Some(mut folder) = slot.take() {
             if !dropped[i] {
                 folder.settings.legacy_security = None;
+                folder.settings.older_tls = None;
                 created.push(folder);
             }
         }
@@ -355,6 +356,7 @@ fn finish_one(
     }
     conn.folder = folder;
     conn.settings.legacy_security = None;
+    conn.settings.older_tls = None;
     conn.cert_pin = None;
     conn
 }

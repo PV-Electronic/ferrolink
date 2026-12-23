@@ -222,6 +222,9 @@ pub struct SessionConfig {
     /// only when `settings.legacy_security` is on AND the user confirmed the warning for this
     /// connect. Default false; a session never falls back to it silently.
     pub legacy_security: bool,
+    /// Use the system's TLS library, which also offers older (CBC) encryption. Set only from
+    /// the connection's own switch. Default false.
+    pub older_tls: bool,
 }
 
 /// The UI's side of a running session.

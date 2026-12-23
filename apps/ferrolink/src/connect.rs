@@ -105,6 +105,7 @@ pub fn apply_overrides(settings: &mut ConnectionSettings, overrides: &Connection
         ssh_port,
         ssh_username,
         legacy_security,
+        older_tls,
         keyboard_layout,
     );
 }

@@ -11,6 +11,7 @@ use ferrolink_core::store::Store;
 use super::actions::Action;
 use super::spawn::{LaunchTarget, DEFAULT_PORT};
 use super::time::relative_time;
+use super::tree_paint::{connect_button, Via};
 use crate::dialogs::connection_form::HostInput;
 use crate::session_state::SessionState;
 use crate::theme::{metrics, palette, Platform};
@@ -46,7 +47,7 @@ const RECENT_ROWS: usize = 10;
 pub(super) type MenuAction = fn(&Connection) -> Action;
 
 /// Direct entries before the More submenu, in order. The menu is drawn from these tables.
-const MENU_BEFORE_MORE: [(&str, MenuAction); 3] = [
+const MENU_BEFORE_MORE: [(&str, MenuAction); 4] = [
     (MENU_CONNECT, |conn| Action::Connect {
         target: LaunchTarget::Saved(conn.id),
         admin: false,
@@ -55,17 +56,19 @@ const MENU_BEFORE_MORE: [(&str, MenuAction); 3] = [
         target: LaunchTarget::Saved(conn.id),
         admin: true,
     }),
+    (MENU_SSH_TERMINAL, |conn| Action::OpenSsh(conn.id)),
     (MENU_EDIT, |conn| Action::Edit(conn.id)),
 ];
 
 /// Entries of the More submenu (2 to 6).
-const MENU_MORE_ITEMS: [(&str, MenuAction); 4] = [
+const MENU_MORE_ITEMS: [(&str, MenuAction); 5] = [
     (MENU_DUPLICATE, |conn| Action::Duplicate(conn.id)),
     (MENU_COPY_HOSTNAME, |conn| {
         Action::CopyHost(conn.host.clone())
     }),
     (MENU_MOVE, |conn| Action::MoveTo(conn.id)),
     (MENU_FORGET_PASSWORD, |conn| Action::ForgetPassword(conn.id)),
+    (MENU_COPY_SSH_SCRIPT, |_| Action::CopySshScript),
 ];
 
 /// Direct entries after the More submenu, below a separator.
@@ -75,12 +78,20 @@ const MENU_AFTER_MORE: [(&str, MenuAction); 1] = [(MENU_DELETE, |conn| Action::D
 pub const MENU_CONNECT: &str = "Connect";
 /// Menu text: connect with administrator rights.
 pub const MENU_CONNECT_ADMIN: &str = "Connect as Admin";
+/// Menu text: open `ssh` to the server in the platform's terminal.
+pub const MENU_SSH_TERMINAL: &str = "Open SSH Terminal";
+/// Menu text: copy the script that sets up an SSH server.
+pub const MENU_COPY_SSH_SCRIPT: &str = "Copy SSH Setup Script";
 /// Menu text: edit the connection; opens the form, so it carries the ellipsis.
 pub const MENU_EDIT: &str = "Edit\u{2026}";
 /// Menu text: the submenu with the less used commands.
 pub const MENU_MORE: &str = "More";
 /// Menu text: save a copy of the connection.
 pub const MENU_DUPLICATE: &str = "Duplicate";
+/// Name of the row icon that opens the remote desktop.
+pub const CONNECT_SCREEN: &str = "Connect screen (RDP)";
+/// Name of the row icon that opens the command line.
+pub const CONNECT_CONSOLE: &str = "Connect console (SSH)";
 /// Menu text: copy the host name to the clipboard.
 pub const MENU_COPY_HOSTNAME: &str = "Copy Hostname";
 /// Menu text: choose another folder for the connection; opens a dialog, so it carries the ellipsis.
@@ -271,7 +282,7 @@ pub fn recents(ui: &mut Ui, store: &Store, open: &OpenStates, actions: &mut Vec<
     }
 }
 
-/// One saved connection: state dot, star, name, host, edit button, and the context menu. The
+/// One saved connection: state dot, star, name, host, the screen, console and edit buttons, and the context menu. The
 /// name is cut off to the width left over, so a long name never widens the window. The port
 /// is the one the connection really uses (its folders and the defaults included).
 pub fn saved_row(
@@ -311,8 +322,10 @@ pub(super) fn saved_row_led(
         }
         // The gaps between the widgets are taken off the name, so the row stays in its width.
         let gap = ui.spacing().item_spacing.x;
-        let name_width =
-            (ui.available_width() - HOST_WIDTH - height - 2.0 * gap).max(NAME_MIN_WIDTH);
+        let shared = ui.available_width() - 3.0 * height - 4.0 * gap;
+        // In a narrow window the host gives way before the name does.
+        let host_width = (shared - NAME_MIN_WIDTH).clamp(0.0, HOST_WIDTH);
+        let name_width = (shared - host_width).max(NAME_MIN_WIDTH);
         let row = ui
             .allocate_ui_with_layout(
                 egui::vec2(name_width, height),
@@ -323,16 +336,23 @@ pub(super) fn saved_row_led(
         ids.push(row.id);
         let colour = palette(ui.visuals().dark_mode).muted;
         ui.allocate_ui_with_layout(
-            egui::vec2(HOST_WIDTH, height),
+            egui::vec2(host_width, height),
             Layout::left_to_right(Align::Center),
             |ui| ui.add(Label::new(RichText::new(conn.host.as_str()).color(colour)).truncate()),
         );
+        let screen = connect_button(ui, Via::Screen, CONNECT_SCREEN);
+        ids.push(screen.id);
+        let console = connect_button(ui, Via::Console, CONNECT_CONSOLE);
+        ids.push(console.id);
+        if console.clicked() {
+            actions.push(Action::OpenSsh(conn.id));
+        }
         let edit = icon_button(ui, "\u{270f}", MENU_EDIT);
         ids.push(edit.id);
         if edit.clicked() {
             actions.push(Action::Edit(conn.id));
         }
-        if row.clicked() {
+        if row.clicked() || screen.clicked() {
             actions.push(Action::Connect {
                 target: LaunchTarget::Saved(conn.id),
                 admin: false,

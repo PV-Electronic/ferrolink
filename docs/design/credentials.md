@@ -60,3 +60,16 @@ connection has its own saved password or user name.
 following typed sign-in succeeds with the same user name and domain, the save bar offers **Update
 credential** (writes `SecretKey::Profile`), **Save for this connection only**, Not now, Never for this
 host. A different user never updates a shared credential.
+
+## Move Logins Here (2026-12-23)
+
+The window lists under **Used by** every folder and connection that signs in with the selected
+credential, inherited ones included. **Move Logins Here…** shows a preview and then:
+
+1. Groups the logins of connections (own saved password, or own user name without a credential) and
+   of folders (own user name without a default credential) by user, domain and password, without
+   regard to case in user and domain. An existing credential with the same three is reused.
+2. A login without a password is left alone when the same user has a password somewhere: a server is
+   never given a password it did not have.
+3. Writes the new shared passwords, then the store in one write, then removes the old own passwords.
+   If a step fails, earlier data stays.

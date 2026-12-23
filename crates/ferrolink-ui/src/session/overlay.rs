@@ -361,6 +361,9 @@ pub fn security_badge(security: &SecurityInfo) -> (String, BadgeKind) {
 /// Badge text and colour for a TLS session. Accepts both "TLSv1.3" (as rustls reports it) and
 /// "TLS 1.3".
 pub fn tls_badge(tls: &TlsInfo) -> (String, BadgeKind) {
+    if tls.older {
+        return ("TLS 1.2 · older encryption".to_owned(), BadgeKind::Warning);
+    }
     let version = tls.version.trim();
     let number = version
         .strip_prefix("TLSv")
@@ -381,6 +384,7 @@ mod tests {
 
     fn tls(version: &str, pq_hybrid: bool) -> TlsInfo {
         TlsInfo {
+            older: false,
             version: version.to_owned(),
             cipher_suite: String::new(),
             kx_group: String::new(),

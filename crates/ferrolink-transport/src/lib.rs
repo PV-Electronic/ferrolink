@@ -20,6 +20,7 @@
 #![forbid(unsafe_code)]
 
 pub mod api;
+mod oldtls;
 pub mod rdpsec;
 mod tcp;
 #[cfg(test)]

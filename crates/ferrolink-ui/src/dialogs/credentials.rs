@@ -4,10 +4,14 @@
 //! store is written on the UI thread (as every store write is); the keychain work runs in
 //! `launcher::credential_jobs`. The pure texts and rules are at the top and tested below.
 
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
 use egui::{Align, Context, Grid, Id, Layout, RichText, ScrollArea, Ui};
 use ferrolink_core::model::{Profile, ProfileId};
 use ferrolink_core::store::{ProfileUsage, Store, StoreError};
+use ferrolink_secrets::{SecretError, SecretKey};
 
+use super::collect_logins::{self, Plan};
 use super::connection_form::enter_pressed;
 use super::credential_form::{CredentialForm, FormStep, Submit};
 use crate::launcher::credential_jobs::{CredentialJobs, Tag, Work, WorkError};
@@ -21,6 +25,9 @@ const LIST_WIDTH: f32 = 620.0;
 
 /// Height of the list before it scrolls, in points.
 const LIST_HEIGHT: f32 = 300.0;
+
+/// Height of the "Used by" list before it scrolls, in points.
+const USED_HEIGHT: f32 = 120.0;
 
 /// Width of the delete question in points.
 const QUESTION_WIDTH: f32 = 400.0;
@@ -83,12 +90,120 @@ pub fn remove_credential(store: &mut Store, id: ProfileId) -> Result<Work, Store
     Ok(Work::Remove(id))
 }
 
+/// The folders and connections that sign in with credential `id`.
+fn used_by(store: &Store, id: ProfileId) -> Vec<String> {
+    let folders = store
+        .folders()
+        .iter()
+        .filter(|f| f.profile == Some(id))
+        .map(|f| format!("Folder: {}", store.folder_path(f.id)));
+    let connections = store
+        .connections()
+        .iter()
+        .filter(|c| store.login_for(c) == Some(id))
+        .map(|c| {
+            let inherited = if c.profile == Some(id) {
+                ""
+            } else {
+                " (from its folder)"
+            };
+            match c.folder {
+                Some(folder) => format!("{} / {}{inherited}", store.folder_path(folder), c.name),
+                None => format!("{}{inherited}", c.name),
+            }
+        });
+    folders.chain(connections).collect()
+}
+
+fn used_by_ui(ui: &mut Ui, store: &Store, id: ProfileId) {
+    let lines = used_by(store, id);
+    ui.add_space(8.0);
+    ui.label(RichText::new("Used by").strong());
+    if lines.is_empty() {
+        muted_label(ui, "Nothing uses this credential.");
+        return;
+    }
+    ScrollArea::vertical()
+        .id_salt("credential-used-by")
+        .max_height(USED_HEIGHT)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for line in lines {
+                ui.label(line);
+            }
+        });
+}
+
+fn preview_ui(ui: &mut Ui, plan: &Plan) {
+    if plan.moves.is_empty() {
+        muted_label(ui, "There are no logins to move.");
+    }
+    ScrollArea::vertical()
+        .max_height(LIST_HEIGHT)
+        .auto_shrink([false, true])
+        .show(ui, |ui| {
+            for entry in &plan.moves {
+                let kind = if entry.is_new { "new" } else { "existing" };
+                let password = if entry.is_new && entry.password.is_none() {
+                    ", no saved password"
+                } else {
+                    ""
+                };
+                ui.label(
+                    RichText::new(format!("{} ({kind}{password})", entry.profile.name)).strong(),
+                );
+                for (_, path) in &entry.folders {
+                    muted_label(ui, &format!("Folder: {path}"));
+                }
+                for (_, name) in &entry.connections {
+                    muted_label(ui, name);
+                }
+                ui.add_space(4.0);
+            }
+        });
+    if plan.left > 0 {
+        muted_label(
+            ui,
+            &format!(
+                "{} stay unchanged: no saved password, and the same user has one elsewhere.",
+                count_text(plan.left, "login", "logins")
+            ),
+        );
+    }
+}
+
+/// The shared passwords are stored: writes the store, then removes the old own passwords.
+fn finish_move(plan: &Plan, store: &mut Store, jobs: &mut CredentialJobs, toasts: &mut ToastQueue) {
+    let (secrets, _) = jobs.handles();
+    let moved = collect_logins::assign(plan, store);
+    let keys: Vec<SecretKey> = match &moved {
+        Ok(()) => plan
+            .moves
+            .iter()
+            .flat_map(|m| m.own_passwords.iter().map(|id| SecretKey::Connection(*id)))
+            .collect(),
+        // The store was not written: take the new shared passwords back.
+        Err(_) => plan
+            .moves
+            .iter()
+            .filter(|m| m.password.is_some())
+            .map(|m| SecretKey::Profile(m.profile.id))
+            .collect(),
+    };
+    std::thread::spawn(move || collect_logins::remove(secrets.as_ref(), &keys));
+    match moved {
+        Ok(()) => toasts.push("Logins moved to Credentials".to_owned(), None),
+        Err(error) => toasts.push(format!("Could not save: {error}"), None),
+    };
+}
+
 /// What the user chose in the list.
 enum ListChoice {
     Close,
     New,
     Edit(ProfileId),
     Delete(ProfileId),
+    Collect,
 }
 
 /// The view that is showing.
@@ -96,6 +211,12 @@ enum Stage {
     List,
     Form(Box<CredentialForm>),
     Delete(ProfileId),
+    /// Reading the saved logins.
+    Reading(Receiver<Result<Plan, SecretError>>),
+    /// What moving would do; waits for the user.
+    Preview(Box<Plan>),
+    /// Storing the new shared passwords.
+    Writing(Box<Plan>, Receiver<Result<(), SecretError>>),
 }
 
 /// The credentials window. Create it with `new`, then call `show` every frame until it returns
@@ -135,7 +256,15 @@ impl CredentialsWindow {
                 true
             }
             Stage::Delete(id) => self.show_delete(ctx, store, jobs, toasts, id),
-            Stage::List => self.show_list(ctx, store),
+            Stage::Reading(_) | Stage::Writing(..) => {
+                self.show_waiting(ctx, store, jobs, toasts);
+                true
+            }
+            Stage::Preview(_) => {
+                self.show_preview(ctx, jobs);
+                true
+            }
+            Stage::List => self.show_list(ctx, store, jobs),
         }
     }
 
@@ -145,7 +274,7 @@ impl CredentialsWindow {
             .filter(|id| store.profiles().iter().any(|p| p.id == *id))
     }
 
-    fn show_list(&mut self, ctx: &Context, store: &mut Store) -> bool {
+    fn show_list(&mut self, ctx: &Context, store: &mut Store, jobs: &mut CredentialJobs) -> bool {
         let modal =
             dialog(ctx, Id::unique("credentials-list")).show(ctx, |ui| self.list_body(ui, store));
         let closing = modal.should_close();
@@ -167,6 +296,17 @@ impl CredentialsWindow {
                 self.stage = Stage::Delete(id);
                 true
             }
+            Some(ListChoice::Collect) => {
+                let snapshot = collect_logins::snapshot(store);
+                let (secrets, repaint) = jobs.handles();
+                let (sender, receiver) = mpsc::channel();
+                std::thread::spawn(move || {
+                    let _ = sender.send(collect_logins::read_and_plan(snapshot, secrets.as_ref()));
+                    repaint.request_repaint();
+                });
+                self.stage = Stage::Reading(receiver);
+                true
+            }
         }
     }
 
@@ -181,6 +321,9 @@ impl CredentialsWindow {
                 .max_height(LIST_HEIGHT)
                 .auto_shrink([false, true])
                 .show(ui, |ui| self.rows_ui(ui, store, &rows));
+        }
+        if let Some(id) = self.selected_id(store) {
+            used_by_ui(ui, store, id);
         }
         ui.add_space(8.0);
         self.buttons(ui, store)
@@ -225,6 +368,9 @@ impl CredentialsWindow {
                     choice = selected.map(ListChoice::Delete);
                 }
             });
+            if ui.button("Move Logins Here\u{2026}").clicked() {
+                choice = Some(ListChoice::Collect);
+            }
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if primary_button(ui, "Close").clicked() {
                     choice = Some(ListChoice::Close);
@@ -232,6 +378,82 @@ impl CredentialsWindow {
             });
         });
         choice
+    }
+
+    /// Waits for the keychain thread; then shows the preview or writes the store.
+    fn show_waiting(
+        &mut self,
+        ctx: &Context,
+        store: &mut Store,
+        jobs: &mut CredentialJobs,
+        toasts: &mut ToastQueue,
+    ) {
+        dialog(ctx, Id::unique("credentials-wait")).show(ctx, |ui| {
+            ui.set_width(QUESTION_WIDTH);
+            dialog_title(ui, "Move logins");
+            ui.spinner();
+        });
+        match std::mem::replace(&mut self.stage, Stage::List) {
+            Stage::Reading(receiver) => match receiver.try_recv() {
+                Ok(Ok(plan)) => self.stage = Stage::Preview(Box::new(plan)),
+                Err(TryRecvError::Empty) => self.stage = Stage::Reading(receiver),
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                    toasts.push("Could not read the saved passwords".to_owned(), None);
+                }
+            },
+            Stage::Writing(plan, receiver) => match receiver.try_recv() {
+                Ok(Ok(())) => finish_move(&plan, store, jobs, toasts),
+                Err(TryRecvError::Empty) => self.stage = Stage::Writing(plan, receiver),
+                Ok(Err(_)) | Err(TryRecvError::Disconnected) => {
+                    toasts.push(
+                        "Could not save the passwords; nothing was changed".to_owned(),
+                        None,
+                    );
+                }
+            },
+            other => self.stage = other,
+        }
+    }
+
+    /// Lists what would move, and asks.
+    fn show_preview(&mut self, ctx: &Context, jobs: &mut CredentialJobs) {
+        let Stage::Preview(plan) = &self.stage else {
+            return;
+        };
+        let modal = dialog(ctx, Id::unique("credentials-preview")).show(ctx, |ui| {
+            ui.set_width(LIST_WIDTH.min(ui.ctx().content_rect().width() - 80.0));
+            dialog_title(ui, "Move logins to Credentials");
+            preview_ui(ui, plan);
+            ui.add_space(8.0);
+            let mut choice = None;
+            ui.horizontal(|ui| {
+                if ui.button("Cancel").clicked() {
+                    choice = Some(false);
+                }
+                ui.add_enabled_ui(!plan.moves.is_empty(), |ui| {
+                    if primary_button(ui, "Move").clicked() {
+                        choice = Some(true);
+                    }
+                });
+            });
+            choice
+        });
+        let closing = modal.should_close();
+        match modal.inner.or(closing.then_some(false)) {
+            None => {}
+            Some(false) => self.stage = Stage::List,
+            Some(true) => {
+                let plan = plan.clone();
+                let (secrets, repaint) = jobs.handles();
+                let (sender, receiver) = mpsc::channel();
+                let work = plan.clone();
+                std::thread::spawn(move || {
+                    let _ = sender.send(collect_logins::write_passwords(&work, secrets.as_ref()));
+                    repaint.request_repaint();
+                });
+                self.stage = Stage::Writing(plan, receiver);
+            }
+        }
     }
 
     /// Draws the form and acts on its step.

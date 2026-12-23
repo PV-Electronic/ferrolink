@@ -79,6 +79,9 @@ pub(crate) fn dialog_scroll_height(ctx: &Context) -> f32 {
 /// Label of the legacy security switch.
 pub(crate) const LEGACY_SWITCH: &str = "Allow old, insecure RDP security";
 
+/// Label of the older TLS switch.
+const OLDER_TLS_SWITCH: &str = "Allow older TLS encryption";
+
 // ---------------------------------------------------------------------------------------------
 // Host text: validation and the port split-off.
 // ---------------------------------------------------------------------------------------------
@@ -216,12 +219,18 @@ pub enum Field {
     PromptForCredentials,
     /// Standard RDP Security (T-035).
     LegacySecurity,
+    /// TLS through the system's library, with CBC suites.
+    OlderTls,
     /// Keyboard layout of the remote session.
     KeyboardLayout,
+    /// User name for the SSH terminal.
+    SshUsername,
+    /// Port for the SSH terminal.
+    SshPort,
 }
 
 /// Every field the form edits.
-const ALL_FIELDS: [Field; 12] = [
+const ALL_FIELDS: [Field; 15] = [
     Field::Port,
     Field::Username,
     Field::Domain,
@@ -233,7 +242,10 @@ const ALL_FIELDS: [Field; 12] = [
     Field::Clipboard,
     Field::PromptForCredentials,
     Field::LegacySecurity,
+    Field::OlderTls,
     Field::KeyboardLayout,
+    Field::SshUsername,
+    Field::SshPort,
 ];
 
 /// Whether the effective value of `field` differs from the inherited one.
@@ -252,7 +264,10 @@ pub fn is_overridden(eff: &ResolvedSettings, inherited: &ResolvedSettings, field
             eff.prompt_for_credentials != inherited.prompt_for_credentials
         }
         Field::LegacySecurity => eff.legacy_security != inherited.legacy_security,
+        Field::OlderTls => eff.older_tls != inherited.older_tls,
         Field::KeyboardLayout => eff.keyboard_layout != inherited.keyboard_layout,
+        Field::SshUsername => eff.ssh_username != inherited.ssh_username,
+        Field::SshPort => eff.ssh_port != inherited.ssh_port,
     }
 }
 
@@ -272,7 +287,10 @@ pub fn reset_field(eff: &mut ResolvedSettings, inherited: &ResolvedSettings, fie
             eff.prompt_for_credentials = inherited.prompt_for_credentials;
         }
         Field::LegacySecurity => eff.legacy_security = inherited.legacy_security,
+        Field::OlderTls => eff.older_tls = inherited.older_tls,
         Field::KeyboardLayout => eff.keyboard_layout = inherited.keyboard_layout,
+        Field::SshUsername => eff.ssh_username.clone_from(&inherited.ssh_username),
+        Field::SshPort => eff.ssh_port = inherited.ssh_port,
     }
 }
 
@@ -298,7 +316,10 @@ fn set_own(settings: &mut ConnectionSettings, eff: &ResolvedSettings, field: Fie
             settings.prompt_for_credentials = Some(eff.prompt_for_credentials);
         }
         Field::LegacySecurity => settings.legacy_security = eff.legacy_security.then_some(true),
+        Field::OlderTls => settings.older_tls = eff.older_tls.then_some(true),
         Field::KeyboardLayout => settings.keyboard_layout = eff.keyboard_layout,
+        Field::SshUsername => settings.ssh_username.clone_from(&eff.ssh_username),
+        Field::SshPort => settings.ssh_port = Some(eff.ssh_port),
     }
 }
 
@@ -316,7 +337,10 @@ fn clear_own(settings: &mut ConnectionSettings, field: Field) {
         Field::Clipboard => settings.clipboard = None,
         Field::PromptForCredentials => settings.prompt_for_credentials = None,
         Field::LegacySecurity => settings.legacy_security = None,
+        Field::OlderTls => settings.older_tls = None,
         Field::KeyboardLayout => settings.keyboard_layout = None,
+        Field::SshUsername => settings.ssh_username = None,
+        Field::SshPort => settings.ssh_port = None,
     }
 }
 
@@ -372,6 +396,7 @@ pub fn store_overrides(
         &inherited.prompt_for_credentials,
     );
     settings.legacy_security = override_of(&eff.legacy_security, &inherited.legacy_security);
+    settings.older_tls = override_of(&eff.older_tls, &inherited.older_tls);
     settings.keyboard_layout =
         override_of(&eff.keyboard_layout, &inherited.keyboard_layout).flatten();
 }
@@ -384,6 +409,7 @@ fn saved_settings(
 ) -> ConnectionSettings {
     let mut eff = resolve_settings(settings, inherited);
     eff.legacy_security = settings.legacy_security == Some(true);
+    eff.older_tls = settings.older_tls == Some(true);
     let mut saved = settings.clone();
     store_form(&eff, inherited, &mut saved);
     saved
@@ -398,6 +424,7 @@ fn store_form(
 ) {
     store_overrides(eff, inherited, settings);
     settings.legacy_security = eff.legacy_security.then_some(true);
+    settings.older_tls = eff.older_tls.then_some(true);
 }
 
 /// `Some(value)` when it differs from the inherited value, else `None`.
@@ -632,6 +659,16 @@ fn display_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
     });
 }
 
+/// The older TLS switch. Per connection only, like the legacy security switch.
+fn older_tls_row(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
+    grid_row(ui, eff, inherit, Field::OlderTls, "", |ui, eff| {
+        let switch = ui
+            .checkbox(&mut eff.older_tls, OLDER_TLS_SWITCH)
+            .on_hover_text("Weaker. For old servers such as Windows Server 2012 R2.");
+        record(ui, OLDER_TLS_SWITCH, switch.id);
+    });
+}
+
 /// The legacy security switch. It is per connection only, so the defaults page has none.
 fn legacy_row(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
     grid_row(ui, eff, inherit, Field::LegacySecurity, "", |ui, eff| {
@@ -682,6 +719,21 @@ pub(crate) fn advanced_rows(
             ui.checkbox(&mut eff.prompt_for_credentials, "Prompt for credentials");
         },
     );
+    // A .rdp file (no layout row) has no keys for the SSH terminal either.
+    if show_layout {
+        text_row(
+            ui,
+            eff,
+            inherit,
+            Field::SshUsername,
+            "SSH user",
+            "cf-ssh-user",
+            |eff| &mut eff.ssh_username,
+        );
+        grid_row(ui, eff, inherit, Field::SshPort, "SSH port", |ui, eff| {
+            ui.add(DragValue::new(&mut eff.ssh_port).range(1..=65535));
+        });
+    }
     later_row(ui, "Gateway", gateway_label(&eff.gateway));
     later_row(ui, "PQ policy", pq_label(eff.pq_policy));
 }
@@ -1280,6 +1332,7 @@ impl ConnectionForm {
     fn effective(&self, inherited: &ResolvedSettings) -> ResolvedSettings {
         let mut eff = resolve_settings(&self.draft.settings, inherited);
         eff.legacy_security = self.draft.settings.legacy_security == Some(true);
+        eff.older_tls = self.draft.settings.older_tls == Some(true);
         eff
     }
 
@@ -1430,6 +1483,7 @@ impl ConnectionForm {
                     account_rows(ui, eff, inherit);
                 }
                 display_rows(ui, eff, inherit);
+                older_tls_row(ui, eff, legacy_inherit);
                 legacy_row(ui, eff, legacy_inherit);
             });
     }
@@ -1957,6 +2011,17 @@ mod tests {
         assert_eq!(on.settings.legacy_security, Some(true));
         let off = save_with_legacy_presses(2);
         assert_eq!(off.settings.legacy_security, None);
+    }
+
+    #[test]
+    fn older_tls_is_stored_only_when_the_connection_switches_it_on() {
+        let inherited = ResolvedSettings::microsoft_rdp_direct();
+        let mut own = ConnectionSettings::default();
+        assert_eq!(saved_settings(&own, &inherited).older_tls, None);
+        own.older_tls = Some(true);
+        assert_eq!(saved_settings(&own, &inherited).older_tls, Some(true));
+        own.older_tls = Some(false);
+        assert_eq!(saved_settings(&own, &inherited).older_tls, None);
     }
 
     #[test]

@@ -60,3 +60,12 @@ If a server refuses a shared credential and you then sign in with the same user 
 password, FerroLink asks **Update the password of the credential …?** **Update credential** changes it
 for every folder and connection that uses it; **Save for this connection only** keeps the change to
 this one.
+
+## Move logins here
+
+If many connections have their own saved login, open **Credentials…** and choose **Move Logins
+Here…**. FerroLink lists which credentials it would create and which connections and folders would
+use them. Nothing changes until you choose **Move**. Connections with the same user, domain and
+password share one credential.
+
+Select a credential to see **Used by**: every folder and connection that signs in with it.
