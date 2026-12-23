@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build number: the third part of the version (0.5.<build>).
+"""Build number: the third part of the version (1.0.<build>).
 
     python3 scripts/bump-build.py            add 1 (the pre-commit hook does this on every commit)
     python3 scripts/bump-build.py --set N    set the build number

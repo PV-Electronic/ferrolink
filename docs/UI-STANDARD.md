@@ -17,11 +17,12 @@ Texts are as they appear on screen. Source files are in `crates/ferrolink-ui/src
 |---|---|---|
 | Launcher, menu of a saved connection | Connect; Connect as Admin; Edit…; More (Duplicate; Copy Hostname; Forget Saved Password); Delete | `launcher/lists.rs`, tables `MENU_BEFORE_MORE`, `MENU_MORE_ITEMS`, `MENU_AFTER_MORE` |
 | Launcher, menu of a saved connection, submenu More | Duplicate; Copy Hostname; Move to Folder…; Forget Saved Password | `launcher/lists.rs`, `MENU_MORE_ITEMS` |
-| Launcher, menu of a folder | New Connection Here…; New Folder…; Edit Folder…; separator; Delete Folder (empty) or Delete Folder… (with contents) | `launcher/tree.rs`, `FOLDER_MENU_BEFORE`, `folder_delete_label` |
+| Launcher, menu of a folder | Add New Connection…; New Folder…; Edit Folder…; separator; Delete Folder (empty) or Delete Folder… (with contents) | `launcher/tree.rs`, `FOLDER_MENU_BEFORE`, `folder_delete_label` |
 | Launcher, All connections line | Heading; small button New Folder… (starts a top-level folder); small button Import… (opens the import wizard; greyed with the tooltip "The passwords of the last import are still being saved." while passwords are saved) | `launcher/tree.rs`, `header` |
 | Launcher, empty list | Add or import a connection to see it here. | `launcher/tree.rs`, `section` |
 | Import wizard | Title Import connections; source choices mRemoteNG (confCons.xml), Remote Desktop Connection Manager (.rdg), .rdp files; Choose file… / Choose files…; Back; Cancel; Open; Import N connections; Done | `dialogs/import_wizard.rs` |
 | Folder form | Title New folder or Edit folder; Save; Cancel; inline question Discard your changes? with Keep editing and Discard changes | `dialogs/folder_form.rs` |
+| Credentials window | Title Credentials; New Credential…; Edit…; Delete; Close; form titles New credential and Edit credential with Save and Cancel; delete question with Cancel (default) and Delete. Opened from the FerroLink menu (macOS) or the bottom bar (Windows and Linux) | `dialogs/credentials.rs`, `dialogs/credential_form.rs` |
 | Move to Folder dialog | Title Move to Folder; Cancel; Move | `dialogs/move_dialog.rs` |
 | Launcher, question of a folder with contents | Delete the folder “name”?; Delete everything; Keep contents; Cancel | `launcher/folder_question.rs` |
 | Launcher, Recent row menu | Remove from recent | `launcher/lists.rs` |
@@ -58,7 +59,7 @@ Texts are as they appear on screen. Source files are in `crates/ferrolink-ui/src
 | Dialogs are centred, have OK and Cancel, and remember the last choice | Forms are centred (checked by review, not by test). The discard question is a bar inside the form, not a dialog. The defaults page has no discard question | By review | C37, C40 |
 | Delete is undoable (a toast with Undo) | Connection delete shows "Deleted …" with Undo; passwords are removed only after Undo ends. Tests `undo_keeps_secrets` and `delete_purges_secrets_after_undo_expires` | Tests named | None |
 | Destructive without undo is asked first | "Forget Saved Password" has no question and no Undo | By review | C36 |
-| Folder menu: at most 6 direct entries | 4 direct entries (New Connection Here…, New Folder…, Edit Folder…, Delete Folder or Delete Folder…); no submenu | Test `folder_menus_follow_the_menu_rules` | None |
+| Folder menu: at most 6 direct entries | 4 direct entries (Add New Connection…, New Folder…, Edit Folder…, Delete Folder or Delete Folder…); no submenu | Test `folder_menus_follow_the_menu_rules` | None |
 | Every command once in its menu | Folder menu: each command once. Move to Folder… is in the More submenu of a connection, once | Test `folder_menus_follow_the_menu_rules`; the connection menu by review | None |
 | Entries that work on the whole document stay enabled | Folder menu entries are never greyed | By review | None |
 | Delete of a folder with contents is asked first, and Undo is offered | Folder question: Keep contents, Delete everything, Cancel (Cancel is the default, Enter and Esc). Empty folder: Delete Folder at once, with Undo | By review | None |

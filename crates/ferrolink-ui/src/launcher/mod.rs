@@ -3,22 +3,25 @@
 //! `run` opens one eframe window. `app` holds the state and the frame loop; `quick` is the
 //! quick connect field, `lists` the favorites and recents, `actions` runs what the user asks
 //! for, `shortcuts` reads the keyboard, `spawn` builds the session command lines and starts the
-//! session processes, `secrets` deletes saved passwords off the UI thread, `time` formats
+//! session processes, `secrets` deletes saved passwords off the UI thread, `credential_jobs`
+//! saves and removes credential passwords off the UI thread, `time` formats
 //! the recent times, `tree` draws the folders and connections, and `folder_question` asks how
 //! to delete a folder with contents.
 
 mod actions;
 mod app;
+pub(crate) mod credential_jobs;
 mod folder_question;
 mod import;
 mod lists;
 mod quick;
-mod secrets;
+pub(crate) mod secrets;
 mod shortcuts;
 mod spawn;
 mod status_bar;
 mod time;
 mod tree;
+mod tree_paint;
 
 use std::sync::{Arc, OnceLock};
 
@@ -47,8 +50,8 @@ pub fn run(deps: LauncherDeps) -> anyhow::Result<()> {
         viewport: ViewportBuilder::default()
             .with_icon(Arc::new(icon))
             .with_title(concat!("FerroLink ", env!("CARGO_PKG_VERSION")))
-            .with_inner_size([760.0, 600.0])
-            .with_min_inner_size([560.0, 480.0]),
+            .with_inner_size([820.0, 640.0])
+            .with_min_inner_size([600.0, 500.0]),
         ..Default::default()
     };
     eframe::run_native(

@@ -40,6 +40,7 @@ foreach ($t in 'deny','audit') {
     if (cargo $t --version 2>$null) { Ok "cargo-$t" (cargo $t --version | Select-Object -First 1) } else { Miss "cargo-$t" "cargo install --locked cargo-$t" }
 }
 if (cargo nextest --version 2>$null) { Ok 'cargo-nextest' 'installed' } else { Miss 'cargo-nextest' 'cargo install --locked cargo-nextest' $false }
+if (Get-Command gitleaks -ErrorAction SilentlyContinue) { Ok 'gitleaks' (gitleaks version) } else { Miss 'gitleaks' 'winget install Gitleaks.Gitleaks (8.25+)' $true }
 Check-Cmd 'sccache' 'sccache' $false 'cargo install --locked sccache; then $env:RUSTC_WRAPPER="sccache"'
 
 Write-Host "`nContainers and agents"

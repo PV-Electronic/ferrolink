@@ -17,8 +17,9 @@ use super::connection_form::{
     advanced_rows, close_step, dialog_buttons, dialog_scroll_height, main_rows, resolve_settings,
     store_overrides, CloseStep, DialogAction, Inherit,
 };
+use super::sign_in::{credential_name, folder_hint};
 use crate::theme::{metrics, Platform};
-use crate::widgets::{dialog, dialog_title, inline_bar, BarKind};
+use crate::widgets::{dialog, dialog_title, inline_bar, muted_label, BarKind};
 
 /// Width of the dialog in points.
 const DIALOG_WIDTH: f32 = 520.0;
@@ -227,7 +228,7 @@ impl FolderForm {
             .max_height(dialog_scroll_height(ui.ctx()))
             .auto_shrink([false, true])
             .show(ui, |ui| {
-                self.identity(ui, &choices);
+                self.identity(ui, &choices, store);
                 CollapsingHeader::new("Settings for everything in this folder")
                     .default_open(false)
                     .show(ui, |ui| {
@@ -263,8 +264,8 @@ impl FolderForm {
         action.and_then(|action| self.submit(action, store))
     }
 
-    /// The name and the parent folder.
-    fn identity(&mut self, ui: &mut Ui, choices: &[(Option<FolderId>, String)]) {
+    /// The name, the parent folder and the default credential.
+    fn identity(&mut self, ui: &mut Ui, choices: &[(Option<FolderId>, String)], store: &Store) {
         let spacing = metrics(Platform::current()).item_spacing;
         Grid::new("folder-identity")
             .num_columns(2)
@@ -295,7 +296,34 @@ impl FolderForm {
                         }
                     });
                 ui.end_row();
+                self.credential_row(ui, store);
             });
+    }
+
+    /// The Default credential drop-down: Inherit, or one credential. With Inherit, a muted note
+    /// names what the parent folders give.
+    fn credential_row(&mut self, ui: &mut Ui, store: &Store) {
+        ui.label("Default credential");
+        let mut choice = self.draft.profile;
+        let selected = choice.map_or_else(|| "Inherit".to_owned(), |id| credential_name(store, id));
+        ComboBox::from_id_salt("folder-credential")
+            .selected_text(selected)
+            .width(FIELD_WIDTH)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut choice, None, "Inherit");
+                for profile in store.profiles() {
+                    ui.selectable_value(&mut choice, Some(profile.id), profile.name.as_str());
+                }
+            });
+        self.draft.profile = choice;
+        ui.end_row();
+        if choice.is_none() {
+            if let Some(hint) = folder_hint(store, self.draft.parent) {
+                ui.label("");
+                muted_label(ui, &hint);
+                ui.end_row();
+            }
+        }
     }
 
     /// Saves the folder. A store error keeps the dialog open and is shown in it.
@@ -457,6 +485,38 @@ mod tests {
             ["the folder name must not contain '/'".to_owned()]
         );
         assert!(store.folders().is_empty(), "a folder was saved");
+    }
+
+    #[test]
+    fn folder_form_stores_and_clears_the_default_credential() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut store = store_with(dir.path(), Vec::new());
+        let credential = ferrolink_core::model::Profile {
+            id: uuid::Uuid::from_u128(40),
+            name: "Admins".to_owned(),
+            settings: Default::default(),
+            notes: String::new(),
+        };
+        store.upsert_profile(credential).expect("save credential");
+        let mut form = FolderForm::new(None);
+        form.draft.name = "Datacenter".to_owned();
+        form.draft.profile = Some(FolderId::from_u128(40));
+        let folder_id = form.draft.id;
+        assert_eq!(
+            form.submit(DialogAction::Save, &mut store),
+            Some(FolderOutcome::Saved(folder_id))
+        );
+        assert_eq!(
+            store.folder(folder_id).and_then(|f| f.profile),
+            Some(FolderId::from_u128(40))
+        );
+        let mut edit = FolderForm::edit(&store.folder(folder_id).expect("saved").clone());
+        edit.draft.profile = None;
+        assert_eq!(
+            edit.submit(DialogAction::Save, &mut store),
+            Some(FolderOutcome::Saved(folder_id))
+        );
+        assert_eq!(store.folder(folder_id).and_then(|f| f.profile), None);
     }
 
     #[test]

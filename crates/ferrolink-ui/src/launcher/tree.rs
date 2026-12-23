@@ -12,24 +12,22 @@ use ferrolink_core::model::{Connection, ConnectionId, Folder, FolderId};
 use ferrolink_core::store::Store;
 
 use super::actions::Action;
-use super::lists::{menu_item, saved_row, OpenStates};
+use super::lists::{menu_item, saved_row_led, OpenStates};
+use super::tree_paint;
 use crate::theme::{heading_font, metrics, Platform};
-use crate::widgets::muted_label;
-
-/// Indent of one level of the tree, in points.
-pub const INDENT: f32 = 16.0;
+use crate::widgets::{icon_button, muted_label};
 
 /// Width of the count at the end of a folder row, in points.
 const COUNT_WIDTH: f32 = 36.0;
-
-/// Deepest level that is indented; deeper rows keep this indent.
-const MAX_INDENT_LEVELS: usize = 8;
 
 /// Rows drawn above and below the visible part of the tree, so that Tab can reach the next row.
 const ROW_MARGIN: usize = 4;
 
 /// Menu text: a new connection in the folder; opens the form, so it carries the ellipsis.
-pub const MENU_NEW_HERE: &str = "New Connection Here\u{2026}";
+pub const MENU_ADD_CONNECTION: &str = "Add New Connection\u{2026}";
+/// Button at the end of a folder row: a new connection in that folder. Its tooltip and its
+/// accessible name.
+pub const BUTTON_ADD_CONNECTION: &str = "Add New Connection";
 /// Menu text: a new folder inside the folder, or at the top level; opens the form.
 pub const MENU_NEW_FOLDER: &str = "New Folder\u{2026}";
 /// Button on the "All connections" line that starts a new folder.
@@ -50,7 +48,7 @@ type FolderMenuAction = fn(FolderId) -> Action;
 
 /// Direct entries of the folder menu before the separator. The menu is drawn from these tables.
 const FOLDER_MENU_BEFORE: [(&str, FolderMenuAction); 3] = [
-    (MENU_NEW_HERE, Action::NewIn),
+    (MENU_ADD_CONNECTION, Action::NewIn),
     (MENU_NEW_FOLDER, |id| Action::NewFolder { parent: Some(id) }),
     (MENU_EDIT_FOLDER, Action::EditFolder),
 ];
@@ -339,7 +337,9 @@ fn draw_row(
     actions: &mut Vec<Action>,
 ) -> Vec<egui::Id> {
     // Deeper rows keep the indent of the eighth level, so that they stay in the window.
-    ui.add_space(row.depth.min(MAX_INDENT_LEVELS) as f32 * INDENT);
+    let row_rect = ui.max_rect();
+    tree_paint::paint_row(ui, row_rect, row.depth);
+    ui.add_space(tree_paint::indent(row.depth));
     match row.kind {
         RowKind::Folder {
             folder,
@@ -347,9 +347,15 @@ fn draw_row(
             subfolders,
             expanded,
         } => folder_row(ui, folder, (connections, subfolders), expanded, actions),
-        RowKind::Connection(conn) => {
-            saved_row(ui, store, conn, open, selected == Some(conn.id), actions)
-        }
+        RowKind::Connection(conn) => saved_row_led(
+            ui,
+            store,
+            conn,
+            open,
+            selected == Some(conn.id),
+            actions,
+            Some(tree_paint::connection_lead),
+        ),
     }
 }
 
@@ -393,8 +399,9 @@ fn row_key(row: &TreeRow<'_>) -> (u8, uuid::Uuid) {
     }
 }
 
-/// One folder row: a triangle and the name (Enter or Space toggles it), the count of its
-/// connections, and the folder menu on the right mouse button.
+/// One folder row: a chevron (its own click target), a folder icon and the name (Enter or Space
+/// toggles it when the name has the focus), the count of its connections, the button that adds
+/// a connection to the folder, and the folder menu on the right mouse button.
 fn folder_row(
     ui: &mut Ui,
     folder: &Folder,
@@ -405,14 +412,31 @@ fn folder_row(
     let (connections, subfolders) = contents;
     let height = row_height();
     let gap = ui.spacing().item_spacing.x;
-    let name_width = (ui.available_width() - COUNT_WIDTH - gap).max(0.0);
-    let triangle = if expanded { "\u{25be}" } else { "\u{25b8}" };
-    let text = format!("{triangle} {}", folder.name);
+    let toggled = ui
+        .scope(|ui| {
+            // The chevron and the icon sit without the gap of the row: see `connection_lead`.
+            ui.spacing_mut().item_spacing.x = 0.0;
+            let chevron = tree_paint::chevron(ui, expanded, height);
+            tree_paint::folder_icon(ui, expanded, height);
+            chevron.clicked()
+        })
+        .inner;
+    if toggled {
+        actions.push(Action::ToggleFolder(folder.id));
+    }
+    // The name takes the width left over; the count and the add button sit at the right end.
+    let name_width = (ui.available_width() - COUNT_WIDTH - height - 2.0 * gap).max(0.0);
     let response = ui
         .allocate_ui_with_layout(
             egui::vec2(name_width, height),
             Layout::left_to_right(Align::Center),
-            |ui| ui.add(Label::new(text).truncate().sense(Sense::click())),
+            |ui| {
+                ui.add(
+                    Label::new(folder.name.as_str())
+                        .truncate()
+                        .sense(Sense::click()),
+                )
+            },
         )
         .inner;
     ui.ctx().accesskit_node_builder(response.id, |node| {
@@ -428,9 +452,13 @@ fn folder_row(
         actions.push(Action::ToggleFolder(folder.id));
     }
     muted_label(ui, &connections.to_string()).on_hover_text(count_text(connections));
+    let add = icon_button(ui, "+", BUTTON_ADD_CONNECTION);
+    if add.clicked() {
+        actions.push(Action::NewIn(folder.id));
+    }
     let has_contents = connections + subfolders > 0;
     response.context_menu(|ui| folder_menu(ui, folder, has_contents, actions));
-    vec![response.id]
+    vec![response.id, add.id]
 }
 
 /// "1 connection", "12 connections".
@@ -695,7 +723,7 @@ mod tests {
             }
         }
         // The ellipsis exactly where a dialog follows: an empty folder is deleted at once.
-        for label in [MENU_NEW_HERE, MENU_NEW_FOLDER, MENU_EDIT_FOLDER] {
+        for label in [MENU_ADD_CONNECTION, MENU_NEW_FOLDER, MENU_EDIT_FOLDER] {
             assert!(label.ends_with('\u{2026}'), "no ellipsis on {label}");
         }
         assert!(!folder_delete_label(false).ends_with('\u{2026}'));
@@ -704,24 +732,6 @@ mod tests {
         let id = FolderId::from_u128(7);
         assert_eq!((FOLDER_MENU_BEFORE[0].1)(id), Action::NewIn(id));
         assert_eq!((FOLDER_MENU_BEFORE[2].1)(id), Action::EditFolder(id));
-    }
-
-    #[test]
-    fn triangles_are_in_the_app_fonts() {
-        let ctx = egui::Context::default();
-        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
-        // One pass loads the fonts the theme installed.
-        let mut output = ctx.run_ui(egui::RawInput::default(), |_| {});
-        output.textures_delta.clear();
-        let font = egui::FontId::proportional(14.0);
-        for glyph in ['\u{25be}', '\u{25b8}'] {
-            let found = ctx.fonts_mut(|f| f.has_glyph(&font, glyph));
-            assert!(
-                found,
-                "U+{:04X} is missing from the app fonts",
-                glyph as u32
-            );
-        }
     }
 
     /// One frame of the tree in a 400 x 300 window, with `keys` pressed; returns the frame's
@@ -906,6 +916,166 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// One frame of the tree with `events`; returns the accessibility nodes and the actions.
+    fn frame_events(
+        ctx: &egui::Context,
+        store: &Store,
+        size: egui::Vec2,
+        events: Vec<egui::Event>,
+    ) -> (Vec<egui::accesskit::Node>, Vec<Action>) {
+        let input = RawInput {
+            screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, size)),
+            events,
+            ..Default::default()
+        };
+        let mut actions = Vec::new();
+        let mut output = ctx.run_ui(input, |ui| {
+            egui::ScrollArea::vertical().show(ui, |ui| {
+                section(ui, store, &OpenStates::new(), None, &mut actions);
+            });
+        });
+        output.textures_delta.clear();
+        let nodes = output
+            .platform_output
+            .accesskit_update
+            .map(|u| u.nodes.into_iter().map(|(_, n)| n).collect())
+            .unwrap_or_default();
+        (nodes, actions)
+    }
+
+    /// A primary click at `pos`: one frame to place the pointer, then the press and release.
+    fn click_at(
+        ctx: &egui::Context,
+        store: &Store,
+        size: egui::Vec2,
+        pos: egui::Pos2,
+    ) -> Vec<Action> {
+        frame_events(ctx, store, size, vec![egui::Event::PointerMoved(pos)]);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        let events = vec![egui::Event::PointerMoved(pos), button(true), button(false)];
+        frame_events(ctx, store, size, events).1
+    }
+
+    /// Bounds of the accessibility nodes named `label`, top to bottom.
+    fn bounds_named(nodes: &[egui::accesskit::Node], label: &str) -> Vec<egui::accesskit::Rect> {
+        let mut found: Vec<egui::accesskit::Rect> = nodes
+            .iter()
+            .filter(|n| n.label() == Some(label))
+            .filter_map(|n| n.bounds())
+            .collect();
+        found.sort_by(|a, b| a.y0.total_cmp(&b.y0));
+        found
+    }
+
+    /// A tree with three collapsed top-level folders, `Ops` first, and one connection in `Ops`.
+    fn three_folders(dir: &std::path::Path) -> (Store, [FolderId; 3]) {
+        let ids = [
+            FolderId::from_u128(1),
+            FolderId::from_u128(2),
+            FolderId::from_u128(3),
+        ];
+        let store = store_with(
+            dir,
+            &[
+                (ids[0], "Ops", None),
+                (ids[1], "web", None),
+                (ids[2], "zeta", None),
+            ],
+            &[("db", "db.example", Some(ids[0]))],
+        );
+        (store, ids)
+    }
+
+    /// A context with accesskit and the theme, after two frames that lay out the tree.
+    fn tree_ctx(store: &Store) -> egui::Context {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        // Fonts and the first layout come in the first frames.
+        for _ in 0..2 {
+            frame_events(&ctx, store, egui::vec2(400.0, 300.0), vec![]);
+        }
+        ctx
+    }
+
+    #[test]
+    fn folder_rows_have_an_add_button_that_adds_without_toggling() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, [ops, _, _]) = three_folders(dir.path());
+        let ctx = tree_ctx(&store);
+        let size = egui::vec2(400.0, 300.0);
+        let (nodes, _) = frame_events(&ctx, &store, size, vec![]);
+        let buttons = bounds_named(&nodes, BUTTON_ADD_CONNECTION);
+        assert_eq!(buttons.len(), 3, "one add button per folder row");
+        // The first add button sits on the Ops row; a click on it adds to Ops and nothing else.
+        let at = egui::pos2(
+            (buttons[0].x0 + buttons[0].x1) as f32 / 2.0,
+            ((buttons[0].y0 + buttons[0].y1) / 2.0) as f32,
+        );
+        let actions = click_at(&ctx, &store, size, at);
+        assert_eq!(actions, vec![Action::NewIn(ops)]);
+        assert!(!actions.iter().any(|a| matches!(a, Action::ToggleFolder(_))));
+    }
+
+    #[test]
+    fn folder_name_click_toggles_the_folder() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, [ops, _, _]) = three_folders(dir.path());
+        let ctx = tree_ctx(&store);
+        let size = egui::vec2(400.0, 300.0);
+        let (nodes, _) = frame_events(&ctx, &store, size, vec![]);
+        let name = bounds_named(&nodes, "Ops")[0];
+        let at = egui::pos2(
+            ((name.x0 + name.x1) / 2.0) as f32,
+            ((name.y0 + name.y1) / 2.0) as f32,
+        );
+        assert_eq!(
+            click_at(&ctx, &store, size, at),
+            vec![Action::ToggleFolder(ops)]
+        );
+    }
+
+    #[test]
+    fn chevron_click_toggles_the_folder() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, [ops, _, _]) = three_folders(dir.path());
+        let ctx = tree_ctx(&store);
+        let size = egui::vec2(400.0, 300.0);
+        let (nodes, _) = frame_events(&ctx, &store, size, vec![]);
+        let name = bounds_named(&nodes, "Ops")[0];
+        // A top-level folder starts at the left edge: its chevron is the first slot, and the
+        // centre of that slot is half a slot from the edge.
+        let x = tree_paint::SLOT / 2.0;
+        let y = ((name.y0 + name.y1) / 2.0) as f32;
+        let actions = click_at(&ctx, &store, size, egui::pos2(x, y));
+        assert_eq!(actions, vec![Action::ToggleFolder(ops)]);
+    }
+
+    #[test]
+    fn tree_rows_keep_a_fixed_height() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let (store, _) = three_folders(dir.path());
+        let ctx = tree_ctx(&store);
+        let (nodes, _) = frame_events(&ctx, &store, egui::vec2(400.0, 300.0), vec![]);
+        let names = bounds_named(&nodes, "web");
+        let ops = bounds_named(&nodes, "Ops");
+        let zeta = bounds_named(&nodes, "zeta");
+        let step = row_height();
+        assert!(
+            ((names[0].y0 - ops[0].y0) as f32 - step).abs() < 0.5,
+            "rows are not {step} points apart"
+        );
+        assert!(
+            ((zeta[0].y0 - names[0].y0) as f32 - step).abs() < 0.5,
+            "rows are not {step} points apart"
+        );
     }
 
     #[test]

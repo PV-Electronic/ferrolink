@@ -810,3 +810,10 @@ Module stubs (signatures fixed; bodies return `ImportError::Format("not availabl
 `mremoteng::plan(path: &Path, password: Option<&SecretString>)` (V-013), `rdcman::plan(path: &Path)` (V-014), `rdpbatch::plan(paths: &[PathBuf])` (V-014), `apply::apply(plan, store, secrets, options)` (V-014).
 
 Dependency versions resolved together: `aes-gcm` 0.10.3, `pbkdf2` 0.13.0, `sha1` 0.11.0 (the workspace pins, no change).
+
+## 1.0, credential management (2026-12-23)
+
+`Profile` gains `notes: String` (serde default; schema stays 1). New in `ferrolink-core`:
+`model::login_profile`, `Store::login_for`, `Store::delete_profile`, `Store::profile_usage`,
+`store::ProfileUsage`, `StoreError::ProfileNotFound`, `Store::is_read_only`. The login order is in
+`docs/design/credentials.md`.

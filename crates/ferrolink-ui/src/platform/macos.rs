@@ -117,6 +117,7 @@ pub(crate) fn take_opened_files() -> Vec<PathBuf> {
 static NEW_REQUESTED: AtomicBool = AtomicBool::new(false);
 static SETTINGS_REQUESTED: AtomicBool = AtomicBool::new(false);
 static ABOUT_REQUESTED: AtomicBool = AtomicBool::new(false);
+static CREDENTIALS_REQUESTED: AtomicBool = AtomicBool::new(false);
 static MENU_WAKE: OnceLock<Wake> = OnceLock::new();
 
 define_class!(
@@ -141,6 +142,12 @@ define_class!(
         #[unsafe(method(openSettings:))]
         fn open_settings(&self, _sender: Option<&AnyObject>) {
             SETTINGS_REQUESTED.store(true, Ordering::SeqCst);
+            wake_menu();
+        }
+
+        #[unsafe(method(openCredentials:))]
+        fn open_credentials(&self, _sender: Option<&AnyObject>) {
+            CREDENTIALS_REQUESTED.store(true, Ordering::SeqCst);
             wake_menu();
         }
     }
@@ -186,7 +193,7 @@ pub(crate) fn install_menu(wake: impl Fn() + Send + Sync + 'static) {
         item
     };
 
-    // App menu (the first item): About, separator, Settings..., separator, the rest.
+    // App menu (the first item): About, separator, Settings..., Credentials..., separator, the rest.
     if let Some(app_menu) = main_menu.itemAtIndex(0).and_then(|first| first.submenu()) {
         // The system's About panel is replaced by our page.
         if let Some(about) = app_menu.itemAtIndex(0) {
@@ -197,7 +204,8 @@ pub(crate) fn install_menu(wake: impl Fn() + Send + Sync + 'static) {
             }
         }
         app_menu.insertItem_atIndex(&item("Settings\u{2026}", sel!(openSettings:), ","), 2);
-        app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 3);
+        app_menu.insertItem_atIndex(&item("Credentials\u{2026}", sel!(openCredentials:), ""), 3);
+        app_menu.insertItem_atIndex(&NSMenuItem::separatorItem(mtm), 4);
     }
 
     // File menu right after the app menu.
@@ -219,12 +227,14 @@ pub(crate) fn install_menu(wake: impl Fn() + Send + Sync + 'static) {
     std::mem::forget(target);
 }
 
-/// Which menu items were chosen since the last call: (New Connection, Settings, About).
-pub(crate) fn take_menu_requests() -> (bool, bool, bool) {
+/// Which menu items were chosen since the last call: (New Connection, Settings, About,
+/// Credentials).
+pub(crate) fn take_menu_requests() -> (bool, bool, bool, bool) {
     (
         NEW_REQUESTED.swap(false, Ordering::SeqCst),
         SETTINGS_REQUESTED.swap(false, Ordering::SeqCst),
         ABOUT_REQUESTED.swap(false, Ordering::SeqCst),
+        CREDENTIALS_REQUESTED.swap(false, Ordering::SeqCst),
     )
 }
 

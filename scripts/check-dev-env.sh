@@ -44,6 +44,8 @@ for t in deny audit; do
   else miss "cargo-$t" "cargo install --locked cargo-$t" required; fi
 done
 if cargo nextest --version >/dev/null 2>&1; then ok cargo-nextest "installed"; else opt cargo-nextest "cargo install --locked cargo-nextest"; fi
+if command -v gitleaks >/dev/null 2>&1; then ok gitleaks "$(gitleaks version 2>/dev/null | head -n1)"
+else miss gitleaks "macOS: brew install gitleaks · others: github.com/gitleaks/gitleaks (8.25+)" required; fi
 check_cmd sccache sccache optional "cargo install --locked sccache (then export RUSTC_WRAPPER=sccache)"
 
 echo

@@ -7,8 +7,8 @@ set of values each. All values come from
 | | macOS | Windows | Linux |
 |---|---|---|---|
 | Font | system font (SF) | Segoe UI | built-in |
-| Body text | 13 pt | 14 pt | 14 pt |
-| Control height | 24 pt | 32 pt | 28 pt |
+| Body text | 15 pt | 16 pt | 16 pt |
+| Control height | 28 pt | 34 pt | 32 pt |
 | Control / overlay radius | 6 / 10 | 4 / 8 | 6 / 8 |
 | Dialog buttons, left to right | Cancel, primary | primary, Cancel | Cancel, primary |
 | Shortcuts | ⌘K, ⇧⌘F | Ctrl+K | Ctrl+K |

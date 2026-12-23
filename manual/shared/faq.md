@@ -8,7 +8,8 @@ Yes. Choose **Import…** on the **All connections** line. Passwords are only im
 See [Import connections](import.md).
 
 **Are my passwords saved in a folder?**
-No. A folder never holds a password. Folders can hold other settings, such as a user name or port.
+No. A folder never holds a password. It can name a default credential, whose password is in your
+system's password store (see [Credentials](credentials.md)). Folders can also hold other settings.
 See [Folders and tags](folders-and-tags.md).
 
 **Does a folder turn on old, insecure RDP security?**

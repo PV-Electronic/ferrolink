@@ -36,7 +36,8 @@ The parent folder list does not offer the folder itself or one of its sub-folder
 
 ## Create a connection in a folder
 
-Right-click the folder and choose **New Connection Here…**. The form opens with the folder already
+Press the **+** button (**Add New Connection**) at the end of the folder's line, or right-click the
+folder and choose **Add New Connection…**. The form opens with the folder already
 chosen. You can also choose the folder in the **Folder** field of the form.
 
 ## Move a connection to another folder
@@ -83,7 +84,8 @@ A folder can hold settings for everything in it. Open the folder with **Edit Fol
 user name, domain, admin session, display, colour depth, remote scale, smart sizing, clipboard,
 prompt for credentials and keyboard layout. **Advanced** holds the less common ones.
 
-A folder never holds a password. A folder also never turns on **Allow old, insecure RDP security**.
+A folder never holds a password itself. It can name a **Default credential** (see
+[Credentials](credentials.md)). A folder also never turns on **Allow old, insecure RDP security**.
 That switch belongs to one connection only.
 
 ### Which setting wins

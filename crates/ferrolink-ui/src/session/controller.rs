@@ -22,7 +22,8 @@ use std::time::{Duration, Instant};
 
 use ferrolink_core::display;
 use ferrolink_core::model::{
-    CertPin, ClipboardMode, ConnectResult, Connection, DisplayMode, RecentEntry, ResolvedSettings,
+    CertPin, ClipboardMode, ConnectResult, Connection, DisplayMode, ProfileId, RecentEntry,
+    ResolvedSettings,
 };
 use ferrolink_core::store::{PanelState, Store};
 use ferrolink_secrets::{Credentials, SecretKey, SecretStore};
@@ -34,7 +35,7 @@ use ferrolink_transport::{PresentedCert, TrustDecision};
 
 use super::keymap;
 use super::overlay::{ToolbarAction, ToolbarInfo};
-use super::save_bar::SaveChoice;
+use super::save_bar::{CredentialOffer, SaveChoice};
 use crate::api::SessionWindowDeps;
 
 /// How often the local clipboard is read while the window has focus.
@@ -320,6 +321,11 @@ pub fn window_title(name: &str, host: &str, info: Option<&str>, admin: bool) -> 
     }
 }
 
+/// Equal ignoring ASCII case; a missing text equals an empty one.
+fn same_text(a: Option<&str>, b: Option<&str>) -> bool {
+    a.unwrap_or("").eq_ignore_ascii_case(b.unwrap_or(""))
+}
+
 fn hash_text(text: &str) -> u64 {
     let mut hasher = DefaultHasher::new();
     text.hash(&mut hasher);
@@ -354,6 +360,13 @@ pub struct Controller {
     pending_pin: Option<CertPin>,
     legacy_confirmed: bool,
     save_offer: bool,
+    /// The shared credential whose password was refused last; cleared by an attempt that does
+    /// not concern it.
+    refused_profile: Option<ProfileId>,
+    /// The shared credential the current stored login came from, if any.
+    attempt_profile: Option<ProfileId>,
+    /// The update offer shown with the save bar; only set while `save_offer` is.
+    update_offer: Option<CredentialOffer>,
     notice: Option<Notice>,
     save_error: Option<String>,
 
@@ -405,6 +418,9 @@ impl Controller {
             pending_pin: None,
             legacy_confirmed: false,
             save_offer: false,
+            refused_profile: None,
+            attempt_profile: None,
+            update_offer: None,
             notice: None,
             save_error: None,
             stage: "",
@@ -495,6 +511,12 @@ impl Controller {
     /// Whether the save bar is shown.
     pub fn save_offer(&self) -> bool {
         self.save_offer
+    }
+
+    /// The shared credential the save bar offers to update, if it is shown in place of the
+    /// plain save offer.
+    pub fn credential_offer(&self) -> Option<&CredentialOffer> {
+        self.update_offer.as_ref()
     }
 
     /// Where the credentials of this connection came from.
@@ -664,9 +686,12 @@ impl Controller {
     // ----- starting -----
 
     fn begin(&mut self) {
-        if let Some(creds) = self.stored_credentials() {
+        // A new attempt has refused nothing yet; a refusal sets the marker again.
+        self.refused_profile = None;
+        if let Some((creds, profile)) = self.stored_credentials() {
             self.creds = Some(creds);
             self.source = CredSource::Stored;
+            self.attempt_profile = profile;
             self.connect();
         } else {
             self.prompt_prefill = (
@@ -686,18 +711,20 @@ impl Controller {
     }
 
     /// Stored credentials are used if and only if the connection does not ask for them and
-    /// this is not a public computer.
-    fn stored_credentials(&self) -> Option<Credentials> {
+    /// this is not a public computer. The connection's own saved password wins; otherwise the
+    /// credential the store resolves for it (its own, else the nearest folder's default). The
+    /// shared credential is returned with the password, `None` for the connection's own.
+    fn stored_credentials(&self) -> Option<(Credentials, Option<ProfileId>)> {
         if self.settings.prompt_for_credentials || self.public_mode {
             return None;
         }
-        let mut keys = vec![SecretKey::Connection(self.connection.id)];
-        if let Some(profile) = self.connection.profile {
-            keys.push(SecretKey::Profile(profile));
+        let mut keys = vec![(SecretKey::Connection(self.connection.id), None)];
+        if let Some(profile) = self.store.login_for(&self.connection) {
+            keys.push((SecretKey::Profile(profile), Some(profile)));
         }
-        for key in keys {
+        for (key, owner) in keys {
             match self.secrets.get(&key) {
-                Ok(Some(found)) if !found.username.is_empty() => return Some(found),
+                Ok(Some(found)) if !found.username.is_empty() => return Some((found, owner)),
                 Ok(_) => {}
                 Err(_) => tracing::warn!("the credential store could not be read"),
             }
@@ -766,6 +793,13 @@ impl Controller {
         if self.phase != Phase::NeedCredentials {
             return;
         }
+        // A typed sign-in for another user or domain is not about the refused credential.
+        if self
+            .refused_profile
+            .is_some_and(|id| !self.matches_profile(id, &creds))
+        {
+            self.refused_profile = None;
+        }
         self.creds = Some(creds);
         self.source = CredSource::Prompted;
         self.prompt_error = None;
@@ -823,14 +857,17 @@ impl Controller {
         if !self.save_offer {
             return;
         }
+        self.save_offer = false;
+        let offer = self.update_offer.take();
         match choice {
-            SaveChoice::Save => {
-                self.save_offer = false;
-                self.save_credentials();
+            SaveChoice::UpdateCredential => {
+                if let Some(offer) = offer {
+                    self.store_creds(SecretKey::Profile(offer.id));
+                }
             }
-            SaveChoice::NotNow => self.save_offer = false,
+            SaveChoice::Save => self.store_creds(SecretKey::Connection(self.connection.id)),
+            SaveChoice::NotNow => {}
             SaveChoice::NeverForHost => {
-                self.save_offer = false;
                 if let Err(error) = self.store.add_never_save_host(&self.connection.host) {
                     tracing::warn!(%error, "could not remember the never-save choice");
                     self.save_error = Some(NEVER_SAVE_FAILED.to_owned());
@@ -839,9 +876,9 @@ impl Controller {
         }
     }
 
-    fn save_credentials(&mut self) {
+    /// Writes the typed credentials under `key`. A failure is shown in the error bar.
+    fn store_creds(&mut self, key: SecretKey) {
         let Some(creds) = &self.creds else { return };
-        let key = SecretKey::Connection(self.connection.id);
         if self.secrets.set(&key, creds).is_err() {
             tracing::warn!("the credentials could not be saved");
             self.save_error = Some(SAVE_FAILED.to_owned());
@@ -1029,6 +1066,11 @@ impl Controller {
         self.sync_smart();
         self.persist_after_connect();
         self.save_offer = self.should_offer_save();
+        self.update_offer = if self.save_offer {
+            self.update_offer_for()
+        } else {
+            None
+        };
         let title = self.title();
         self.ports.window(WindowOp::Title(title));
     }
@@ -1044,6 +1086,34 @@ impl Controller {
             .never_save_hosts
             .iter()
             .any(|h| h.eq_ignore_ascii_case(host))
+    }
+
+    /// The shared credential to offer an update for: the one whose password was refused, when
+    /// the typed user name and domain match it and it still exists.
+    fn update_offer_for(&self) -> Option<CredentialOffer> {
+        let id = self.refused_profile?;
+        let creds = self.creds.as_ref()?;
+        if self.source != CredSource::Prompted || !self.matches_profile(id, creds) {
+            return None;
+        }
+        let profile = self.store.profiles().iter().find(|p| p.id == id)?;
+        let usage = self.store.profile_usage(id);
+        Some(CredentialOffer {
+            id,
+            name: profile.name.clone(),
+            folders: usage.folders,
+            connections: usage.connections,
+        })
+    }
+
+    /// Whether the credential `id` exists and its user name and domain are those of `creds`,
+    /// ignoring ASCII case.
+    fn matches_profile(&self, id: ProfileId, creds: &Credentials) -> bool {
+        let Some(profile) = self.store.profiles().iter().find(|p| p.id == id) else {
+            return false;
+        };
+        same_text(profile.settings.username.as_deref(), Some(&creds.username))
+            && same_text(profile.settings.domain.as_deref(), creds.domain.as_deref())
     }
 
     /// Saves a new host, applies the certificate pin and records the connect, in that order:
@@ -1100,6 +1170,7 @@ impl Controller {
         self.security = None;
         self.rtt = None;
         self.save_offer = false;
+        self.update_offer = None;
         self.pending_trust = None;
         self.tracker.clear();
         self.exit = exit_code(&reason, was_up);
@@ -1129,6 +1200,10 @@ impl Controller {
     /// Shows the prompt again after a rejected sign-in.
     fn reprompt(&mut self) {
         let stored = self.source == CredSource::Stored;
+        if stored {
+            // The stored login was refused: remember the shared credential it came from, if any.
+            self.refused_profile = self.attempt_profile;
+        }
         if let Some(creds) = &self.creds {
             self.prompt_prefill = (
                 creds.username.clone(),
@@ -1221,6 +1296,7 @@ mod tests {
 
     use super::*;
     use crate::session::testing::FakeSession;
+    use ferrolink_core::model::{ConnectionSettings, Folder, Profile};
     use ferrolink_core::store::StorePaths;
     use ferrolink_secrets::{MemoryStore, SecretError};
     use ferrolink_session::api::SessionCommand as Cmd;
@@ -1238,6 +1314,9 @@ mod tests {
         old_pin: bool,
         /// The connection uses a profile; its secret is stored under the profile key.
         profile: bool,
+        /// The connection has no credential of its own; its folder's default credential
+        /// (stored under the profile key) is used.
+        folder: bool,
         /// Keyboard layout chosen for the resolved settings; `None` follows the system.
         layout: Option<u32>,
         /// The keychain refuses every write, as a locked keychain does.
@@ -1280,6 +1359,30 @@ mod tests {
         if o.profile {
             connection.profile = Some(profile_id);
         }
+        if o.profile || o.folder {
+            let profile = Profile {
+                id: profile_id,
+                name: "Team".to_owned(),
+                settings: ConnectionSettings {
+                    username: Some("profile-user".to_owned()),
+                    domain: Some("LAB".to_owned()),
+                    ..ConnectionSettings::default()
+                },
+                notes: String::new(),
+            };
+            store.upsert_profile(profile).expect("profile");
+        }
+        if o.folder {
+            let folder = Folder {
+                id: uuid::Uuid::new_v4(),
+                name: "Servers".to_owned(),
+                parent: None,
+                settings: ConnectionSettings::default(),
+                profile: Some(profile_id),
+            };
+            connection.folder = Some(folder.id);
+            store.upsert_folder(folder).expect("folder");
+        }
         if o.old_pin {
             connection.cert_pin = Some(old_pin());
         }
@@ -1299,7 +1402,7 @@ mod tests {
                 .set(&SecretKey::Connection(id), &creds("alice", "stored"))
                 .expect("set");
         }
-        if o.profile {
+        if o.profile || o.folder {
             secrets
                 .set(&SecretKey::Profile(profile_id), &creds("profile-user", "p"))
                 .expect("set profile");
@@ -1327,6 +1430,26 @@ mod tests {
             id,
             _dir: dir,
         }
+    }
+
+    /// Typed credentials with a domain.
+    fn typed(user: &str, domain: Option<&str>, password: &str) -> Credentials {
+        Credentials::from_input(user, domain, SecretString::from(password.to_owned()))
+    }
+
+    /// A shared credential is refused at sign-in, then the user types `user` and `domain` with
+    /// the password "new" and that sign-in succeeds.
+    fn after_refused_shared(user: &str, domain: Option<&str>) -> Rig {
+        let mut r = rig(Opts {
+            profile: true,
+            ..Opts::default()
+        });
+        r.event(SessionEvent::Disconnected(DisconnectReason::AuthFailed(
+            String::new(),
+        )));
+        r.ctrl.submit_credentials(typed(user, domain, "new"));
+        r.event(connected());
+        r
     }
 
     fn connected() -> SessionEvent {
@@ -1431,6 +1554,153 @@ mod tests {
                 && c.client_name.chars().count() <= 15
         });
         assert_eq!(ok, Some(true));
+    }
+
+    #[test]
+    fn update_offered_after_refused_shared_credential_with_same_user() {
+        let r = after_refused_shared("PROFILE-user", Some("lab"));
+        assert!(r.ctrl.save_offer());
+        let offer = r.ctrl.credential_offer().expect("update offered");
+        assert_eq!(offer.name, "Team");
+        // The connection itself is saved on connect and uses the credential.
+        assert_eq!((offer.folders, offer.connections), (0, 1));
+    }
+
+    #[test]
+    fn update_not_offered_for_other_user_or_domain() {
+        let other_user = after_refused_shared("bob", Some("LAB"));
+        assert!(other_user.ctrl.save_offer());
+        assert!(other_user.ctrl.credential_offer().is_none());
+        let other_domain = after_refused_shared("profile-user", None);
+        assert!(other_domain.ctrl.save_offer());
+        assert!(other_domain.ctrl.credential_offer().is_none());
+    }
+
+    #[test]
+    fn update_not_offered_when_the_refused_password_was_the_connections_own() {
+        let mut r = rig(Opts {
+            profile: true,
+            stored: true,
+            ..Opts::default()
+        });
+        r.event(SessionEvent::Disconnected(DisconnectReason::AuthFailed(
+            String::new(),
+        )));
+        r.ctrl
+            .submit_credentials(typed("profile-user", Some("LAB"), "new"));
+        r.event(connected());
+        assert!(r.ctrl.save_offer());
+        assert!(r.ctrl.credential_offer().is_none());
+    }
+
+    #[test]
+    fn update_not_offered_in_public_mode() {
+        let mut r = rig(Opts {
+            profile: true,
+            public: true,
+            ..Opts::default()
+        });
+        r.ctrl
+            .submit_credentials(typed("profile-user", Some("LAB"), "new"));
+        r.event(connected());
+        assert!(!r.ctrl.save_offer());
+        assert!(r.ctrl.credential_offer().is_none());
+    }
+
+    #[test]
+    fn unrelated_attempt_clears_the_refused_shared_credential() {
+        let mut r = rig(Opts {
+            profile: true,
+            ..Opts::default()
+        });
+        r.event(SessionEvent::Disconnected(DisconnectReason::AuthFailed(
+            String::new(),
+        )));
+        // Another user is typed and refused: the marker goes.
+        r.ctrl.submit_credentials(typed("bob", Some("LAB"), "x"));
+        r.event(SessionEvent::Disconnected(DisconnectReason::AuthFailed(
+            String::new(),
+        )));
+        r.ctrl
+            .submit_credentials(typed("profile-user", Some("LAB"), "new"));
+        r.event(connected());
+        assert!(r.ctrl.save_offer());
+        assert!(r.ctrl.credential_offer().is_none());
+    }
+
+    #[test]
+    fn update_credential_writes_only_the_profile_key() {
+        use secrecy::ExposeSecret;
+        let mut r = after_refused_shared("profile-user", Some("LAB"));
+        let profile = r
+            .ctrl
+            .store()
+            .profiles()
+            .first()
+            .map(|p| p.id)
+            .expect("profile");
+        r.ctrl.on_save_choice(SaveChoice::UpdateCredential);
+        assert!(!r.ctrl.save_offer());
+        assert!(r.ctrl.credential_offer().is_none());
+        let updated = r.secrets.get(&SecretKey::Profile(profile)).expect("get");
+        assert_eq!(
+            updated.map(|c| c.password.expose_secret().to_owned()),
+            Some("new".to_owned())
+        );
+        let connection = r.secrets.get(&SecretKey::Connection(r.id)).expect("get");
+        assert!(connection.is_none());
+        assert_eq!(r.ctrl.save_error(), None);
+    }
+
+    #[test]
+    fn save_for_this_connection_only_writes_only_the_connection_key() {
+        use secrecy::ExposeSecret;
+        let mut r = after_refused_shared("profile-user", Some("LAB"));
+        let profile = r
+            .ctrl
+            .store()
+            .profiles()
+            .first()
+            .map(|p| p.id)
+            .expect("profile");
+        r.ctrl.on_save_choice(SaveChoice::Save);
+        let connection = r.secrets.get(&SecretKey::Connection(r.id)).expect("get");
+        assert_eq!(
+            connection.map(|c| c.password.expose_secret().to_owned()),
+            Some("new".to_owned())
+        );
+        let shared = r.secrets.get(&SecretKey::Profile(profile)).expect("get");
+        assert_eq!(
+            shared.map(|c| c.password.expose_secret().to_owned()),
+            Some("p".to_owned()),
+            "the shared password is unchanged"
+        );
+    }
+
+    #[test]
+    fn not_now_writes_nothing() {
+        use secrecy::ExposeSecret;
+        let mut r = after_refused_shared("profile-user", Some("LAB"));
+        let profile = r
+            .ctrl
+            .store()
+            .profiles()
+            .first()
+            .map(|p| p.id)
+            .expect("profile");
+        r.ctrl.on_save_choice(SaveChoice::NotNow);
+        assert!(!r.ctrl.save_offer());
+        assert!(r.ctrl.credential_offer().is_none());
+        let shared = r.secrets.get(&SecretKey::Profile(profile)).expect("get");
+        assert_eq!(
+            shared.map(|c| c.password.expose_secret().to_owned()),
+            Some("p".to_owned())
+        );
+        assert!(r
+            .secrets
+            .get(&SecretKey::Connection(r.id))
+            .expect("get")
+            .is_none());
     }
 
     #[test]
@@ -1651,6 +1921,44 @@ mod tests {
         assert_eq!(r.ctrl.phase(), Phase::Connecting);
         let user = r.fake.with_last_config(|c| c.credentials.username.clone());
         assert_eq!(user.as_deref(), Some("profile-user"));
+    }
+
+    #[test]
+    fn folder_credential_is_used_when_the_connection_has_none() {
+        let r = rig(Opts {
+            folder: true,
+            ..Opts::default()
+        });
+        assert_eq!(r.ctrl.phase(), Phase::Connecting);
+        let user = r.fake.with_last_config(|c| c.credentials.username.clone());
+        assert_eq!(user.as_deref(), Some("profile-user"));
+    }
+
+    #[test]
+    fn own_saved_password_wins_over_the_folder_credential() {
+        let r = rig(Opts {
+            folder: true,
+            stored: true,
+            ..Opts::default()
+        });
+        let user = r.fake.with_last_config(|c| c.credentials.username.clone());
+        assert_eq!(user.as_deref(), Some("alice"));
+    }
+
+    #[test]
+    fn always_prompt_and_public_mode_use_no_folder_credential() {
+        let prompt = rig(Opts {
+            folder: true,
+            prompt_flag: true,
+            ..Opts::default()
+        });
+        assert_eq!(prompt.ctrl.phase(), Phase::NeedCredentials);
+        let public = rig(Opts {
+            folder: true,
+            public: true,
+            ..Opts::default()
+        });
+        assert_eq!(public.ctrl.phase(), Phase::NeedCredentials);
     }
 
     #[test]

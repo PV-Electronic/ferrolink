@@ -2,10 +2,24 @@
 
 ## Unreleased (1.0)
 
+**Look**
+- Larger text and controls.
+- **All connections** is drawn as a tree with arrows, icons and guide lines. Each folder line has a **+** button (**Add New Connection**).
+- **Favorites** is shown only when a connection is a favorite.
+- The version is now 1.0.<build>.
+
+**Sign-in**
+- After a shared credential was refused, FerroLink offers to update it when you sign in with the same user.
+
+**Credentials**
+- New **Credentials…** window (macOS: FerroLink menu; Windows and Linux: bottom bar): add, edit, delete, notes, new password.
+- A folder can have a **Default credential**. Connections inherit it.
+- A connection has **Sign-in**: **Inherit**, a credential, or **Own login** with its own password.
+
 **Launcher**
 - **All connections** is a tree of folders. Click a folder, or press **Enter** or **Space**, to open it. **Tab** moves between the rows.
 - New buttons on the **All connections** line: **New Folder…** and **Import…**.
-- Folder menu: **New Connection Here…**, **New Folder…**, **Edit Folder…**, **Delete Folder** (empty folder) or **Delete Folder…** (folder with contents).
+- Folder menu: **Add New Connection…**, **New Folder…**, **Edit Folder…**, **Delete Folder** (empty folder) or **Delete Folder…** (folder with contents).
 - Deleting a folder with contents asks first: **Keep contents** moves the contents one level up, **Delete everything** removes them. **Undo** brings the folder back.
 - **Move to Folder…** in the **More** menu of a connection.
 - Search by tag in quick connect: `tag:web`.

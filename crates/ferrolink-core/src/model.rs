@@ -219,6 +219,9 @@ pub struct Profile {
     pub name: String,
     /// Settings of this profile.
     pub settings: ConnectionSettings,
+    /// Free-form notes about the credential (1.0); never secret.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub notes: String,
 }
 
 /// A folder in the connection tree (1.0).
@@ -404,6 +407,52 @@ fn settings_chain<'a>(
     chain
 }
 
+/// The credential a connection logs in with when it has no saved password of its own
+/// (steps 2 to 4 of docs/design/credentials.md): the connection's credential, else the nearest
+/// folder's default credential. A connection or folder that names its own user does not inherit
+/// past itself. Dangling ids are skipped; folder cycles and chains deeper than `MAX_FOLDER_DEPTH`
+/// stop the walk.
+pub fn login_profile(
+    conn: &Connection,
+    folders: &[Folder],
+    profiles: &[Profile],
+) -> Option<ProfileId> {
+    let exists = |id: &ProfileId| profiles.iter().any(|p| p.id == *id);
+    if let Some(id) = conn.profile.filter(exists) {
+        return Some(id);
+    }
+    if names_user(&conn.settings) {
+        return None;
+    }
+    let mut visited: Vec<FolderId> = Vec::new();
+    let mut next = conn.folder;
+    while let Some(id) = next {
+        if visited.len() >= MAX_FOLDER_DEPTH || visited.contains(&id) {
+            break;
+        }
+        let Some(folder) = folders.iter().find(|f| f.id == id) else {
+            break;
+        };
+        if let Some(id) = folder.profile.filter(exists) {
+            return Some(id);
+        }
+        if names_user(&folder.settings) {
+            break;
+        }
+        visited.push(id);
+        next = folder.parent;
+    }
+    None
+}
+
+/// True when the settings name their own user.
+fn names_user(settings: &ConnectionSettings) -> bool {
+    settings
+        .username
+        .as_deref()
+        .is_some_and(|u| !u.trim().is_empty())
+}
+
 /// First `Some` value of one optional field across the layers, cloned.
 fn first_some<T: Clone>(
     chain: &[&ConnectionSettings],
@@ -422,6 +471,7 @@ mod tests {
             id: uuid::Uuid::new_v4(),
             name: name.to_string(),
             settings,
+            notes: String::new(),
         }
     }
 
@@ -727,6 +777,136 @@ mod tests {
         d.port = 3391;
         let r = resolve(&conn, &[], &[], &d);
         assert_eq!(r, d);
+    }
+
+    fn named_user(user: &str) -> ConnectionSettings {
+        ConnectionSettings {
+            username: Some(user.into()),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn login_own_assignment_wins_over_folders() {
+        let p = profile("own", ConnectionSettings::default());
+        let f = folder(
+            None,
+            ConnectionSettings::default(),
+            Some(uuid::Uuid::new_v4()),
+        );
+        let mut conn = Connection::new("host.example");
+        conn.profile = Some(p.id);
+        conn.folder = Some(f.id);
+        let found = login_profile(&conn, std::slice::from_ref(&f), std::slice::from_ref(&p));
+        assert_eq!(found, Some(p.id));
+    }
+
+    #[test]
+    fn login_own_user_blocks_inheritance() {
+        let p = profile("folder", ConnectionSettings::default());
+        let f = folder(None, ConnectionSettings::default(), Some(p.id));
+        let mut conn = Connection::new("host.example");
+        conn.folder = Some(f.id);
+        conn.settings = named_user("alice");
+        let folders = std::slice::from_ref(&f);
+        let profiles = std::slice::from_ref(&p);
+        assert_eq!(login_profile(&conn, folders, profiles), None);
+        // A blank user name does not count as a named user.
+        conn.settings.username = Some("  ".into());
+        assert_eq!(login_profile(&conn, folders, profiles), Some(p.id));
+    }
+
+    #[test]
+    fn login_nearest_folder_credential_wins() {
+        let root_p = profile("root", ConnectionSettings::default());
+        let leaf_p = profile("leaf", ConnectionSettings::default());
+        let root = folder(None, ConnectionSettings::default(), Some(root_p.id));
+        let leaf = folder(
+            Some(root.id),
+            ConnectionSettings::default(),
+            Some(leaf_p.id),
+        );
+        let mut conn = Connection::new("host.example");
+        conn.folder = Some(leaf.id);
+        let folders = [leaf, root];
+        let profiles = [root_p.clone(), leaf_p.clone()];
+        assert_eq!(login_profile(&conn, &folders, &profiles), Some(leaf_p.id));
+        // Without the leaf's credential the walk reaches the root.
+        let folders_no_leaf_p = [
+            Folder {
+                profile: None,
+                ..folders[0].clone()
+            },
+            folders[1].clone(),
+        ];
+        assert_eq!(
+            login_profile(&conn, &folders_no_leaf_p, &profiles),
+            Some(root_p.id)
+        );
+    }
+
+    #[test]
+    fn login_folder_naming_a_user_stops_the_walk() {
+        let root_p = profile("root", ConnectionSettings::default());
+        let mut mid = folder(None, named_user("bob"), None);
+        let root = folder(None, ConnectionSettings::default(), Some(root_p.id));
+        mid.parent = Some(root.id);
+        let mut conn = Connection::new("host.example");
+        conn.folder = Some(mid.id);
+        let folders = [mid, root];
+        let profiles = [root_p];
+        assert_eq!(login_profile(&conn, &folders, &profiles), None);
+        // A default credential on that folder is still used.
+        let mut with_default = folders[0].clone();
+        let mid_p = profile("mid", ConnectionSettings::default());
+        with_default.profile = Some(mid_p.id);
+        let folders = [with_default, folders[1].clone()];
+        let profiles = [profiles[0].clone(), mid_p.clone()];
+        assert_eq!(login_profile(&conn, &folders, &profiles), Some(mid_p.id));
+    }
+
+    #[test]
+    fn login_dangling_ids_are_skipped() {
+        let p = profile("real", ConnectionSettings::default());
+        let f = folder(None, ConnectionSettings::default(), Some(p.id));
+        let mut conn = Connection::new("host.example");
+        conn.profile = Some(uuid::Uuid::new_v4());
+        conn.folder = Some(f.id);
+        let found = login_profile(&conn, std::slice::from_ref(&f), std::slice::from_ref(&p));
+        assert_eq!(found, Some(p.id));
+        let none = login_profile(&conn, &[], std::slice::from_ref(&p));
+        assert_eq!(none, None);
+    }
+
+    #[test]
+    fn login_folder_cycle_terminates() {
+        let a_id = uuid::Uuid::new_v4();
+        let b_id = uuid::Uuid::new_v4();
+        let a = Folder {
+            id: a_id,
+            name: "a".into(),
+            parent: Some(b_id),
+            settings: ConnectionSettings::default(),
+            profile: None,
+        };
+        let b = Folder {
+            id: b_id,
+            name: "b".into(),
+            parent: Some(a_id),
+            settings: ConnectionSettings::default(),
+            profile: None,
+        };
+        let mut conn = Connection::new("host.example");
+        conn.folder = Some(a_id);
+        assert_eq!(login_profile(&conn, &[a, b], &[]), None);
+    }
+
+    #[test]
+    fn profile_without_notes_loads_from_old_toml() {
+        let text = "id = \"00000000-0000-0000-0000-000000000001\"\nname = \"Old\"\n\n[settings]\nusername = \"u\"\n";
+        let loaded: Profile = toml::from_str(text).expect("old profile");
+        assert_eq!(loaded.notes, "");
+        assert_eq!(loaded.settings.username.as_deref(), Some("u"));
     }
 
     #[test]

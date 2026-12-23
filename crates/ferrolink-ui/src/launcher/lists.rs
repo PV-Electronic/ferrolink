@@ -14,7 +14,7 @@ use super::time::relative_time;
 use crate::dialogs::connection_form::HostInput;
 use crate::session_state::SessionState;
 use crate::theme::{metrics, palette, Platform};
-use crate::widgets::{icon_button, muted_label, star_toggle};
+use crate::widgets::{icon_button, muted_label, section_header, star_toggle};
 
 /// Width of the host column of a saved row, in points.
 const HOST_WIDTH: f32 = 160.0;
@@ -171,19 +171,36 @@ pub fn recent_rows(store: &Store) -> Vec<RecentRow> {
         .collect()
 }
 
-/// Draws the favorites: a star, the name and the host. A click connects.
-pub fn favorites(
+/// True when at least one saved connection is a favorite.
+pub fn has_favorites(store: &Store) -> bool {
+    store.connections().iter().any(|conn| conn.favorite)
+}
+
+/// The Favorites section: heading and rows, drawn only when a connection is a favorite. With
+/// no favorite nothing is drawn, so the section appears and disappears with the last star.
+pub fn favorites_section(
     ui: &mut Ui,
     store: &Store,
     open: &OpenStates,
     selected: Option<ConnectionId>,
     actions: &mut Vec<Action>,
 ) {
-    let rows = favorite_rows(store);
-    if rows.is_empty() {
-        muted_label(ui, "No favorites yet.");
+    if !has_favorites(store) {
+        return;
     }
-    for conn in rows {
+    section_header(ui, "Favorites");
+    favorites(ui, store, open, selected, actions);
+}
+
+/// Draws the favorites: a star, the name and the host. A click connects.
+fn favorites(
+    ui: &mut Ui,
+    store: &Store,
+    open: &OpenStates,
+    selected: Option<ConnectionId>,
+    actions: &mut Vec<Action>,
+) {
+    for conn in favorite_rows(store) {
         ui.push_id(("favorite", conn.id), |ui| {
             saved_row(ui, store, conn, open, selected == Some(conn.id), actions);
         });
@@ -265,10 +282,26 @@ pub fn saved_row(
     selected: bool,
     actions: &mut Vec<Action>,
 ) -> Vec<egui::Id> {
+    saved_row_led(ui, store, conn, open, selected, actions, None)
+}
+
+/// `saved_row` with an element in front of it, drawn by `lead` (the icon slot of the tree).
+pub(super) fn saved_row_led(
+    ui: &mut Ui,
+    store: &Store,
+    conn: &Connection,
+    open: &OpenStates,
+    selected: bool,
+    actions: &mut Vec<Action>,
+    lead: Option<fn(&mut Ui, f32)>,
+) -> Vec<egui::Id> {
     let port = store.resolve(conn).port;
     let height = metrics(Platform::current()).control_height;
     let mut ids = Vec::new();
     ui.horizontal(|ui| {
+        if let Some(lead) = lead {
+            lead(ui, height);
+        }
         state_dot(ui, open, &conn.host, port, false);
         let mut favorite = conn.favorite;
         let star = star_toggle(ui, &mut favorite);
@@ -373,6 +406,58 @@ mod tests {
             .map(|c| c.name.as_str())
             .collect();
         assert_eq!(names, ["bravo", "charlie", "alpha"]);
+    }
+
+    /// Accessibility labels of one frame of the Favorites section for `store`.
+    fn favorites_labels(store: &Store) -> Vec<String> {
+        let ctx = egui::Context::default();
+        ctx.enable_accesskit();
+        crate::theme::apply(&ctx, ferrolink_core::store::Theme::Light);
+        let mut labels = Vec::new();
+        for _ in 0..2 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(600.0, 400.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                favorites_section(ui, store, &OpenStates::new(), None, &mut Vec::new());
+            });
+            output.textures_delta.clear();
+            if let Some(update) = output.platform_output.accesskit_update {
+                labels = update
+                    .nodes
+                    .iter()
+                    .filter_map(|(_, n)| n.label().map(str::to_owned))
+                    .collect();
+            }
+        }
+        labels
+    }
+
+    #[test]
+    fn favorites_section_appears_only_with_a_favorite() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut store = Store::open(StorePaths::in_dir(dir.path())).expect("open temp store");
+        let mut conn = Connection::new("fav.example");
+        conn.name = "fav".into();
+        let id = conn.id;
+        store.upsert_connection(conn).expect("save temp connection");
+        assert!(!has_favorites(&store));
+        let labels = favorites_labels(&store);
+        assert!(!labels.iter().any(|l| l == "Favorites"), "{labels:?}");
+        assert!(
+            !labels.iter().any(|l| l.contains("No favorites")),
+            "{labels:?}"
+        );
+        let mut starred = store.get(id).expect("saved connection").clone();
+        starred.favorite = true;
+        store.upsert_connection(starred).expect("star connection");
+        let labels = favorites_labels(&store);
+        assert!(labels.iter().any(|l| l == "Favorites"), "{labels:?}");
+        assert!(labels.iter().any(|l| l == "fav"), "{labels:?}");
     }
 
     #[test]

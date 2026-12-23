@@ -1,6 +1,6 @@
 //! The slim status bar at the bottom of the launcher.
 //!
-//! One flat row, 28 points high, with smaller text and lower buttons than the rest of the window.
+//! One flat row, with smaller text and lower buttons than the rest of the window.
 //! Information on the left, the actions with their shortcut hints on the right. In a narrow window
 //! the information and the hints drop away first. On macOS the actions are in the menu bar and the
 //! bar shows the information only. The design follows the status bar of the sister
@@ -10,12 +10,13 @@ use egui::{Align, Frame, Layout, Margin, Panel, TextStyle, Ui, Vec2};
 use ferrolink_core::store::Store;
 
 use super::actions::Action;
+use crate::theme::{metrics, Platform, SMALL_SIZE};
 use crate::widgets::{kbd_hint, muted_label};
 
-/// Height of every button in the bar; with the margins the bar is 28 points.
-const BUTTON_HEIGHT: f32 = 24.0;
-/// Text size in the bar.
-const TEXT_SIZE: f32 = 12.0;
+/// Height of every button in the bar: four points less than a control, so the bar stays slim.
+fn button_height() -> f32 {
+    metrics(Platform::current()).control_height - 4.0
+}
 /// On macOS the actions live in the menu bar, not in the window.
 const NATIVE_MENU: bool = cfg!(target_os = "macos");
 /// Below this width the shortcut hints are hidden.
@@ -55,7 +56,7 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 }
 
 /// Draws the bar as the bottom panel of the window.
-pub fn show(ui: &mut Ui, info: StatusInfo, actions: &mut Vec<Action>) {
+pub fn show(ui: &mut Ui, info: StatusInfo, credentials: bool, actions: &mut Vec<Action>) {
     let frame = Frame::new()
         .fill(ui.visuals().panel_fill)
         .inner_margin(Margin {
@@ -84,6 +85,9 @@ pub fn show(ui: &mut Ui, info: StatusInfo, actions: &mut Vec<Action>) {
             if ui.button("Settings").clicked() {
                 actions.push(Action::Settings);
             }
+            if credentials && ui.button("Credentials\u{2026}").clicked() {
+                actions.push(Action::Credentials);
+            }
             if hints {
                 kbd_hint(ui, "Ctrl+N");
             }
@@ -105,10 +109,10 @@ fn compact_style(ui: &mut Ui) {
     for text in [TextStyle::Body, TextStyle::Button] {
         style
             .text_styles
-            .insert(text, egui::FontId::proportional(TEXT_SIZE));
+            .insert(text, egui::FontId::proportional(SMALL_SIZE));
     }
     style.spacing.button_padding = Vec2::new(7.0, 2.0);
-    style.spacing.interact_size.y = BUTTON_HEIGHT;
+    style.spacing.interact_size.y = button_height();
 }
 
 #[cfg(test)]

@@ -362,6 +362,7 @@ impl Overlay {
     /// The save bar, the error bar and the "session ended" bar, at the bottom of the window.
     fn bars(&mut self, ctx: &Context, ctrl: &mut Controller) {
         let save = ctrl.save_offer();
+        let update = ctrl.credential_offer().cloned();
         let notice = ctrl.notice().cloned();
         let error = ctrl.save_error().map(str::to_owned);
         if !save && notice.is_none() && error.is_none() {
@@ -379,7 +380,10 @@ impl Overlay {
             .show(ctx, |ui| {
                 ui.set_width(width);
                 if save {
-                    save_choice = save_bar::show(ui, &host);
+                    save_choice = match &update {
+                        Some(offer) => save_bar::show_update(ui, offer),
+                        None => save_bar::show(ui, &host),
+                    };
                 }
                 if let Some(text) = &error {
                     dismiss_error = inline_bar(ui, BarKind::Error, text, &["Close"]).is_some();

@@ -236,5 +236,6 @@ impl Launcher {
         pending.append(&mut self.deferred_purge);
         self.purge_secrets(pending);
         self.secret_jobs.wait(left());
+        self.credential_jobs.wait(left());
     }
 }

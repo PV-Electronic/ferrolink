@@ -33,8 +33,8 @@ pub(crate) fn install_menu(_wake: impl Fn() + Send + Sync + 'static) {}
 
 /// Always all false off macOS.
 #[cfg(not(target_os = "macos"))]
-pub(crate) fn take_menu_requests() -> (bool, bool, bool) {
-    (false, false, false)
+pub(crate) fn take_menu_requests() -> (bool, bool, bool, bool) {
+    (false, false, false, false)
 }
 
 /// Always empty off macOS.

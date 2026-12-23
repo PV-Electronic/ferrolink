@@ -32,6 +32,7 @@ Welcome. This page gets a new developer from zero to a first merged task. Read i
 | CMake | 3.20+ | builds `aws-lc-sys` (TLS crypto) | package manager / cmake.org |
 | cargo-deny | latest | license and advisory checks (CI gate) | `cargo install --locked cargo-deny` |
 | cargo-audit | latest | security advisories (CI gate) | `cargo install --locked cargo-audit` |
+| gitleaks | 8.25+ | looks for secrets before each commit, before a release tag and in CI | `brew install gitleaks`, `winget install Gitleaks.Gitleaks` or github.com/gitleaks/gitleaks |
 | Docker or Podman | current | xrdp and OpenSSH test containers | docker.com / podman.io |
 | Claude Code | current | runs the coordinator / agent workflow | https://docs.claude.com (Claude Code) |
 
@@ -115,13 +116,15 @@ export RUSTC_WRAPPER=sccache                          # optional, recommended
 cargo build --workspace                               # first build downloads and compiles dependencies
 ```
 
-Once per clone, turn on the commit hook that adds 1 to the build number (the third part of the version, `0.5.<build>`, kept in `BUILD`):
+`./test-run.sh` (Windows: `.\test-run.ps1`) starts the newest test build from `target/installers` with its own settings folder and follows the log.
+
+Once per clone, turn on the commit hook. It stops a commit whose changes look like they hold a secret (`gitleaks`, exceptions in `.gitleaks.toml`), and it adds 1 to the build number (the third part of the version, `1.0.<build>`, kept in `BUILD`):
 
 ```sh
 git config core.hooksPath .githooks
 ```
 
-`python3 scripts/bump-build.py --show` prints the version; `--set N` sets the build number. Skip the bump for one commit with `FERROLINK_NO_BUMP=1 git commit ...`. A release tag `v0.5.<build>` must match the version in `Cargo.toml`. Before tagging, run `scripts/pre-release.sh v0.5.<build>`: it checks that the tree is clean, the tag matches `Cargo.toml`, `docs/RELEASE-NOTES.md` has an entry, and that fmt, clippy and the tests pass, the same as CI.
+`python3 scripts/bump-build.py --show` prints the version; `--set N` sets the build number. Skip the bump for one commit with `FERROLINK_NO_BUMP=1 git commit ...`. A release tag `v1.0.<build>` must match the version in `Cargo.toml`. Before tagging, run `scripts/pre-release.sh v1.0.<build>`: it checks that the tree is clean, the tag matches `Cargo.toml`, `docs/RELEASE-NOTES.md` has an entry, and that fmt, clippy and the tests pass, the same as CI.
 
 Useful commands after M2:
 

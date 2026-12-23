@@ -18,6 +18,7 @@ use super::folder_question::{FolderQuestion, QuestionChoice};
 use super::spawn::{file_args, spawn_args, spawn_process, LaunchTarget, DEFAULT_PORT};
 use crate::dialogs::about::AboutPage;
 use crate::dialogs::connection_form::{parse_host, store_overrides, ConnectionForm};
+use crate::dialogs::credentials::{credentials_available, CredentialsWindow};
 use crate::dialogs::defaults_page::DefaultsPage;
 use crate::dialogs::folder_form::FolderForm;
 use crate::dialogs::move_dialog::MoveDialog;
@@ -85,6 +86,8 @@ pub enum Action {
     About,
     /// Open the defaults page.
     Settings,
+    /// Open the credentials window.
+    Credentials,
 }
 
 impl Action {
@@ -103,6 +106,7 @@ impl Action {
                 | Self::MoveTo(_)
                 | Self::About
                 | Self::Settings
+                | Self::Credentials
         )
     }
 }
@@ -211,6 +215,7 @@ impl Launcher {
             Action::Settings => {
                 self.defaults = Some(DefaultsPage::new(default_overrides(&self.store)));
             }
+            Action::Credentials => self.open_credentials(),
             Action::NewFolder { parent } => self.folder_form = Some(FolderForm::new(parent)),
             Action::EditFolder(id) => self.open_edit_folder(id),
             Action::DeleteFolder(id) => self.request_folder_delete(id),
@@ -246,6 +251,14 @@ impl Launcher {
             || self.move_dialog.is_some()
             || self.folder_question.is_some()
             || self.import.as_ref().is_some_and(|wizard| wizard.open)
+            || self.credential_window.is_some()
+    }
+
+    /// Opens the credentials window, unless the store is read-only (public mode).
+    fn open_credentials(&mut self) {
+        if credentials_available(&self.store) {
+            self.credential_window = Some(CredentialsWindow::new());
+        }
     }
 
     /// Starts one session process. Failures are shown as a toast.
@@ -325,7 +338,12 @@ impl Launcher {
 
     fn open_edit(&mut self, id: ConnectionId) {
         if let Some(conn) = self.store.get(id) {
-            self.form = Some(ConnectionForm::edit(conn));
+            let mut form = ConnectionForm::edit(conn);
+            // The keychain is asked in the background; public mode never asks it.
+            if !self.store.is_read_only() {
+                form.set_saved_check(self.credential_jobs.check_saved_password(id));
+            }
+            self.form = Some(form);
         }
     }
 

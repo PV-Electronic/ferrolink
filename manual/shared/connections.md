@@ -39,9 +39,10 @@ changes?** with **Keep editing** and **Discard changes**. A form you did not cha
 
 ## Your connections
 
-The launcher has three lists:
+The launcher has these lists:
 
-- **Favorites** shows the connections you marked with the star.
+- **Favorites** shows the connections you marked with the star. The list appears only when at least
+  one connection is a favorite.
 - **Recent** shows the connections you tried last, newest first.
 - **All connections** shows every saved connection, favorites included, in a tree of folders. Folders
   come first at each level, then the connections, each sorted by name. If you have no connection yet,
@@ -60,7 +61,7 @@ Right-click a saved connection to see its menu:
 - **More**, with **Duplicate**, **Copy Hostname**, **Move to Folder…** and **Forget Saved Password**
 - **Delete**
 
-Right-click a folder to see its menu: **New Connection Here…**, **New Folder…**, **Edit Folder…**,
+Right-click a folder to see its menu: **Add New Connection…**, **New Folder…**, **Edit Folder…**,
 and **Delete Folder** or **Delete Folder…**. See [Folders and tags](folders-and-tags.md).
 
 **Duplicate** makes a copy named with **(copy)** after the name.
@@ -93,7 +94,7 @@ runs, it asks for a password only once per connection.
   host** if FerroLink should not ask again for that server.
 - To remove the saved password of one connection, right-click it, choose **More**, then **Forget
   Saved Password**. The connection stays. The next connect asks for the password again. A password
-  that several connections share through a profile is not removed.
+  that several connections share through a [credential](credentials.md) is not removed.
 - Deleting a connection also removes its saved passwords. This happens when the **Undo** message
   goes away (about 6 seconds), or when FerroLink closes, whichever comes first.
 

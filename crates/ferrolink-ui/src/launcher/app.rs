@@ -10,6 +10,7 @@ use ferrolink_core::model::{ConnectionId, FolderId};
 use ferrolink_core::store::{Store, StorePaths, Theme};
 
 use super::actions::{Action, Removed};
+use super::credential_jobs::CredentialJobs;
 use super::folder_question::{FolderQuestion, QuestionChoice};
 use super::lists;
 use super::lists::OpenStates;
@@ -21,6 +22,7 @@ use super::status_bar::{self, StatusInfo};
 use super::tree;
 use crate::dialogs::about::AboutPage;
 use crate::dialogs::connection_form::{ConnectionForm, FormOutcome};
+use crate::dialogs::credentials::{credentials_available, CredentialsWindow};
 use crate::dialogs::defaults_page::{DefaultsOutcome, DefaultsPage};
 use crate::dialogs::folder_form::{FolderForm, FolderOutcome};
 use crate::dialogs::import_wizard::ImportWizard;
@@ -68,6 +70,10 @@ pub struct Launcher {
     pub(super) credentials: HashMap<ConnectionId, Credentials>,
     /// Deletes saved passwords on background threads.
     pub(super) secret_jobs: SecretJobs,
+    /// The credentials window, while it is open.
+    pub(super) credential_window: Option<CredentialsWindow>,
+    /// Saves and removes credential passwords on background threads.
+    pub(super) credential_jobs: CredentialJobs,
     /// The import wizard, while it is open or still saving passwords.
     pub(super) import: Option<ImportWizard>,
     /// The store the import wizard saves passwords in: the same one as `secret_jobs`.
@@ -86,6 +92,7 @@ impl Launcher {
     ) -> Self {
         let applied_theme = store.settings().theme;
         theme::apply(ctx, applied_theme);
+        let credential_secrets = Arc::clone(&secrets);
         let default_dir = StorePaths::beside_executable().ok().map(|paths| paths.dir);
         let config_dir = config_override(&store.paths().dir, default_dir.as_deref());
         Self {
@@ -115,6 +122,8 @@ impl Launcher {
             import: None,
             import_secrets: Arc::clone(&secrets),
             deferred_purge: Vec::new(),
+            credential_window: None,
+            credential_jobs: CredentialJobs::new(credential_secrets, ctx.clone()),
             secret_jobs: SecretJobs::new(secrets, ctx.clone()),
         }
     }
@@ -146,8 +155,7 @@ impl Launcher {
             .auto_shrink([false, false])
             .show(ui, |ui| {
                 let open = self.open_states();
-                section_header(ui, "Favorites");
-                lists::favorites(ui, &self.store, &open, self.selected, actions);
+                lists::favorites_section(ui, &self.store, &open, self.selected, actions);
                 section_header(ui, "Recent");
                 lists::recents(ui, &self.store, &open, actions);
                 tree::header(ui, actions, self.import_saving());
@@ -172,6 +180,7 @@ impl Launcher {
         self.folder_question_show(ctx);
         self.import_show(ctx);
         self.defaults_dialog(ctx);
+        self.credentials_dialog(ctx);
         if self.about.as_mut().is_some_and(|page| !page.show(ctx)) {
             self.about = None;
         }
@@ -182,6 +191,8 @@ impl Launcher {
             return;
         };
         let outcome = form.show_in_store(ctx, &self.store);
+        // The keychain work of a save is taken before the form goes.
+        let plan = form.take_secret_plan();
         let open = form.open;
         if !open {
             self.form = None;
@@ -194,6 +205,7 @@ impl Launcher {
                 let folder = conn.folder;
                 if self.write(conn) {
                     self.reveal_folder_of(folder);
+                    self.apply_own_secret(plan);
                 }
             }
             Some(FormOutcome::SaveAndConnect(conn)) => {
@@ -202,6 +214,7 @@ impl Launcher {
                 let folder = conn.folder;
                 if self.write(conn) {
                     self.reveal_folder_of(folder);
+                    self.apply_own_secret(plan);
                     actions.push(Action::Connect {
                         target: LaunchTarget::Saved(id),
                         admin: false,
@@ -276,6 +289,22 @@ impl Launcher {
         }
     }
 
+    /// Draws the credentials window while it is open; it closes when the user closes it.
+    fn credentials_dialog(&mut self, ctx: &Context) {
+        let Some(window) = self.credential_window.as_mut() else {
+            return;
+        };
+        let open = window.show(
+            ctx,
+            &mut self.store,
+            &mut self.credential_jobs,
+            &mut self.toasts,
+        );
+        if !open {
+            self.credential_window = None;
+        }
+    }
+
     /// Looks the name up in the background; `poll_checks` reports one that does not exist.
     pub(super) fn check_host(&mut self, ctx: &Context, host: &str) {
         self.checks.push(HostCheck::start(host, ctx));
@@ -317,6 +346,7 @@ impl eframe::App for Launcher {
         self.poll_checks();
         self.sweep_undo();
         self.report_secret_jobs();
+        self.report_credential_jobs();
         for process in self.sessions.values() {
             if let Some((id, creds)) = process.take_credentials() {
                 self.credentials.insert(id, creds);
@@ -325,7 +355,7 @@ impl eframe::App for Launcher {
         // Files the OS handed over (macOS "open documents") arrive while the loop runs.
         let files = os_integration::take_opened_files();
         self.open_files(files);
-        let (new_connection, settings, about) = crate::platform::take_menu_requests();
+        let (new_connection, settings, about, credentials) = crate::platform::take_menu_requests();
         if new_connection {
             self.apply(ctx, Action::New);
         }
@@ -334,6 +364,9 @@ impl eframe::App for Launcher {
         }
         if about {
             self.apply(ctx, Action::About);
+        }
+        if credentials {
+            self.apply(ctx, Action::Credentials);
         }
         for action in self.shortcuts(ctx) {
             self.apply(ctx, action);
@@ -348,7 +381,13 @@ impl eframe::App for Launcher {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let mut actions = Vec::new();
-        status_bar::show(ui, StatusInfo::from_store(&self.store), &mut actions);
+        let credentials = credentials_available(&self.store);
+        status_bar::show(
+            ui,
+            StatusInfo::from_store(&self.store),
+            credentials,
+            &mut actions,
+        );
         CentralPanel::default().show(ui, |ui| self.body(ui, &mut actions));
         self.dialogs(&ctx, &mut actions);
         if let Some(ToastAction::Undo(toast)) = self.toasts.show(&ctx) {

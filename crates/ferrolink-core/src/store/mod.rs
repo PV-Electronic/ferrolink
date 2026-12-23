@@ -16,7 +16,7 @@ use self::io::FileStamp;
 use self::lock::WriteLock;
 use crate::model::{
     self, CertPin, Connection, ConnectionId, ConnectionSettings, Folder, FolderId, Profile,
-    RecentEntry, ResolvedSettings,
+    ProfileId, RecentEntry, ResolvedSettings,
 };
 
 /// Locations of the files of one store.
@@ -223,6 +223,18 @@ pub enum StoreError {
     /// Unknown folder id.
     #[error("folder not found: {0}")]
     FolderNotFound(FolderId),
+    /// Unknown credential (profile) id.
+    #[error("credential not found: {0}")]
+    ProfileNotFound(ProfileId),
+}
+
+/// How many folders and connections name one credential directly.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ProfileUsage {
+    /// Folders whose default credential it is.
+    pub folders: usize,
+    /// Connections assigned to it.
+    pub connections: usize,
 }
 
 /// A store file: its content type and the checks applied when it is read or written.
@@ -326,6 +338,27 @@ fn create_if_missing<T: Document>(path: &Path) -> Result<(), StoreError> {
     Ok(())
 }
 
+/// Removes the profile and every reference to it in one file.
+fn remove_profile(file: &mut ConnectionsFile, id: ProfileId) -> Result<(), StoreError> {
+    let pos = file
+        .profiles
+        .iter()
+        .position(|p| p.id == id)
+        .ok_or(StoreError::ProfileNotFound(id))?;
+    file.profiles.remove(pos);
+    for conn in file
+        .connections
+        .iter_mut()
+        .filter(|c| c.profile == Some(id))
+    {
+        conn.profile = None;
+    }
+    for folder in file.folders.iter_mut().filter(|f| f.profile == Some(id)) {
+        folder.profile = None;
+    }
+    Ok(())
+}
+
 /// Replaces the first item for which `same` holds, or appends `item`.
 fn put<T>(items: &mut Vec<T>, item: T, same: impl Fn(&T) -> bool) {
     match items.iter().position(same) {
@@ -393,6 +426,11 @@ impl Store {
     /// Opens the store for `/public` mode: writes become no-ops.
     pub fn open_read_only(paths: StorePaths) -> Result<Self, StoreError> {
         Self::load(paths, true)
+    }
+
+    /// Whether the store was opened for `/public` mode, where writes only change memory.
+    pub fn is_read_only(&self) -> bool {
+        self.read_only
     }
 
     /// Reads the three files. Missing files count as their defaults.
@@ -557,6 +595,34 @@ impl Store {
             put(&mut file.profiles, profile, |p| p.id == id);
             Ok(())
         })
+    }
+
+    /// Removes a profile (credential) and unassigns it from every connection and folder, in one
+    /// write. The keychain entry is not touched; the caller deletes the secret.
+    pub fn delete_profile(&mut self, id: ProfileId) -> Result<(), StoreError> {
+        self.mutate_connections(|file| remove_profile(file, id))
+    }
+
+    /// How many folders and connections name the profile directly.
+    pub fn profile_usage(&self, id: ProfileId) -> ProfileUsage {
+        ProfileUsage {
+            folders: self
+                .folders()
+                .iter()
+                .filter(|f| f.profile == Some(id))
+                .count(),
+            connections: self
+                .connections()
+                .iter()
+                .filter(|c| c.profile == Some(id))
+                .count(),
+        }
+    }
+
+    /// The credential a connection logs in with when it has no saved password of its own:
+    /// its own credential, else the nearest folder's default (see `model::login_profile`).
+    pub fn login_for(&self, conn: &Connection) -> Option<ProfileId> {
+        model::login_profile(conn, self.folders(), self.profiles())
     }
 
     /// Replaces the application settings.
@@ -1008,6 +1074,142 @@ mod tests {
         assert_eq!(
             defaults.ssh_port,
             ResolvedSettings::microsoft_rdp_direct().ssh_port
+        );
+    }
+}
+
+#[cfg(test)]
+mod profile_tests {
+    use std::fs;
+    use std::path::Path;
+
+    use uuid::Uuid;
+
+    use super::*;
+
+    fn paths_in(dir: &Path) -> StorePaths {
+        StorePaths::in_dir(&dir.join("store"))
+    }
+
+    fn profile(name: &str) -> Profile {
+        Profile {
+            id: Uuid::new_v4(),
+            name: name.to_owned(),
+            settings: ConnectionSettings::default(),
+            notes: String::new(),
+        }
+    }
+
+    fn folder(name: &str, parent: Option<FolderId>, profile: Option<ProfileId>) -> Folder {
+        Folder {
+            id: Uuid::new_v4(),
+            name: name.to_owned(),
+            parent,
+            settings: ConnectionSettings::default(),
+            profile,
+        }
+    }
+
+    #[test]
+    fn delete_profile_unassigns_everywhere_and_survives_reload() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = paths_in(dir.path());
+        let mut store = Store::open(paths.clone()).expect("open");
+        let doomed = profile("Doomed");
+        let kept = profile("Kept");
+        let f = folder("Servers", None, Some(doomed.id));
+        let mut c = Connection::new("alpha.example");
+        c.profile = Some(doomed.id);
+        c.folder = Some(f.id);
+        let mut other = Connection::new("beta.example");
+        other.profile = Some(kept.id);
+        store.upsert_profile(doomed.clone()).expect("p1");
+        store.upsert_profile(kept.clone()).expect("p2");
+        store.upsert_folder(f.clone()).expect("folder");
+        store.upsert_connection(c.clone()).expect("c");
+        store.upsert_connection(other.clone()).expect("c2");
+
+        store.delete_profile(doomed.id).expect("delete");
+        assert!(store.profiles().iter().all(|p| p.id != doomed.id));
+        assert_eq!(store.get(c.id).and_then(|c| c.profile), None);
+        assert_eq!(store.folder(f.id).and_then(|f| f.profile), None);
+        assert_eq!(store.get(other.id).and_then(|c| c.profile), Some(kept.id));
+        drop(store);
+
+        let again = Store::open(paths).expect("reopen");
+        assert!(again.profiles().iter().all(|p| p.id != doomed.id));
+        assert_eq!(again.get(c.id).and_then(|c| c.profile), None);
+        assert_eq!(again.folder(f.id).and_then(|f| f.profile), None);
+        assert_eq!(again.profiles().len(), 1);
+    }
+
+    #[test]
+    fn delete_profile_missing_is_not_found() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(paths_in(dir.path())).expect("open");
+        let missing = Uuid::from_u128(9);
+        assert!(matches!(
+            store.delete_profile(missing),
+            Err(StoreError::ProfileNotFound(id)) if id == missing
+        ));
+    }
+
+    #[test]
+    fn profile_usage_counts_direct_references() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(paths_in(dir.path())).expect("open");
+        let p = profile("Admins");
+        store.upsert_profile(p.clone()).expect("profile");
+        assert_eq!(store.profile_usage(p.id), ProfileUsage::default());
+        let f = folder("Servers", None, Some(p.id));
+        store.upsert_folder(f.clone()).expect("folder");
+        for host in ["a.example", "b.example"] {
+            let mut c = Connection::new(host);
+            c.profile = Some(p.id);
+            store.upsert_connection(c).expect("conn");
+        }
+        let usage = store.profile_usage(p.id);
+        assert_eq!(
+            usage,
+            ProfileUsage {
+                folders: 1,
+                connections: 2
+            }
+        );
+    }
+
+    #[test]
+    fn login_for_skips_dangling_ids_and_follows_folders() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = Store::open(paths_in(dir.path())).expect("open");
+        let p = profile("Team");
+        store.upsert_profile(p.clone()).expect("profile");
+        let f = folder("Servers", None, Some(p.id));
+        store.upsert_folder(f.clone()).expect("folder");
+        let mut c = Connection::new("gamma.example");
+        c.folder = Some(f.id);
+        c.profile = Some(Uuid::from_u128(77));
+        assert_eq!(store.login_for(&c), Some(p.id));
+        c.settings.username = Some("someone".to_owned());
+        assert_eq!(store.login_for(&c), None);
+    }
+
+    #[test]
+    fn connections_toml_without_notes_loads() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let paths = paths_in(dir.path());
+        fs::create_dir_all(&paths.dir).expect("dir");
+        fs::write(
+            &paths.connections,
+            "schema_version = 1\n\n[[profiles]]\nid = \"00000000-0000-0000-0000-000000000005\"\nname = \"Old\"\n\n[profiles.settings]\nusername = \"old-user\"\n",
+        )
+        .expect("write");
+        let store = Store::open(paths).expect("open old file");
+        assert_eq!(store.profiles().len(), 1);
+        assert_eq!(store.profiles()[0].notes, "");
+        assert_eq!(
+            store.profiles()[0].settings.username.as_deref(),
+            Some("old-user")
         );
     }
 }

@@ -1,0 +1,22 @@
+# Secret scan with gitleaks: commit hook, scripts/pre-release.sh and CI use this file.
+# Add an exception only for a checked false alarm, as narrow as possible, with the reason.
+
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Build output is not source"
+paths = ['''(?:^|/)target/''', '''(?:^|/)\.git/''']
+
+[[allowlists]]
+description = "Encrypted values of made-up test accounts in the mRemoteNG test files"
+targetRules = ["generic-api-key"]
+paths = ['''(?:^|/)crates/ferrolink-import/tests/fixtures/mremoteng/[a-z0-9_]+\.xml$''']
+
+[[allowlists]]
+description = "Plain text that looks like a key: names of .rdp fields and of a test variable"
+targetRules = ["generic-api-key"]
+condition = "AND"
+regexTarget = "line"
+regexes = ['''signature/signscope dropped''', '''EXPECT_BITS=128''']
+paths = ['''(?:^|/)docs/reviews/T-028\.md$''', '''(?:^|/)docs/handoff/T-035\.md$''']

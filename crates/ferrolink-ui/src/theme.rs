@@ -97,23 +97,23 @@ pub struct Metrics {
 pub const fn metrics(platform: Platform) -> Metrics {
     match platform {
         Platform::MacOs => Metrics {
-            body: 13.0,
-            heading: 14.0,
-            small: 11.0,
-            control_height: 24.0,
+            body: 15.0,
+            heading: 17.0,
+            small: 13.0,
+            control_height: 28.0,
             radius: 6,
             overlay_radius: 10,
             button_padding: egui::vec2(10.0, 4.0),
             item_spacing: egui::vec2(8.0, 8.0),
-            icon_width: 14.0,
+            icon_width: 16.0,
             button_min_width: 72.0,
             section_space: 12.0,
         },
         Platform::Windows => Metrics {
-            body: 14.0,
-            heading: 15.0,
-            small: 12.0,
-            control_height: 32.0,
+            body: 16.0,
+            heading: 18.0,
+            small: 13.0,
+            control_height: 34.0,
             radius: 4,
             overlay_radius: 8,
             button_padding: egui::vec2(12.0, 6.0),
@@ -123,10 +123,10 @@ pub const fn metrics(platform: Platform) -> Metrics {
             section_space: 16.0,
         },
         Platform::Linux => Metrics {
-            body: 14.0,
-            heading: 16.0,
-            small: 12.0,
-            control_height: 28.0,
+            body: 16.0,
+            heading: 18.0,
+            small: 13.0,
+            control_height: 32.0,
             radius: 6,
             overlay_radius: 8,
             button_padding: egui::vec2(10.0, 5.0),
@@ -582,15 +582,15 @@ mod tests {
         let [mac, win, linux] = Platform::ALL.map(metrics);
         assert_eq!(
             (mac.body, mac.control_height, mac.radius, mac.overlay_radius),
-            (13.0, 24.0, 6, 10)
+            (15.0, 28.0, 6, 10)
         );
         assert_eq!(
             (win.body, win.control_height, win.radius, win.overlay_radius),
-            (14.0, 32.0, 4, 8)
+            (16.0, 34.0, 4, 8)
         );
         assert_eq!(
             (linux.body, linux.control_height, linux.radius),
-            (14.0, 28.0, 6)
+            (16.0, 32.0, 6)
         );
         for m in [mac, win, linux] {
             assert!(m.small >= 11.0);

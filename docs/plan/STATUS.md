@@ -49,7 +49,7 @@ Status values: todo · in-progress · review · changes · merged · blocked
 | S6 | Spike: Kerberos, KDC proxy, RD Gateway | V0 | spike (Sonnet) | T-033 | todo | | |
 | S7 | Spike: tabs and keyboard grab | V0 | spike (Sonnet) | T-033 | todo | | |
 | V-010 | Store: folders, tags, bulk, v2 | V1 | Haiku | C-1 | built, not accepted by hand | | milestone 1 without bulk edit; schema stays 1; tests in crates/ferrolink-core/tests/store_folders.rs |
-| V-011 | Credential profile chain | V1 | Haiku | C-1 | todo | | |
+| V-011 | Credential profile chain | V1 | Haiku | C-1 | built, not accepted by hand | | with the credentials window and the Sign-in choice; docs/design/credentials.md |
 | V-012 | Encrypted vault | V1 | spike (Sonnet) | C-1 | todo | | |
 | V-013 | Import mRemoteNG | V1 | spike (Sonnet) | C-1 | built, not accepted by hand | | a real mRemoteNG export is not tested; files from 2.7 to 2.9 are tested only with our own files |
 | V-014 | Import RDCMan + .rdp batch | V1 | Haiku | C-1 | built, not accepted by hand | | a real .rdg file is not tested |

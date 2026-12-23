@@ -105,7 +105,7 @@ Not tested automatically, so these checks are the only proof:
 | F1 | With the mouse, click a folder name, then click it again. Point at the count at the right of the folder. | The folder opens and closes. The tooltip says **N connections** (or **1 connection**). | |
 | F2 | With the keyboard only, press **Tab** from the first row until the focus passes the first screen of rows. Press **Enter** and **Space** on a folder row. | The focus is always visible. The list scrolls with the focus. Enter and Space open and close the folder. | |
 | F3 | Choose **New Folder…** on the **All connections** line. Enter the name `Customers`, choose **Save**. Right-click `Customers`, choose **New Folder…**, enter `Web`, **Save**. Enter `a/b` as a name. | `Customers` is at the top level, `Web` inside it. For `a/b` the message **the folder name must not contain '/'** appears and the form stays open. | |
-| F4 | Right-click a folder, choose **New Connection Here…**. | The form opens with the folder already chosen in **Folder**. | |
+| F4 | Right-click a folder, choose **Add New Connection…**. Also press the **+** button on the folder line. | The form opens with the folder already chosen in **Folder**. | |
 | F5 | Right-click a connection, **More**, **Move to Folder…**. Choose `Customers/Web`, choose **Move**. Repeat with **Cancel**. | The connection moves and the folder opens to show it. **Cancel** changes nothing. The dialog text reads **Choose the folder of “name”.** | |
 | F6 | Right-click an empty folder, choose **Delete Folder**. Then choose **Undo** in the message. | The folder is deleted at once, with the message **Deleted folder** and the name. **Undo** brings it back. | |
 | F7 | Right-click a folder with two connections and one sub-folder, choose **Delete Folder…**. Read the question. Choose **Keep contents**. Then **Undo**. Repeat and choose **Cancel**, then press **Esc**. | The question says **It contains 2 connections and 1 folder.** (the numbers match). **Keep contents** moves the items one level up. **Undo** restores all. **Cancel** and **Esc** change nothing. | |
@@ -138,12 +138,38 @@ test passwords.
 | I11 | Open the import wizard on Windows and on macOS. Use **Choose file…** and check the file dialog shows the file type filter for the source. | The file dialog opens on both systems and the filter lists `.xml`, `.rdg` or `.rdp` files. | |
 | I12 | Start an import with passwords while a previous password save is still running (only if you can make it slow). Look at **Import…**. | **Import…** is greyed out, with the tooltip **The passwords of the last import are still being saved.** | |
 
+### Credentials
+
+Use test accounts and test passwords only.
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| C1 | Open **Credentials…** (macOS: FerroLink menu; Windows: bottom bar). Choose **New Credential…**, enter name, `CORP\alice`, a test password and two lines of notes, **Save**. | The list shows the name, `CORP\alice`, the first note line and **Not used**. | |
+| C2 | Edit it: change only the notes. Edit again: type a new password. | The notes change. A connection that uses it signs in with the new password. The old password is never shown. | |
+| C3 | Add a second credential with the same name in other letters. Leave the password of a new one empty. | **A credential with this name exists already.** and **Enter the password.** | |
+| C4 | Set **Default credential** on a folder. Connect to a connection in a sub-folder with **Sign-in** on **Inherit**. | No password prompt; the folder's user is used. The form reads **Inherit (name from folder …)**. | |
+| C5 | On one connection in that folder choose a second credential, on another **Own login** with its own password. | Each signs in with its own choice. The others still use the folder's. | |
+| C6 | On a connection with a saved own password, choose **Inherit**. | The form says the saved password is removed when you save. After **Save** the folder credential is used. **Cancel** changes nothing. | |
+| C7 | Delete a credential that is used. | The question names the number of folders and connections. **Cancel** is the default. After **Delete** they inherit, and the password store entry is gone. | |
+| C8 | Choose **Save & Connect** right after typing a new own password. | The session signs in with the new password. | |
+
+### Text size, tree and favorites
+
+| ID | Step | Expected | Result |
+|---|---|---|---|
+| G1 | Open the launcher, every dialog and the session action panel. | Text is larger than in 0.5.x. Nothing is cut off or overlaps, also at the smallest window size. | |
+| G2 | Open and close folders with the arrow and with the name. | A tree with arrows, folder and computer icons and guide lines; the whole row is highlighted under the pointer. | |
+| G3 | Press **+** on a folder line. | The connection form opens with that folder chosen; the folder does not open or close. | |
+| G4 | Remove every star, then add one. | **Favorites** disappears completely and comes back. | |
+| G5 | With a folder credential: change the password on the server, connect, sign in with the new password. Choose **Update credential**. | The bar names the credential and its use. The next connections using it sign in without a prompt. With **Save for this connection only**, only this one changes. | |
+| G6 | Run `./test-run.sh`. | The newest test build starts with its own settings; new log lines appear until **Ctrl+C**. | |
+
 ### Windows and macOS
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| W1 | Run F1 to F15 and I1 to I12 on Windows. Note any difference from macOS. | Same results. Note the differences. | |
-| M1 | Run F1 to F15 and I1 to I12 on macOS. Use **Cmd** where the text says **Ctrl**. | Same results. Note the differences. | |
+| W1 | Run C1 to C8, F1 to F15 and I1 to I12 on Windows. Note any difference from macOS. | Same results. Note the differences. | |
+| M1 | Run C1 to C8, F1 to F15 and I1 to I12 on macOS. Use **Cmd** where the text says **Ctrl**. | Same results. Note the differences. | |
 
 ### After the check
 

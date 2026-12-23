@@ -9,7 +9,7 @@ window that needs a bottom bar (session window status, v1 tabs).
 
 1. **One slim flat row, 28 points high.** Panel fill is the window's panel colour, no border box,
    margins left 10, right 8, top 2, bottom 2.
-2. **Smaller than the rest of the window.** Body and button text 12 pt, button height 24,
+2. **Smaller than the rest of the window.** Body and button text in the small size (13 pt), button height 4 pt below the control height,
    button padding 7 x 2.
 3. **Information on the left, actions on the right.** Lay out the right side first with a
    right-to-left layout, then let the information take the room that is left.

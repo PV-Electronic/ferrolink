@@ -75,6 +75,7 @@ fn contracts_compile() {
         id: profile_id,
         name: "Admins".into(),
         settings: settings(),
+        notes: String::new(),
     };
     let folder = Folder {
         id: folder_id,

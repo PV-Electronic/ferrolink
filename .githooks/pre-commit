@@ -1,7 +1,16 @@
 #!/bin/sh
 # Adds 1 to the build number on every commit and stages the files it changes.
 # Turn on once per clone: git config core.hooksPath .githooks
-# Skip for one commit: FERROLINK_NO_BUMP=1 git commit ...
+# Skip the build number for one commit: FERROLINK_NO_BUMP=1 git commit ...
+# Before that it looks for secrets in the staged changes (gitleaks, settings in .gitleaks.toml).
+if command -v gitleaks >/dev/null 2>&1; then
+  if ! gitleaks git . --pre-commit --staged --redact --no-banner --log-level error -v; then
+    echo "commit stopped: the staged changes look like they hold a secret (see above)" >&2
+    exit 1
+  fi
+else
+  echo "gitleaks is not installed: the staged changes were not checked for secrets" >&2
+fi
 [ -n "$FERROLINK_NO_BUMP" ] && exit 0
 python3 scripts/bump-build.py >/dev/null || exit 1
 git add BUILD Cargo.toml Cargo.lock packaging/macos/Info.plist

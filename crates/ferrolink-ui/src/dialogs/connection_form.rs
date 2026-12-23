@@ -17,12 +17,20 @@ use ferrolink_core::model::{
 };
 use ferrolink_core::store::Store;
 
+use super::sign_in::{
+    credential_name, inherit_label, Choice, OwnSecret, SavedPasswordCheck, SecretPlan, SignIn,
+    OWN_LOGIN, REMOVED_NOTE,
+};
 use crate::resolve::HostCheck;
 use crate::session::keymap::{layout_name, LAYOUTS};
 use crate::theme::{metrics, Platform};
 use crate::widgets::{
-    dialog, dialog_title, inline_bar, muted_label, primary_button, star_toggle, BarKind,
+    clear_undo_history, dialog, dialog_title, forget_field, inline_bar, muted_label,
+    primary_button, star_toggle, BarKind,
 };
+
+/// The password field of the Own login row.
+const PASSWORD_FIELD: &str = "connection-password";
 
 /// Shows the 16-bit colour option. Off until the Windows lab checks of spike S1 pass.
 pub const SHOW_16BIT: bool = false;
@@ -331,13 +339,13 @@ fn keep_edits(
 }
 
 /// Where the note under an inherited field names its layers: "Default" for a connection with
-/// neither a folder nor a profile, else the layers that can apply, e.g. "folder or Default".
+/// neither a folder nor a credential, else the layers that can apply, e.g. "folder or Default".
 pub(crate) fn inherit_source(folder: bool, profile: bool) -> &'static str {
     match (folder, profile) {
         (false, false) => "Default",
         (true, false) => "folder or Default",
-        (false, true) => "profile or Default",
-        (true, true) => "folder, profile or Default",
+        (false, true) => "credential or Default",
+        (true, true) => "folder, credential or Default",
     }
 }
 
@@ -568,6 +576,12 @@ pub(crate) struct Inherit<'a> {
 
 /// The rows of the main part of the form: user, domain, admin session, display, colour, scale.
 pub(crate) fn main_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
+    account_rows(ui, eff, inherit);
+    display_rows(ui, eff, inherit);
+}
+
+/// The user name and domain rows (the own login of a connection, or of the defaults page).
+pub(crate) fn account_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
     text_row(
         ui,
         eff,
@@ -586,6 +600,10 @@ pub(crate) fn main_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inheri
         DOMAIN_FIELD,
         |eff| &mut eff.domain,
     );
+}
+
+/// The rows of the display, colour, scale and other settings below the account rows.
+fn display_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
     grid_row(ui, eff, inherit, Field::AdminSession, "", |ui, eff| {
         ui.checkbox(&mut eff.admin_session, "Admin session (/admin)")
             .on_hover_text("Bypasses RDS licensing and session broker redirection");
@@ -1009,6 +1027,14 @@ pub struct ConnectionForm {
     tags_text: String,
     /// The widget that the scroll area last followed, so that focus moves scroll once.
     followed_focus: Option<Id>,
+    /// The Sign-in choice, the typed own password and the saved state of the own password.
+    sign_in: SignIn,
+    /// Whether the Sign-in drop-down and its rows are shown (a store is open, not a .rdp file).
+    sign_in_active: bool,
+    /// Whether saving may change the keychain (false in public mode).
+    keychain: bool,
+    /// The keychain work of the last save, taken by the launcher.
+    secret_plan: Option<SecretPlan>,
 }
 
 /// The values of the fields for one frame.
@@ -1024,7 +1050,7 @@ struct FieldValues {
 }
 
 /// Where the inherited values come from: the defaults alone (the .rdp editor), or the store's
-/// profile, folders and defaults.
+/// credential, folders and defaults.
 #[derive(Clone, Copy)]
 enum Source<'a> {
     /// Only these defaults.
@@ -1059,6 +1085,10 @@ impl ConnectionForm {
             rdp_file: false,
             tags_text: String::new(),
             followed_focus: None,
+            sign_in: SignIn::new(&ConnectionSettings::default(), None),
+            sign_in_active: false,
+            keychain: false,
+            secret_plan: None,
         }
     }
 
@@ -1092,7 +1122,22 @@ impl ConnectionForm {
             rdp_file: false,
             tags_text: String::new(),
             followed_focus: None,
+            sign_in: SignIn::new(&conn.settings, conn.profile),
+            sign_in_active: false,
+            keychain: false,
+            secret_plan: None,
         }
+    }
+
+    /// Hands the form the check of the connection's saved password (see `SavedPasswordCheck`).
+    pub fn set_saved_check(&mut self, check: Option<SavedPasswordCheck>) {
+        self.sign_in.set_check(check);
+    }
+
+    /// The keychain work of the last save, once: the launcher starts it after the connection
+    /// is written.
+    pub fn take_secret_plan(&mut self) -> Option<SecretPlan> {
+        self.secret_plan.take()
     }
 
     /// A form that edits the connection read from a .rdp file. The keyboard layout row is
@@ -1120,6 +1165,7 @@ impl ConnectionForm {
         if !self.open {
             return None;
         }
+        self.keychain = matches!(source, Source::Store(store) if !store.is_read_only());
         let modal =
             dialog(ctx, Id::unique("connection-form")).show(ctx, |ui| self.body(ui, source));
         // A drop-down open at the start of the frame takes Esc and the outside click: they close
@@ -1129,6 +1175,8 @@ impl ConnectionForm {
             .inner
             .or_else(|| self.close_request(requested, source));
         if outcome.is_some() {
+            // The typed password leaves no text in the field's state when the form closes.
+            forget_field(ctx, Id::unique(PASSWORD_FIELD));
             self.open = false;
         }
         outcome
@@ -1160,6 +1208,9 @@ impl ConnectionForm {
         let Some(snapshot) = self.snapshot.as_ref() else {
             return false;
         };
+        if self.sign_in.changed() {
+            return true;
+        }
         let inherited = self.inherited(source);
         let mut now = self.draft.clone();
         now.settings = saved_settings(&now.settings, &inherited);
@@ -1217,6 +1268,8 @@ impl ConnectionForm {
             Source::Store(store) => {
                 let mut bare = self.draft.clone();
                 bare.settings = ConnectionSettings::default();
+                // The values of the credential that the choice gives, not of the saved one.
+                bare.profile = self.sign_in.profile();
                 store.resolve(&bare)
             }
         }
@@ -1246,6 +1299,7 @@ impl ConnectionForm {
             {
                 self.draft.folder = None;
             }
+            self.sign_in.drop_missing(store.profiles());
         }
     }
 
@@ -1280,6 +1334,7 @@ impl ConnectionForm {
             store_form(&eff, &inherited, &mut self.draft.settings);
         }
         self.snapshot.get_or_insert_with(|| self.draft.clone());
+        clear_undo_history(ui.ctx(), Id::unique(PASSWORD_FIELD));
         if let Some(outcome) = self.discard_question(ui) {
             return Some(outcome);
         }
@@ -1303,6 +1358,8 @@ impl ConnectionForm {
     fn fields(&mut self, ui: &mut Ui, source: Source<'_>, store: Option<&Store>) -> FieldValues {
         ui.ctx()
             .data_mut(|d| d.remove_temp::<Option<Field>>(reset_key()).flatten());
+        self.sign_in.poll();
+        self.sign_in_active = store.is_some();
         self.identity(ui, store);
         // A new folder changes the inherited values: the rows below read them from it.
         let inherited = self.inherited(source);
@@ -1318,7 +1375,10 @@ impl ConnectionForm {
         }
         let (folder, profile) = match source {
             Source::Defaults(_) => (false, false),
-            Source::Store(_) => (self.draft.folder.is_some(), self.draft.profile.is_some()),
+            Source::Store(_) => (
+                self.draft.folder.is_some(),
+                self.sign_in.profile().is_some(),
+            ),
         };
         let inherit = Inherit {
             source: Some(inherit_source(folder, profile)),
@@ -1329,14 +1389,8 @@ impl ConnectionForm {
             source: None,
             from: &inherited,
         };
+        self.main_grid(ui, &mut eff, inherit, legacy_inherit);
         let spacing = metrics(Platform::current()).item_spacing;
-        Grid::new("connection-fields")
-            .num_columns(3)
-            .spacing(spacing)
-            .show(ui, |ui| {
-                main_rows(ui, &mut eff, inherit);
-                legacy_row(ui, &mut eff, legacy_inherit);
-            });
         let show_layout = !self.rdp_file;
         let advanced = CollapsingHeader::new("Advanced").show(ui, |ui| {
             Grid::new("connection-advanced")
@@ -1355,6 +1409,29 @@ impl ConnectionForm {
             eff,
             reset,
         }
+    }
+
+    /// The main grid: the own login or the account rows, the display rows and the legacy switch.
+    fn main_grid(
+        &mut self,
+        ui: &mut Ui,
+        eff: &mut ResolvedSettings,
+        inherit: Inherit<'_>,
+        legacy_inherit: Inherit<'_>,
+    ) {
+        let spacing = metrics(Platform::current()).item_spacing;
+        Grid::new("connection-fields")
+            .num_columns(3)
+            .spacing(spacing)
+            .show(ui, |ui| {
+                if self.sign_in_active {
+                    self.own_login_rows(ui, eff, inherit);
+                } else {
+                    account_rows(ui, eff, inherit);
+                }
+                display_rows(ui, eff, inherit);
+                legacy_row(ui, eff, legacy_inherit);
+            });
     }
 
     /// Scrolls the field that just got the focus (Tab) into view. Buttons outside the fields do
@@ -1423,6 +1500,7 @@ impl ConnectionForm {
                 ui.end_row();
                 if let Some(store) = store {
                     self.folder_row(ui, store);
+                    self.sign_in_row(ui, store);
                     self.tags_row(ui, store);
                 }
             });
@@ -1443,6 +1521,69 @@ impl ConnectionForm {
             .response
             .labelled_by(label);
         record(ui, "Folder", response.id);
+        ui.end_row();
+    }
+
+    /// The Sign-in drop-down: Inherit (naming what it gives), one entry per credential, and Own
+    /// login. A note says when a save removes the own saved password.
+    fn sign_in_row(&mut self, ui: &mut Ui, store: &Store) {
+        let label = label_cell(ui, "Sign-in");
+        let inherit = inherit_label(store, self.draft.folder);
+        let mut choice = self.sign_in.choice();
+        let selected = match choice {
+            Choice::Inherit => inherit.clone(),
+            Choice::Credential(id) => credential_name(store, id),
+            Choice::Own => OWN_LOGIN.to_owned(),
+        };
+        let response = ComboBox::from_id_salt("connection-sign-in")
+            .selected_text(selected)
+            .width(FIELD_WIDTH)
+            .show_ui(ui, |ui| {
+                ui.selectable_value(&mut choice, Choice::Inherit, inherit.as_str());
+                for profile in store.profiles() {
+                    let text = profile.name.as_str();
+                    ui.selectable_value(&mut choice, Choice::Credential(profile.id), text);
+                }
+                ui.selectable_value(&mut choice, Choice::Own, OWN_LOGIN);
+            })
+            .response
+            .labelled_by(label);
+        record(ui, "Sign-in", response.id);
+        self.sign_in.pick(choice);
+        ui.end_row();
+        if self.sign_in.removal_note() {
+            label_cell(ui, "");
+            muted_label(ui, REMOVED_NOTE);
+            ui.end_row();
+        }
+    }
+
+    /// The rows of an own login: user name and domain, and the password when the keychain may
+    /// change. Nothing is drawn for a connection that uses a credential or the folders.
+    fn own_login_rows(&mut self, ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
+        if !self.sign_in.is_own() {
+            return;
+        }
+        account_rows(ui, eff, inherit);
+        if self.keychain {
+            self.password_row(ui);
+        }
+    }
+
+    /// The password field: never shows a saved password; "Unchanged" stands for it.
+    fn password_row(&mut self, ui: &mut Ui) {
+        let label = label_cell(ui, "Password");
+        let hint = self.sign_in.password_hint();
+        let response = ui
+            .add(
+                TextEdit::singleline(self.sign_in.password_mut())
+                    .id(Id::unique(PASSWORD_FIELD))
+                    .password(true)
+                    .hint_text(hint)
+                    .desired_width(FIELD_WIDTH),
+            )
+            .labelled_by(label);
+        record(ui, "Password", response.id);
         ui.end_row();
     }
 
@@ -1508,6 +1649,7 @@ impl ConnectionForm {
         eff: &mut ResolvedSettings,
         inherited: &ResolvedSettings,
     ) -> Result<Connection, Vec<String>> {
+        self.secret_plan = None;
         let text = self.draft.host.clone();
         take_host(&mut self.draft, &mut eff.port, &text).map_err(|e| vec![e])?;
         let name = self.draft.name.trim().to_owned();
@@ -1517,8 +1659,30 @@ impl ConnectionForm {
             name
         };
         store_form(eff, inherited, &mut self.draft.settings);
+        if self.sign_in_active {
+            self.apply_sign_in(eff).map_err(|e| vec![e])?;
+        }
         self.errors.clear();
         Ok(self.draft.clone())
+    }
+
+    /// Writes the Sign-in choice into the draft (the credential, and no own user unless Own
+    /// login) and plans the keychain work of the own password.
+    fn apply_sign_in(&mut self, eff: &ResolvedSettings) -> Result<(), String> {
+        let user = eff.username.as_deref().unwrap_or("");
+        let own = self
+            .sign_in
+            .own_secret(user, eff.domain.as_deref(), self.keychain)?;
+        self.sign_in.clear_login(&mut self.draft.settings);
+        self.draft.profile = self.sign_in.profile();
+        self.secret_plan = match own {
+            OwnSecret::Keep => None,
+            own => Some(SecretPlan {
+                id: self.draft.id,
+                own,
+            }),
+        };
+        Ok(())
     }
 }
 
@@ -2714,8 +2878,8 @@ mod tests {
     fn inherit_source_names_the_layers_that_apply() {
         assert_eq!(inherit_source(false, false), "Default");
         assert_eq!(inherit_source(true, false), "folder or Default");
-        assert_eq!(inherit_source(false, true), "profile or Default");
-        assert_eq!(inherit_source(true, true), "folder, profile or Default");
+        assert_eq!(inherit_source(false, true), "credential or Default");
+        assert_eq!(inherit_source(true, true), "folder, credential or Default");
     }
 
     #[test]
@@ -3080,5 +3244,253 @@ mod tests {
             Some(true),
             "switched on is stored as true"
         );
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // Sign-in: the selector, the own login and its password (1.0 credentials).
+    // -----------------------------------------------------------------------------------------
+
+    /// A store with the credential "Admins" (id 40).
+    fn store_with_credential(dir: &tempfile::TempDir) -> Store {
+        let mut store = store_in(dir);
+        let admins = ferrolink_core::model::Profile {
+            id: uuid::Uuid::from_u128(40),
+            name: "Admins".to_owned(),
+            settings: ConnectionSettings::default(),
+            notes: String::new(),
+        };
+        store.upsert_profile(admins).expect("save credential");
+        store
+    }
+
+    /// The id of the test credential "Admins".
+    fn admins() -> uuid::Uuid {
+        uuid::Uuid::from_u128(40)
+    }
+
+    /// Frames of `form` until its saved-password check answered, or until the frames run out.
+    fn settle_check(ctx: &egui::Context, form: &mut ConnectionForm, store: &Store) {
+        for _ in 0..200 {
+            press(ctx, None, &[], |c| form.show_in_store(c, store));
+            if form.sign_in.saved().is_some() {
+                return;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+    }
+
+    /// A check of `conn`'s saved password, answered by a store that holds it (`saved`) or not.
+    fn check_for(
+        ctx: &egui::Context,
+        conn: &Connection,
+        saved: bool,
+    ) -> crate::dialogs::sign_in::SavedPasswordCheck {
+        let memory = std::sync::Arc::new(ferrolink_secrets::MemoryStore::default());
+        if saved {
+            let key = ferrolink_secrets::SecretKey::Connection(conn.id);
+            let creds = ferrolink_secrets::Credentials::from_input(
+                "bob",
+                None,
+                secrecy::SecretString::from("kept"),
+            );
+            ferrolink_secrets::SecretStore::set(memory.as_ref(), &key, &creds)
+                .expect("store test secret");
+        }
+        let secrets: std::sync::Arc<dyn ferrolink_secrets::SecretStore> = memory;
+        crate::dialogs::sign_in::SavedPasswordCheck::start(secrets, ctx.clone(), conn.id)
+            .expect("start the check")
+    }
+
+    #[test]
+    fn sign_in_credential_is_saved_without_own_user() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_with_credential(&dir);
+        let ctx = new_ctx();
+        let mut conn = connection_in(1, None);
+        conn.settings.username = Some("bob".to_owned());
+        let mut form = ConnectionForm::edit(&conn);
+        form.sign_in.pick(Choice::Credential(admins()));
+        let saved = save_in(&ctx, &mut form, &store);
+        assert_eq!(saved.profile, Some(admins()));
+        assert_eq!(saved.settings.username, None);
+        assert!(
+            form.take_secret_plan().is_none(),
+            "no keychain work for a credential"
+        );
+    }
+
+    #[test]
+    fn sign_in_own_login_saves_user_and_no_credential() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_with_credential(&dir);
+        let ctx = new_ctx();
+        let mut conn = connection_in(2, None);
+        conn.profile = Some(admins());
+        let mut form = ConnectionForm::edit(&conn);
+        assert_eq!(form.sign_in.choice(), Choice::Credential(admins()));
+        form.sign_in.pick(Choice::Own);
+        form.draft.settings.username = Some("alice".to_owned());
+        let saved = save_in(&ctx, &mut form, &store);
+        assert_eq!(saved.profile, None);
+        assert_eq!(saved.settings.username.as_deref(), Some("alice"));
+    }
+
+    #[test]
+    fn sign_in_initial_choice_for_the_four_cases() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_with_credential(&dir);
+        let ctx = new_ctx();
+        let mut with_credential = connection_in(3, None);
+        with_credential.profile = Some(admins());
+        let form = ConnectionForm::edit(&with_credential);
+        assert_eq!(form.sign_in.choice(), Choice::Credential(admins()));
+        let mut own = connection_in(4, None);
+        own.settings.username = Some("bob".to_owned());
+        assert_eq!(ConnectionForm::edit(&own).sign_in.choice(), Choice::Own);
+        let plain = connection_in(5, None);
+        assert_eq!(
+            ConnectionForm::edit(&plain).sign_in.choice(),
+            Choice::Inherit
+        );
+        let mut saved = ConnectionForm::edit(&plain);
+        saved.set_saved_check(Some(check_for(&ctx, &plain, true)));
+        settle_check(&ctx, &mut saved, &store);
+        assert_eq!(saved.sign_in.choice(), Choice::Own);
+        assert_eq!(saved.sign_in.saved(), Some(true));
+    }
+
+    #[test]
+    fn own_saved_password_is_removed_only_when_found_and_not_own() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_with_credential(&dir);
+        let ctx = new_ctx();
+        let conn = connection_in(6, None);
+        let mut found = ConnectionForm::edit(&conn);
+        found.set_saved_check(Some(check_for(&ctx, &conn, true)));
+        settle_check(&ctx, &mut found, &store);
+        found.sign_in.pick(Choice::Inherit);
+        save_in(&ctx, &mut found, &store);
+        let plan = found
+            .take_secret_plan()
+            .expect("the saved password is removed");
+        assert_eq!(plan.id, conn.id);
+        assert!(matches!(plan.own, OwnSecret::Remove));
+        let mut unknown = ConnectionForm::edit(&conn);
+        unknown.sign_in.pick(Choice::Inherit);
+        save_in(&ctx, &mut unknown, &store);
+        assert!(
+            unknown.take_secret_plan().is_none(),
+            "an unknown state removed a password"
+        );
+    }
+
+    #[test]
+    fn cancel_after_a_sign_in_change_changes_nothing() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_with_credential(&dir);
+        let ctx = new_ctx();
+        let conn = connection_in(7, None);
+        let mut form = ConnectionForm::edit(&conn);
+        form.sign_in.pick(Choice::Own);
+        form.sign_in.password_mut().push_str("typed");
+        for _ in 0..3 {
+            press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        }
+        let outcome = press(&ctx, Some("Cancel"), &[Key::Enter], |c| {
+            form.show_in_store(c, &store)
+        });
+        assert_eq!(outcome, Some(FormOutcome::Cancel));
+        assert!(
+            form.take_secret_plan().is_none(),
+            "Cancel planned a keychain change"
+        );
+    }
+
+    #[test]
+    fn typed_own_password_is_planned_and_leaves_no_undo_history() {
+        const SECRET: &str = "typed-own-password";
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_with_credential(&dir);
+        let ctx = new_ctx();
+        let mut conn = connection_in(8, None);
+        conn.settings.username = Some("CORP\\bob".to_owned());
+        let mut form = ConnectionForm::edit(&conn);
+        for _ in 0..2 {
+            press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        }
+        ctx.memory_mut(|m| m.request_focus(Id::unique(PASSWORD_FIELD)));
+        let typed = vec![egui::Event::Text(SECRET.to_owned())];
+        draw(&ctx, typed, |c| {
+            form.show_in_store(c, &store);
+        });
+        for _ in 0..4 {
+            press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        }
+        assert_eq!(
+            form.sign_in.password_mut().as_str(),
+            SECRET,
+            "the text did not reach the field"
+        );
+        assert!(
+            undo_texts(&ctx).iter().all(|text| !text.contains(SECRET)),
+            "the undo history holds the password"
+        );
+        save_in(&ctx, &mut form, &store);
+        let plan = form
+            .take_secret_plan()
+            .expect("the typed password is written");
+        let OwnSecret::Write(creds) = plan.own else {
+            panic!("the typed password is not written");
+        };
+        assert_eq!(creds.username, "bob");
+        assert_eq!(creds.domain.as_deref(), Some("CORP"));
+        assert_eq!(
+            secrecy::ExposeSecret::expose_secret(&creds.password),
+            SECRET
+        );
+        assert!(
+            form.sign_in.password_mut().is_empty(),
+            "the field was not wiped"
+        );
+    }
+
+    #[test]
+    fn typed_own_password_without_user_name_is_refused() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = store_with_credential(&dir);
+        let ctx = new_ctx();
+        let mut form = ConnectionForm::edit(&connection_in(9, None));
+        form.sign_in.pick(Choice::Own);
+        form.sign_in.password_mut().push_str("no-user");
+        for _ in 0..3 {
+            press(&ctx, None, &[], |c| form.show_in_store(c, &store));
+        }
+        let outcome = press(&ctx, Some("Save"), &[Key::Enter], |c| {
+            form.show_in_store(c, &store)
+        });
+        assert_eq!(outcome, None, "the form saved without a user name");
+        assert_eq!(
+            form.errors,
+            [crate::dialogs::sign_in::NEEDS_USER.to_owned()]
+        );
+        assert!(store.connections().is_empty(), "a connection was saved");
+    }
+
+    /// The texts egui's undo history of the own password field still holds.
+    fn undo_texts(ctx: &egui::Context) -> Vec<String> {
+        let Some(state) = egui::text_edit::TextEditState::load(ctx, Id::unique(PASSWORD_FIELD))
+        else {
+            return Vec::new();
+        };
+        let mut undoer = state.undoer();
+        let current = (
+            egui::text::CCursorRange::one(egui::text::CCursor::new(0)),
+            String::new(),
+        );
+        let mut texts = Vec::new();
+        while let Some((_, text)) = undoer.undo(&current) {
+            texts.push(text.clone());
+        }
+        texts
     }
 }

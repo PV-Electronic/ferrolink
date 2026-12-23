@@ -18,6 +18,12 @@ if ! grep -q "^## $version " docs/RELEASE-NOTES.md; then
   exit 1
 fi
 
+if command -v gitleaks >/dev/null 2>&1; then
+  gitleaks git . --redact --no-banner -v
+else
+  echo "gitleaks is not installed: install it, CI runs the same secret scan" >&2
+  exit 1
+fi
 cargo fmt --all --check
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo test --locked --workspace
