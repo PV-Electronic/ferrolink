@@ -144,7 +144,7 @@ Use test accounts and test passwords only.
 
 | ID | Step | Expected | Result |
 |---|---|---|---|
-| C1 | Open **Credentials…** (macOS: FerroLink menu; Windows: bottom bar). Choose **New Credential…**, enter name, `CORP\alice`, a test password and two lines of notes, **Save**. | The list shows the name, `CORP\alice`, the first note line and **Not used**. | |
+| C1 | Open **Credentials…** (top bar). Choose **New Credential…**, enter name, `CORP\alice`, a test password and two lines of notes, **Save**. | The list shows the name, `CORP\alice`, the first note line and **Not used**. | |
 | C2 | Edit it: change only the notes. Edit again: type a new password. | The notes change. A connection that uses it signs in with the new password. The old password is never shown. | |
 | C3 | Add a second credential with the same name in other letters. Leave the password of a new one empty. | **A credential with this name exists already.** and **Enter the password.** | |
 | C4 | Set **Default credential** on a folder. Connect to a connection in a sub-folder with **Sign-in** on **Inherit**. | No password prompt; the folder's user is used. The form reads **Inherit (name from folder …)**. | |

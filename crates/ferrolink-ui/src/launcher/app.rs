@@ -9,6 +9,7 @@ use egui::{CentralPanel, Context, ScrollArea, Ui};
 use ferrolink_core::model::{ConnectionId, FolderId};
 use ferrolink_core::store::{Store, StorePaths, Theme};
 
+use super::action_bar;
 use super::actions::{Action, Removed};
 use super::credential_jobs::CredentialJobs;
 use super::folder_question::{FolderQuestion, QuestionChoice};
@@ -146,6 +147,14 @@ impl Launcher {
             theme::apply(ctx, theme);
             self.applied_theme = theme;
         }
+    }
+
+    /// The top action bar, the bottom status bar and the content between them.
+    pub(super) fn panels(&mut self, ui: &mut Ui, actions: &mut Vec<Action>) {
+        let credentials = credentials_available(&self.store);
+        action_bar::show(ui, credentials, actions);
+        status_bar::show(ui, StatusInfo::from_store(&self.store), actions);
+        CentralPanel::default().show(ui, |ui| self.body(ui, actions));
     }
 
     /// The quick connect field, the favorites and the recent connections.
@@ -381,14 +390,7 @@ impl eframe::App for Launcher {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         let mut actions = Vec::new();
-        let credentials = credentials_available(&self.store);
-        status_bar::show(
-            ui,
-            StatusInfo::from_store(&self.store),
-            credentials,
-            &mut actions,
-        );
-        CentralPanel::default().show(ui, |ui| self.body(ui, &mut actions));
+        self.panels(ui, &mut actions);
         self.dialogs(&ctx, &mut actions);
         if let Some(ToastAction::Undo(toast)) = self.toasts.show(&ctx) {
             self.undo_delete(toast);

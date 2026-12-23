@@ -10,6 +10,10 @@ use crate::widgets::muted_label;
 
 /// Most saved connections listed under the field.
 pub const MAX_MATCHES: usize = 8;
+/// The label in front of the field. Screen readers read it as the name of the field.
+pub const LABEL: &str = "Quick connect:";
+/// The hint inside the empty field. It says what to type, so it does not repeat the label.
+const PLACEHOLDER: &str = "Server name or IP";
 
 /// One row under the quick connect field.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,18 +67,9 @@ pub fn rank_rows(query: &str, store: &Store) -> Vec<QuickRow> {
     rows
 }
 
-/// Draws the field and the match list, and reads the keys that act on it.
+/// Draws the label and the field on one line, then the match list under the field.
 pub fn show(ui: &mut Ui, state: &mut QuickState, store: &Store, actions: &mut Vec<Action>) {
-    let response = ui.add(
-        TextEdit::singleline(&mut state.text)
-            .hint_text("Server name or IP")
-            .desired_width(f32::INFINITY),
-    );
-    name(&response, "Server name or IP");
-    if state.focus {
-        response.request_focus();
-        state.focus = false;
-    }
+    let (response, indent) = field_row(ui, state);
     if response.changed() {
         state.highlight = 0;
         if state.text.trim().is_empty() {
@@ -83,6 +78,44 @@ pub fn show(ui: &mut Ui, state: &mut QuickState, store: &Store, actions: &mut Ve
     }
     let rows = rank_rows(&state.text, store);
     state.highlight = state.highlight.min(rows.len().saturating_sub(1));
+    // The list and the tick box start under the field, not under the label.
+    ui.horizontal(|ui| {
+        ui.add_space(indent);
+        ui.vertical(|ui| below_field(ui, state, store, &response, &rows, actions));
+    });
+}
+
+/// The label and the field on one line. The field takes the width that is left and is labelled
+/// by the label. Also returns the width the label takes with its gap, for the rows below.
+fn field_row(ui: &mut Ui, state: &mut QuickState) -> (Response, f32) {
+    ui.horizontal(|ui| {
+        let label = ui.label(LABEL);
+        let indent = label.rect.width() + ui.spacing().item_spacing.x;
+        let response = ui
+            .add(
+                TextEdit::singleline(&mut state.text)
+                    .hint_text(PLACEHOLDER)
+                    .desired_width(f32::INFINITY),
+            )
+            .labelled_by(label.id);
+        if state.focus {
+            response.request_focus();
+            state.focus = false;
+        }
+        (response, indent)
+    })
+    .inner
+}
+
+/// The tick box, the keys and the list of matches under the field.
+fn below_field(
+    ui: &mut Ui,
+    state: &mut QuickState,
+    store: &Store,
+    response: &Response,
+    rows: &[QuickRow],
+    actions: &mut Vec<Action>,
+) {
     if rows.iter().any(|row| matches!(row, QuickRow::ConnectTo(_))) {
         ui.checkbox(
             &mut state.old_server,
@@ -93,9 +126,9 @@ pub fn show(ui: &mut Ui, state: &mut QuickState, store: &Store, actions: &mut Ve
         );
     }
     if response.has_focus() || response.lost_focus() {
-        read_keys(ui, &response, state, &rows, actions);
+        read_keys(ui, response, state, rows, actions);
     }
-    list_rows(ui, state, store, &rows, actions);
+    list_rows(ui, state, store, rows, actions);
     if rows.is_empty() && is_tag_query(&state.text) {
         muted_label(ui, "No connection has this tag.");
     }
@@ -183,13 +216,6 @@ fn list_rows(
             actions.push(action_for(row, admin, state.old_server));
         }
     }
-}
-
-/// Gives the field an accessible name that does not depend on the placeholder.
-fn name(response: &Response, label: &str) {
-    response
-        .ctx
-        .accesskit_node_builder(response.id, |node| node.set_label(label));
 }
 
 #[cfg(test)]

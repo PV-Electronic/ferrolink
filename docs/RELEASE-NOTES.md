@@ -4,6 +4,7 @@
 
 **Look**
 - Larger text and controls.
+- A bar at the top holds **New Connection…**, **Credentials…** and **Settings…**; the field below is labelled **Quick connect:**.
 - **All connections** is drawn as a tree with arrows, icons and guide lines. Each folder line has a **+** button (**Add New Connection**).
 - **Favorites** is shown only when a connection is a favorite.
 - The version is now 1.0.<build>.
@@ -12,7 +13,7 @@
 - After a shared credential was refused, FerroLink offers to update it when you sign in with the same user.
 
 **Credentials**
-- New **Credentials…** window (macOS: FerroLink menu; Windows and Linux: bottom bar): add, edit, delete, notes, new password.
+- New **Credentials…** window (top bar; macOS also in the FerroLink menu): add, edit, delete, notes, new password.
 - A folder can have a **Default credential**. Connections inherit it.
 - A connection has **Sign-in**: **Inherit**, a credential, or **Own login** with its own password.
 

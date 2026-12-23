@@ -5,8 +5,8 @@ a password and notes. The password is kept by your system's password store, not 
 
 ## Open the list
 
-- **macOS:** the **FerroLink** menu, then **Credentials…**.
-- **Windows and Linux:** **Credentials…** in the bar at the bottom of the launcher.
+- **macOS** also: the **FerroLink** menu, then **Credentials…**.
+- **All systems:** **Credentials…** in the bar at the top of the launcher.
 
 The list shows each credential with its user, the first line of the notes and how many folders and
 connections use it. It is not available in public-computer mode.

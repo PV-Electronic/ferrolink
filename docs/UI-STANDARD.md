@@ -22,12 +22,13 @@ Texts are as they appear on screen. Source files are in `crates/ferrolink-ui/src
 | Launcher, empty list | Add or import a connection to see it here. | `launcher/tree.rs`, `section` |
 | Import wizard | Title Import connections; source choices mRemoteNG (confCons.xml), Remote Desktop Connection Manager (.rdg), .rdp files; Choose file… / Choose files…; Back; Cancel; Open; Import N connections; Done | `dialogs/import_wizard.rs` |
 | Folder form | Title New folder or Edit folder; Save; Cancel; inline question Discard your changes? with Keep editing and Discard changes | `dialogs/folder_form.rs` |
-| Credentials window | Title Credentials; New Credential…; Edit…; Delete; Close; form titles New credential and Edit credential with Save and Cancel; delete question with Cancel (default) and Delete. Opened from the FerroLink menu (macOS) or the bottom bar (Windows and Linux) | `dialogs/credentials.rs`, `dialogs/credential_form.rs` |
+| Credentials window | Title Credentials; New Credential…; Edit…; Delete; Close; form titles New credential and Edit credential with Save and Cancel; delete question with Cancel (default) and Delete. Opened from the top action bar; on macOS also from the FerroLink menu | `dialogs/credentials.rs`, `dialogs/credential_form.rs` |
 | Move to Folder dialog | Title Move to Folder; Cancel; Move | `dialogs/move_dialog.rs` |
 | Launcher, question of a folder with contents | Delete the folder “name”?; Delete everything; Keep contents; Cancel | `launcher/folder_question.rs` |
 | Launcher, Recent row menu | Remove from recent | `launcher/lists.rs` |
 | Launcher, Recent row buttons | star (favorite), pencil (Edit…), trash (Remove from recent); Clear recent | `launcher/lists.rs`, `widgets/icon.rs` |
-| Launcher, status bar (Windows and Linux) | About; Settings; + New connection; info text (for example "3 connections · 1 favorite") | `launcher/status_bar.rs` |
+| Launcher, top action bar (all systems) | New Connection… (Ctrl/Cmd+N); Credentials… (not in public mode); Settings… (Ctrl/Cmd+,) | `launcher/action_bar.rs` |
+| Launcher, status bar (Windows and Linux) | About; info text (for example "3 connections · 1 favorite") | `launcher/status_bar.rs` |
 | macOS menu bar | FerroLink menu: About (first item of the app menu), Settings…; File: New Connection | `platform/macos.rs` |
 | macOS, Dock menu of a session | Disconnect | `platform/macos.rs` |
 | macOS, title bar of a session | Security details; Hide or show the action panel | `platform/macos.rs` |
@@ -47,9 +48,9 @@ Texts are as they appear on screen. Source files are in `crates/ferrolink-ui/src
 | Every command also in the command palette | FerroLink has no command palette | By review | Not applicable |
 | Entries that cannot run are greyed | Session smart sizing and zoom buttons are grey, with a reason on hover. Launcher menu entries are never greyed | Test `smart_and_zoom_availability`; the rest by review | C35 |
 | Menu text: verb first, Title Case, … only when a dialog follows | Saved-connection menu passes the test; "Edit…" is the only entry with "…" | Test `context_menu_follows_the_menu_rules` | "Remove from recent" is sentence case (C32) |
-| Same command, same text everywhere | "New Connection" (macOS menu), "+ New connection" (bar), "New connection" (manual); "Settings…" (macOS) and "Settings" (bar) | By review | C33 |
+| Same command, same text everywhere | "New Connection" (macOS menu) and "New Connection…" (bar) | By review | C33 |
 | A bar shows 3 to 5 commands in at most 3 groups | Launcher bar: 3 commands. Session panel: 8 commands in one row | By review | C30 |
-| Bar text is at most 11 characters | Over 11: "Ctrl+Alt+Del" (12), "Clipboard: off" (14), "Smart sizing: off" (17), "Exit full screen" (16), "Security details" (16), "Hide action panel" (17), "+ New connection" (16) | By review | C31 |
+| Bar text is at most 11 characters | Over 11: "Ctrl+Alt+Del" (12), "Clipboard: off" (14), "Smart sizing: off" (17), "Exit full screen" (16), "Security details" (16), "Hide action panel" (17), "New Connection…" (15) | By review | C31 |
 | A bar never shows messages or errors | Launcher bar shows only the info text. The session shows errors in a bar at the bottom | By review | C34 |
 | Icons have one meaning and a tooltip; a switch says on or off | Icon buttons have tooltips. The star says "Add to favorites" or "Remove from favorites", not on or off | By review | C39 |
 | A short success note goes to the status bar | The launcher shows "Saved password removed" as a toast | By review | C34 |

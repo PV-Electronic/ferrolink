@@ -2023,7 +2023,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink"
-version = "1.0.175"
+version = "1.0.176"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -2048,7 +2048,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-cli"
-version = "1.0.175"
+version = "1.0.176"
 dependencies = [
  "ferrolink-core",
  "proptest",
@@ -2059,7 +2059,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-core"
-version = "1.0.175"
+version = "1.0.176"
 dependencies = [
  "chrono",
  "criterion",
@@ -2075,7 +2075,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-import"
-version = "1.0.175"
+version = "1.0.176"
 dependencies = [
  "aes-gcm 0.10.3",
  "base64 0.23.1",
@@ -2094,7 +2094,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-secrets"
-version = "1.0.175"
+version = "1.0.176"
 dependencies = [
  "ferrolink-core",
  "keyring",
@@ -2111,7 +2111,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-session"
-version = "1.0.175"
+version = "1.0.176"
 dependencies = [
  "chrono",
  "crossbeam-channel",
@@ -2144,7 +2144,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-transport"
-version = "1.0.175"
+version = "1.0.176"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2178,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-ui"
-version = "1.0.175"
+version = "1.0.176"
 dependencies = [
  "anyhow",
  "arboard",

@@ -24,8 +24,8 @@ window that needs a bottom bar (session window status, v1 tabs).
 
 ## What FerroLink's launcher shows
 
-Left: "3 connections · 1 favorite" (muted). Right: "+ New connection" with Cmd/Ctrl+N and
-"Settings" with Cmd/Ctrl+,.
+Left: "3 connections · 1 favorite" (muted). Right (Windows and Linux): "About". New Connection…,
+Credentials… and Settings… are in the top action bar (`launcher/action_bar.rs`).
 
 ## Not done yet (next version)
 

@@ -1,8 +1,13 @@
 # Connections
 
+## The bar at the top
+
+**New Connection…**, **Credentials…** and **Settings…** are at the top of the launcher. In
+public-computer mode there is no **Credentials…**.
+
 ## Connect quickly
 
-Type a host name, or `host:port`, in the field at the top and press Enter. **Ctrl+K** puts the
+Type a host name, or `host:port`, in the **Quick connect:** field and press Enter. **Ctrl+K** puts the
 cursor there. FerroLink asks for your user name and password when the server needs them.
 Press **Esc** to clear the field.
 
@@ -10,7 +15,7 @@ If the server offers only old encryption, see [Servers with old security](server
 
 ## Save a connection
 
-1. Choose **New connection** (**Ctrl+N**).
+1. Choose **New Connection…** in the bar at the top (**Ctrl+N**).
 2. Enter the host (the full name, for example `server01.example.com`) and a name.
 3. Change other settings only where you need to. A value you leave alone comes from the folder or
    from the defaults. The less common settings are under **Advanced**.

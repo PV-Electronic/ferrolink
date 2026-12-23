@@ -1,8 +1,9 @@
 //! The slim status bar at the bottom of the launcher.
 //!
 //! One flat row, with smaller text and lower buttons than the rest of the window.
-//! Information on the left, the actions with their shortcut hints on the right. In a narrow window
-//! the information and the hints drop away first. On macOS the actions are in the menu bar and the
+//! Information on the left, About on the right. The New Connection, Credentials and Settings
+//! commands are in the top action bar (`action_bar.rs`), so each is shown once. In a narrow
+//! window the information drops away first. On macOS the actions are in the menu bar and the
 //! bar shows the information only. The design follows the status bar of the sister
 //! project notepadpv; see `docs/design/status-bar.md`.
 
@@ -11,7 +12,7 @@ use ferrolink_core::store::Store;
 
 use super::actions::Action;
 use crate::theme::{metrics, Platform, SMALL_SIZE};
-use crate::widgets::{kbd_hint, muted_label};
+use crate::widgets::muted_label;
 
 /// Height of every button in the bar: four points less than a control, so the bar stays slim.
 fn button_height() -> f32 {
@@ -19,9 +20,7 @@ fn button_height() -> f32 {
 }
 /// On macOS the actions live in the menu bar, not in the window.
 const NATIVE_MENU: bool = cfg!(target_os = "macos");
-/// Below this width the shortcut hints are hidden.
-const HINTS_MIN_WIDTH: f32 = 440.0;
-/// Below this width the information text is hidden as well.
+/// Below this width the information text is hidden.
 const INFO_MIN_WIDTH: f32 = 580.0;
 
 /// What the left side of the bar says.
@@ -56,7 +55,7 @@ fn plural(count: usize, one: &str, many: &str) -> String {
 }
 
 /// Draws the bar as the bottom panel of the window.
-pub fn show(ui: &mut Ui, info: StatusInfo, credentials: bool, actions: &mut Vec<Action>) {
+pub fn show(ui: &mut Ui, info: StatusInfo, actions: &mut Vec<Action>) {
     let frame = Frame::new()
         .fill(ui.visuals().panel_fill)
         .inner_margin(Margin {
@@ -75,24 +74,8 @@ pub fn show(ui: &mut Ui, info: StatusInfo, credentials: bool, actions: &mut Vec<
         let width = ui.available_width();
         ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
             // Right side first, so the information on the left takes the room that is left.
-            let hints = width >= HINTS_MIN_WIDTH;
             if ui.button("About").clicked() {
                 actions.push(Action::About);
-            }
-            if hints {
-                kbd_hint(ui, "Ctrl+,");
-            }
-            if ui.button("Settings").clicked() {
-                actions.push(Action::Settings);
-            }
-            if credentials && ui.button("Credentials\u{2026}").clicked() {
-                actions.push(Action::Credentials);
-            }
-            if hints {
-                kbd_hint(ui, "Ctrl+N");
-            }
-            if ui.button("+ New connection").clicked() {
-                actions.push(Action::New);
             }
             if width >= INFO_MIN_WIDTH {
                 ui.with_layout(Layout::left_to_right(Align::Center), |ui| {
@@ -118,6 +101,33 @@ fn compact_style(ui: &mut Ui) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bottom_bar_keeps_about_and_the_info_only() {
+        use super::super::test_support::{accessible_context, find, settle};
+        let ctx = accessible_context();
+        let info = StatusInfo {
+            connections: 1,
+            favorites: 0,
+        };
+        let mut add = |ui: &mut Ui| show(ui, info, &mut Vec::new());
+        let shown = settle(&ctx, egui::vec2(600.0, 500.0), &mut add);
+        for gone in [
+            "+ New connection",
+            "New Connection",
+            "Settings",
+            "Settings\u{2026}",
+            "Credentials\u{2026}",
+        ] {
+            assert!(find(&shown.nodes, gone).is_none(), "{gone} is still here");
+        }
+        assert!(
+            find(&shown.nodes, &info.text()).is_some(),
+            "info text is gone"
+        );
+        // On macOS About is in the menu bar, so the bar has no button for it.
+        assert_eq!(find(&shown.nodes, "About").is_some(), !NATIVE_MENU);
+    }
 
     #[test]
     fn info_text_uses_singular_and_plural() {

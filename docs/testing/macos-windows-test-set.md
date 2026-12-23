@@ -73,7 +73,7 @@ Start with an empty test config folder: `cargo run -p ferrolink -- --config <tes
 
 | ID | Steps | Expected | Result |
 |---|---|---|---|
-| L-1 | Start the launcher | window "FerroLink" opens; "Server name or IP" field has focus; lists say "No favorites yet" and "No recent connections" | |
+| L-1 | Start the launcher | window "FerroLink" opens; the **Quick connect:** field has focus; the list says "No recent connections" | |
 | L-2 | Type a host name in the quick connect field | a row "Connect to <text>" appears | |
 | L-3 | Press Enter in the quick connect field | a session process starts (a session window may show an error because no server is reachable; the launcher stays open) | |
 | L-4 | Press Cmd/Ctrl+N | New connection form opens | |
@@ -185,7 +185,7 @@ Only on a server that allows Standard RDP Security only.
 | G-1 | Connect without the "Allow old, insecure RDP security" switch on | the warning "Connect to <host> without TLS?" appears (Cancel is the default); Cancel closes the window | |
 | G-2 | Choose "Connect anyway" in that warning | the session starts for this attempt only; the saved connection is unchanged | |
 | G-2b | In the launcher, type the host and tick "Old server (Standard RDP Security)" under the field, then press Enter | the host is saved as a connection with the old-server switch on and connects without a warning | |
-| L-16 | Look at the bottom bar | slim bar: "N connections · M favorites" on the left (hidden when the window is narrow), "+ New connection" and "Settings" with their shortcut hints on the right | |
+| L-16 | Look at the bottom bar | slim bar: "N connections · M favorites" on the left (hidden when the window is narrow), "About" on the right (Windows and Linux). At the top: New Connection…, Credentials…, Settings… with shortcut hints | |
 | G-3 | Disconnect and connect again (switch off) | the warning appears again (the choice is not remembered) | |
 | G-4 | Tick "Allow old, insecure RDP security" in the connection, save and connect | connects without a warning; the title says Standard RDP security | |
 
