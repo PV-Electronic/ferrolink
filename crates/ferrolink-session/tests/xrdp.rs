@@ -63,6 +63,7 @@ fn lab_config(vars: LabVars) -> SessionConfig {
         // xrdp has no NLA: it speaks TLS only.
         require_nla: false,
         legacy_security: false,
+        older_tls: false,
     }
 }
 

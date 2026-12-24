@@ -34,6 +34,7 @@ fn settings() -> ConnectionSettings {
         ssh_port: Some(22),
         ssh_username: Some("admin".into()),
         legacy_security: Some(false),
+        older_tls: None,
         keyboard_layout: Some(0x0407),
     }
 }
@@ -57,6 +58,7 @@ fn resolved() -> ResolvedSettings {
         ssh_port: 22,
         ssh_username: None,
         legacy_security: false,
+        older_tls: false,
         keyboard_layout: None,
     }
 }

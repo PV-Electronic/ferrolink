@@ -41,6 +41,7 @@ fn config(port: u16, pin: Option<CertPin>, legacy_security: bool) -> SessionConf
         wake_ui: Arc::new(|| {}),
         require_nla: true,
         legacy_security,
+        older_tls: false,
     }
 }
 

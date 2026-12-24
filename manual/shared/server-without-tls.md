@@ -36,3 +36,13 @@ Components → Remote Desktop Services → Remote Desktop Session Host → Secur
 authentication for remote connections by using Network Level Authentication" = **Enabled**.
 
 xrdp: in `/etc/xrdp/xrdp.ini` set `security_layer=tls`.
+
+## A server with only older encryption
+
+Some old servers, such as Windows Server 2012 R2, end the connection while encryption is being set
+up, although Remote Desktop Connection Manager connects to them. Edit the connection and tick **Allow older TLS encryption**.
+
+FerroLink then uses your operating system's encryption (TLS 1.2) for this connection. It is weaker
+than the normal encryption, and the session shows **TLS 1.2 · older encryption**. The certificate
+is checked and remembered as usual. The switch belongs to one connection only: folders, defaults,
+imports and `.rdp` files never turn it on.

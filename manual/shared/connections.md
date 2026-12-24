@@ -105,3 +105,8 @@ runs, it asks for a password only once per connection.
 
 FerroLink shows **Saved password removed** when the password is gone. If it cannot remove the
 password, it shows **Could not delete the saved password**.
+
+## Screen and console icons
+
+Each connection row has two icons: the **screen** opens the remote desktop (as a click on the name
+does), the **console** opens a command line in your [SSH terminal](ssh-terminal.md).

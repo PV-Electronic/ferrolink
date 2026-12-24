@@ -430,7 +430,14 @@ pub enum TrustDecision { TrustOnce, TrustAndPin, Reject }
 /// platform accepts it (owner decision 2026-12-14); `PresentedCert::chain_valid` still says whether it does.
 pub enum CertCheck { ChainValid, PinMatched, Untrusted }
 #[derive(Debug, Clone, Default, PartialEq)]
-pub struct TlsInfo { pub version: String, pub cipher_suite: String, pub kx_group: String, pub pq_hybrid: bool }
+pub struct TlsInfo { pub version: String, pub cipher_suite: String, pub kx_group: String, pub pq_hybrid: bool,
+                     pub older: bool }
+/// Contract change 2026-12-23 (owner decision, docs/notes/old-tls-servers.md): TLS 1.2 with the system's library for
+/// connections with `older_tls` on. Same certificate rules as `tls_client_config`. `ConnectionSettings::older_tls:
+/// Option<bool>`, `ResolvedSettings::older_tls: bool` and `SessionConfig::older_tls: bool` carry the switch.
+pub type OlderTlsStream = tokio_native_tls::TlsStream<tokio::net::TcpStream>;
+pub async fn connect_older_tls(host: &str, tcp: tokio::net::TcpStream, pin: Option<CertPin>)
+    -> Result<(OlderTlsStream, Arc<PinState>, TlsInfo), TransportError>;
 #[derive(Debug, thiserror::Error)]
 pub enum TransportError {
     #[error("dns lookup failed for {0}")] Dns(String),

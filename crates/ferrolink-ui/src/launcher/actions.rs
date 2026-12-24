@@ -16,11 +16,13 @@ use uuid::Uuid;
 use super::app::Launcher;
 use super::folder_question::{FolderQuestion, QuestionChoice};
 use super::spawn::{file_args, spawn_args, spawn_process, LaunchTarget, DEFAULT_PORT};
+use super::ssh_terminal;
 use crate::dialogs::about::AboutPage;
 use crate::dialogs::connection_form::{parse_host, store_overrides, ConnectionForm};
 use crate::dialogs::credentials::{credentials_available, CredentialsWindow};
 use crate::dialogs::defaults_page::DefaultsPage;
 use crate::dialogs::folder_form::FolderForm;
+use crate::dialogs::help::{HelpPage, SSH_SETUP_SCRIPT};
 use crate::dialogs::move_dialog::MoveDialog;
 use crate::handoff;
 use crate::widgets::ToastId;
@@ -46,6 +48,8 @@ pub enum Action {
     Edit(ConnectionId),
     /// Save a copy of this connection under a new id.
     Duplicate(ConnectionId),
+    /// Open `ssh` to this saved connection in the platform's terminal.
+    OpenSsh(ConnectionId),
     /// Copy the host name to the clipboard.
     CopyHost(String),
     /// Remove the connection; an Undo toast brings it back.
@@ -88,6 +92,10 @@ pub enum Action {
     Settings,
     /// Open the credentials window.
     Credentials,
+    /// Open the Help page.
+    Help,
+    /// Copy the script that sets up an SSH server.
+    CopySshScript,
 }
 
 impl Action {
@@ -107,6 +115,7 @@ impl Action {
                 | Self::About
                 | Self::Settings
                 | Self::Credentials
+                | Self::Help
         )
     }
 }
@@ -174,6 +183,15 @@ impl Launcher {
             Action::Edit(id) => self.open_edit(id),
             Action::Duplicate(id) => self.duplicate(id),
             Action::CopyHost(host) => ctx.copy_text(host),
+            Action::OpenSsh(id) => self.open_ssh(id),
+            Action::Help => self.help = Some(HelpPage::default()),
+            Action::CopySshScript => {
+                ctx.copy_text(SSH_SETUP_SCRIPT.to_owned());
+                self.toasts.push(
+                    "Script copied: paste it into an administrator PowerShell on the server",
+                    None,
+                );
+            }
             Action::Delete(id) => self.delete(id),
             Action::ForgetPassword(id) => self.forget_password(id),
             Action::ToggleFavorite(id) => self.toggle_favorite(id),
@@ -247,6 +265,7 @@ impl Launcher {
         self.form.is_some()
             || self.defaults.is_some()
             || self.about.is_some()
+            || self.help.is_some()
             || self.folder_form.is_some()
             || self.move_dialog.is_some()
             || self.folder_question.is_some()
@@ -258,6 +277,17 @@ impl Launcher {
     fn open_credentials(&mut self) {
         if credentials_available(&self.store) {
             self.credential_window = Some(CredentialsWindow::new());
+        }
+    }
+
+    /// Opens the platform's terminal with `ssh` to the connection.
+    fn open_ssh(&mut self, id: ConnectionId) {
+        let Some(conn) = self.store.get(id) else {
+            return;
+        };
+        let target = ssh_terminal::target(&self.store, conn);
+        if let Err(message) = ssh_terminal::open(&conn.name, &target) {
+            self.toasts.push(message, None);
         }
     }
 

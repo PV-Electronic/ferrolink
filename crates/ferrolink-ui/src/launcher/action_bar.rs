@@ -1,4 +1,4 @@
-//! The top action bar of the launcher: New Connection, Credentials and Settings in one row.
+//! The top action bar of the launcher: New Connection, Credentials, Settings and Help in one row.
 //!
 //! The bar is a top panel, so it stays above the scrolling content. Its buttons push the same
 //! actions as the shortcuts and the native menu (`Action::New`, `Action::Credentials`,
@@ -37,6 +37,9 @@ pub fn show(ui: &mut Ui, credentials: bool, actions: &mut Vec<Action>) {
             }
             if hints {
                 kbd_hint(ui, "Ctrl+,");
+            }
+            if ui.button("Help\u{2026}").clicked() {
+                actions.push(Action::Help);
             }
         });
         ui.separator();
@@ -198,6 +201,7 @@ mod tests {
             "New Connection\u{2026}",
             "Credentials\u{2026}",
             "Settings\u{2026}",
+            "Help\u{2026}",
         ];
         let rects: Vec<_> = buttons.iter().map(|b| bounds(&shown.nodes, b)).collect();
         for pair in rects.windows(2) {

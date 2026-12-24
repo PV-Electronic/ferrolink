@@ -247,6 +247,7 @@ impl FolderForm {
         store_overrides(&eff, &inherited, &mut self.draft.settings);
         // The legacy switch is per connection only: a folder must never turn it on.
         self.draft.settings.legacy_security = None;
+        self.draft.settings.older_tls = None;
         // The first frame has normalised the draft: that is not a change.
         self.snapshot.get_or_insert_with(|| self.draft.clone());
         if let Some(outcome) = self.discard_question(ui) {

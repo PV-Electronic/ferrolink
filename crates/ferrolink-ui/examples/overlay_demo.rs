@@ -87,6 +87,7 @@ impl Default for Demo {
 impl Demo {
     fn security(&self) -> SecurityInfo {
         let tls = TlsInfo {
+            older: false,
             version: "TLSv1.3".to_owned(),
             cipher_suite: "TLS_AES_256_GCM_SHA384".to_owned(),
             kx_group: "X25519MLKEM768".to_owned(),

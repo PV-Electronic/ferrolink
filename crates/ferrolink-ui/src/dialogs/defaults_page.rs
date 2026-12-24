@@ -99,6 +99,7 @@ impl DefaultsPage {
         store_overrides(&eff, &preset, &mut self.settings);
         // The legacy switch is per connection only: a default must never turn it on.
         self.settings.legacy_security = None;
+        self.settings.older_tls = None;
         let action = if enter {
             Some(DialogAction::Save)
         } else {

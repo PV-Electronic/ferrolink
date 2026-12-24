@@ -622,6 +622,7 @@ mod tests {
     fn security_lines_name_every_property() {
         let info = SecurityInfo {
             tls: ferrolink_transport::TlsInfo {
+                older: false,
                 version: "TLSv1.3".to_owned(),
                 cipher_suite: "TLS13_AES_256_GCM_SHA384".to_owned(),
                 kx_group: "X25519MLKEM768".to_owned(),

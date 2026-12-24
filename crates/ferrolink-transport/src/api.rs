@@ -57,6 +57,8 @@ pub struct TlsInfo {
     pub kx_group: String,
     /// Whether the group is a post-quantum hybrid.
     pub pq_hybrid: bool,
+    /// The connection was made with older TLS encryption allowed (the system's TLS library).
+    pub older: bool,
 }
 
 /// Transport failures.
@@ -100,6 +102,22 @@ pub fn tls_client_config(
     policy: PqPolicy,
 ) -> Result<(Arc<rustls::ClientConfig>, Arc<PinState>), TransportError> {
     crate::tls::client_config(pin, policy)
+}
+
+/// A TLS stream made by the system's TLS library.
+pub type OlderTlsStream = tokio_native_tls::TlsStream<tokio::net::TcpStream>;
+
+/// TLS 1.2 with the operating system's TLS library, which also offers CBC cipher suites that
+/// rustls does not. Only for connections the user switched this on for; never a fallback.
+///
+/// Like [`tls_client_config`], the handshake succeeds for any certificate: callers MUST check
+/// [`PinState::outcome`] before sending anything.
+pub async fn connect_older_tls(
+    host: &str,
+    tcp: tokio::net::TcpStream,
+    pin: Option<CertPin>,
+) -> Result<(OlderTlsStream, Arc<PinState>, TlsInfo), TransportError> {
+    crate::oldtls::connect(host, tcp, pin).await
 }
 
 /// SubjectPublicKey bytes of the leaf certificate, as CredSSP binds to them.

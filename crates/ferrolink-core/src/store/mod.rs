@@ -603,6 +603,37 @@ impl Store {
         self.mutate_connections(|file| remove_profile(file, id))
     }
 
+    /// Adds `profiles`, assigns them to connections and folders, and removes the own user name
+    /// and domain of those, all in one write. Ids that no longer exist are skipped.
+    pub fn assign_credentials(
+        &mut self,
+        profiles: Vec<Profile>,
+        connections: Vec<(ConnectionId, ProfileId)>,
+        folders: Vec<(FolderId, ProfileId)>,
+    ) -> Result<(), StoreError> {
+        self.mutate_connections(|file| {
+            for profile in profiles {
+                let id = profile.id;
+                put(&mut file.profiles, profile, |p| p.id == id);
+            }
+            for (id, profile) in connections {
+                if let Some(c) = file.connections.iter_mut().find(|c| c.id == id) {
+                    c.profile = Some(profile);
+                    c.settings.username = None;
+                    c.settings.domain = None;
+                }
+            }
+            for (id, profile) in folders {
+                if let Some(f) = file.folders.iter_mut().find(|f| f.id == id) {
+                    f.profile = Some(profile);
+                    f.settings.username = None;
+                    f.settings.domain = None;
+                }
+            }
+            Ok(())
+        })
+    }
+
     /// How many folders and connections name the profile directly.
     pub fn profile_usage(&self, id: ProfileId) -> ProfileUsage {
         ProfileUsage {

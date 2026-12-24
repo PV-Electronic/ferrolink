@@ -148,6 +148,11 @@ impl CredentialJobs {
         }
     }
 
+    /// The keychain and the context to repaint, for work the credentials window runs itself.
+    pub fn handles(&self) -> (Arc<dyn SecretStore>, Context) {
+        (Arc::clone(&self.secrets), self.ctx.clone())
+    }
+
     /// Starts the lookup of the own saved password of connection `id`. `None` when no thread
     /// could be started.
     pub fn check_saved_password(&self, id: ConnectionId) -> Option<SavedPasswordCheck> {

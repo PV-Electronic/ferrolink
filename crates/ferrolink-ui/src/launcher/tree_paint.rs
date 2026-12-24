@@ -51,6 +51,59 @@ pub fn paint_row(ui: &Ui, row: Rect, depth: usize) {
     painter.line_segment([pos2(x, y), pos2(end, y)], stroke);
 }
 
+/// The two ways to connect that each connection row offers as an icon.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Via {
+    /// The remote desktop.
+    Screen,
+    /// A command line over SSH.
+    Console,
+}
+
+/// A square button with a painted monitor or terminal, named and explained by `label`.
+pub fn connect_button(ui: &mut Ui, via: Via, label: &str) -> Response {
+    let side = ui.spacing().interact_size.y;
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, ui.is_enabled(), label));
+    let visuals = ui.style().interact(&response);
+    let painter = ui.painter();
+    painter.rect(
+        rect,
+        visuals.corner_radius,
+        visuals.weak_bg_fill,
+        visuals.bg_stroke,
+        StrokeKind::Inside,
+    );
+    if response.has_focus() {
+        painter.rect_stroke(
+            rect,
+            visuals.corner_radius,
+            ui.visuals().selection.stroke,
+            StrokeKind::Inside,
+        );
+    }
+    let stroke = Stroke::new(1.3, palette(ui.visuals().dark_mode).text);
+    let c = rect.center();
+    let line = |a: Pos2, b: Pos2| painter.line_segment([a, b], stroke);
+    let frame = |r: Rect| {
+        painter.rect_stroke(r, CornerRadius::same(2), stroke, StrokeKind::Middle);
+    };
+    match via {
+        Via::Screen => {
+            frame(Rect::from_center_size(c - vec2(0.0, 1.5), vec2(14.0, 9.0)));
+            line(c + vec2(0.0, 3.0), c + vec2(0.0, 6.0));
+            line(c + vec2(-4.0, 6.0), c + vec2(4.0, 6.0));
+        }
+        Via::Console => {
+            frame(Rect::from_center_size(c, vec2(15.0, 12.0)));
+            line(c + vec2(-4.5, -3.0), c + vec2(-1.5, 0.0));
+            line(c + vec2(-1.5, 0.0), c + vec2(-4.5, 3.0));
+            line(c + vec2(0.5, 3.0), c + vec2(4.5, 3.0));
+        }
+    }
+    response.on_hover_text(label)
+}
+
 /// Disclosure chevron of a folder: a click target as wide as its slot and as high as the row.
 /// It points right when closed and down when open. It is not in the Tab order; the folder
 /// name is.
