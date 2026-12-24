@@ -47,8 +47,21 @@ written. Nothing is written when you cancel.
 2. In FerroLink, start the import and choose **Remote Desktop Connection Manager (.rdg)**.
 3. Choose **Choose file…** and pick the `.rdg` file.
 
-Passwords saved in Remote Desktop Connection Manager are protected by Windows. FerroLink does not
-import them. Enter the passwords again when you connect.
+### Sign-in data
+
+FerroLink turns each credentials profile of the file that is in use into a
+[credential](credentials.md), and links the connections and folders that used it. A credential that
+you already have with the same name, user name and domain is used again, and keeps its password.
+
+**Passwords (Windows only).** Passwords saved in Remote Desktop Connection Manager are protected by
+Windows. FerroLink on Windows can read them when you are signed in with the **same Windows account**
+that saved the file, on the same computer or one that shares that account's protection. Tick **Save
+the N passwords from the file** to keep them in Credential Manager. A group with its own user name and
+password becomes a credential named after the folder, set as the folder's default.
+
+FerroLink cannot read passwords that the file protects with a certificate or another Windows account,
+and it never imports gateway passwords. On macOS and Linux no password is read: after the import,
+open **Credentials…** and enter the password of each credential once.
 
 ## Import .rdp files
 
@@ -102,8 +115,9 @@ FerroLink does not store the master password.
 | Display name | Yes | Becomes the name. |
 | Port | Yes | |
 | User name and domain | Yes | From the logon settings, or from the credential profile named in the file. |
+| Credential profiles in use | Yes, as credentials | Linked to their connections and folders. |
 | Credential profile not in the file | No user name | A note gives the count. |
-| Password | No | Protected by Windows. A note gives the count. |
+| Password | Windows only, when you tick the box | See [Sign-in data](#sign-in-data). A note counts those not taken. |
 | Admin session (console session) | Yes | |
 | Remote desktop size: full screen, same as client area, fixed size | Yes | |
 | Colour depth 15 or 16 bit, 24 or 32 bit | Yes | Other values are left empty. |
@@ -129,8 +143,9 @@ FerroLink does not store the master password.
 
 ## Never imported
 
-- Passwords protected by Windows (DPAPI). This applies to mRemoteNG files that use DPAPI and to
-  passwords in Remote Desktop Connection Manager files and in .rdp files.
+- Passwords protected by Windows (DPAPI) in mRemoteNG and .rdp files, and on macOS and Linux also
+  those in Remote Desktop Connection Manager files.
+- Gateway passwords.
 - Passwords from an external password service or credential provider.
 - The old, insecure RDP security setting. An import never turns on **Allow old, insecure RDP
   security**. Turn it on for a connection yourself, if you need it.
@@ -193,6 +208,9 @@ With the box cleared, the connections are added a second time.
 | **N SSH, VNC or other connections were skipped. FerroLink opens only Remote Desktop.** (singular: **1 SSH, VNC or other connection was skipped.**) | FerroLink opens only Remote Desktop connections. |
 | **N connections without a host were skipped.** (RDCMan: **N servers without a host name were skipped.**) | Add the host in the source program, if you need the connection. |
 | **N entries use a credentials profile that is not in the file; no user name was taken from it.** | Add the user name to the connection in FerroLink. |
+| **N passwords were not imported, because Windows protects them for one user account.** (macOS, Linux) | Enter the password of each credential under **Credentials…**, or when you connect. |
+| **N passwords could not be read, because the file protects them with a certificate or another Windows user account.** (Windows) | Sign in to Windows with the account that saved the file and import there, or enter the passwords again. |
+| **N gateway or unused passwords were not imported.** (Windows) | Nothing to do: FerroLink does not use them. |
 | **N passwords could not be saved. FerroLink will ask for them when you connect.** | Connect and type the password. |
 | **N gateway settings were kept, but FerroLink does not use RD Gateway yet.** (singular: **1 gateway setting was kept, but FerroLink does not use RD Gateway yet.**) (.rdp: **RD Gateway settings are kept, but FerroLink does not use them yet.**) | The gateway is kept but not used yet. Connect without the gateway. |
 

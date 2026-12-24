@@ -7,7 +7,7 @@
 use std::fmt;
 use std::path::PathBuf;
 
-use ferrolink_core::model::{Connection, ConnectionId, Folder, FolderId};
+use ferrolink_core::model::{Connection, ConnectionId, Folder, FolderId, Profile, ProfileId};
 use ferrolink_core::store::{Store, StoreError};
 use ferrolink_secrets::{Credentials, SecretStore};
 use secrecy::SecretString;
@@ -40,6 +40,10 @@ pub struct ImportPlan {
     pub connections: Vec<Connection>,
     /// Credentials found, by connection id; written only when `save_passwords` is set.
     pub credentials: Vec<(ConnectionId, Credentials)>,
+    /// Credentials profiles found, with new ids; written only when a folder or connection uses them.
+    pub profiles: Vec<Profile>,
+    /// Passwords of the profiles, by profile id; written only when `save_passwords` is set.
+    pub profile_passwords: Vec<(ProfileId, Credentials)>,
     /// Things that were skipped or could not be imported, as sentences for the user.
     pub warnings: Vec<String>,
 }
@@ -51,6 +55,8 @@ impl fmt::Debug for ImportPlan {
             .field("folders", &self.folders.len())
             .field("connections", &self.connections.len())
             .field("credentials", &self.credentials.len())
+            .field("profiles", &self.profiles.len())
+            .field("profile_passwords", &self.profile_passwords.len())
             .field("warnings", &self.warnings.len())
             .finish()
     }
@@ -98,8 +104,10 @@ pub struct ImportSummary {
     pub connections: usize,
     /// Connections left out because they exist already.
     pub skipped_existing: usize,
-    /// Passwords written to the secret store.
+    /// Passwords written to the secret store (connections and profiles).
     pub passwords: usize,
+    /// Credentials (profiles) newly written to the store.
+    pub credentials: usize,
     /// Warnings of the plan, passed on to the user.
     pub warnings: Vec<String>,
 }

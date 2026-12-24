@@ -3,7 +3,7 @@
 use std::fs;
 use std::path::Path;
 
-use ferrolink_core::model::{Connection, Folder, FolderId};
+use ferrolink_core::model::{Connection, ConnectionSettings, Folder, FolderId, Profile};
 use ferrolink_core::store::{
     ConnectionsFile, DeleteFolderMode, DeletedFolder, Store, StoreError, StorePaths,
 };
@@ -491,6 +491,38 @@ fn plain_find_ranks_tags_last() {
 }
 
 #[test]
+fn import_batch_writes_profiles_with_the_import_in_one_write() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let (mut store, paths) = open(dir.path());
+    let profile = Profile {
+        id: Uuid::from_u128(40),
+        name: "Admins".to_owned(),
+        settings: ConnectionSettings {
+            username: Some("admin".to_owned()),
+            ..ConnectionSettings::default()
+        },
+        notes: String::new(),
+    };
+    store
+        .import_batch(
+            vec![folder(2, "New", None)],
+            vec![conn(10, "ok", Some(Uuid::from_u128(2)))],
+            vec![profile.clone()],
+        )
+        .expect("batch with a profile");
+    let again = Store::open(paths).expect("reopen");
+    assert_eq!(again.profiles().len(), 1);
+    assert_eq!(again.profiles()[0].name, "Admins");
+    assert_eq!(again.connections().len(), 1);
+
+    // A duplicate profile id in the batch is refused, and nothing else is written.
+    let before = snapshot(&store);
+    let twice = vec![profile.clone(), profile];
+    assert!(store.import_batch(Vec::new(), Vec::new(), twice).is_err());
+    assert_eq!(snapshot(&store), before);
+}
+
+#[test]
 fn import_batch_is_atomic() {
     let dir = tempfile::tempdir().expect("tempdir");
     let (mut store, paths) = open(dir.path());
@@ -508,7 +540,9 @@ fn import_batch_is_atomic() {
         conn(10, "ok", Some(Uuid::from_u128(2))),
         conn(11, "bad", Some(Uuid::from_u128(77))),
     ];
-    assert!(store.import_batch(batch_folders.clone(), bad).is_err());
+    assert!(store
+        .import_batch(batch_folders.clone(), bad, Vec::new())
+        .is_err());
     assert_eq!(snapshot(&store), before);
 
     // A cycle inside the batch is refused too.
@@ -517,7 +551,7 @@ fn import_batch_is_atomic() {
         folder(5, "Q", Some(Uuid::from_u128(4))),
     ];
     assert!(matches!(
-        store.import_batch(cyc, vec![]),
+        store.import_batch(cyc, vec![], Vec::new()),
         Err(StoreError::Invalid(_))
     ));
     assert_eq!(snapshot(&store), before);
@@ -531,7 +565,9 @@ fn import_batch_is_atomic() {
             Some(Uuid::from_u128(2)),
         ));
     }
-    store.import_batch(batch_folders, many).expect("batch");
+    store
+        .import_batch(batch_folders, many, Vec::new())
+        .expect("batch");
     let again = Store::open(paths).expect("reopen");
     assert_eq!(again.connections().len(), 2000);
     assert_eq!(again.folders().len(), 3);
@@ -657,7 +693,9 @@ fn failed_folder_write_changes_nothing_in_read_only_mode() {
 
     // A batch with a dangling connection changes nothing.
     let bad = vec![conn(11, "dangling", Some(Uuid::from_u128(77)))];
-    assert!(ro.import_batch(vec![folder(8, "New", None)], bad).is_err());
+    assert!(ro
+        .import_batch(vec![folder(8, "New", None)], bad, Vec::new())
+        .is_err());
     assert_eq!(snapshot(&ro), before);
 }
 

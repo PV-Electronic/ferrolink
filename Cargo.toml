@@ -4,7 +4,7 @@ members = ["crates/*", "apps/*"]
 exclude = ["spikes"]
 
 [workspace.package]
-version = "1.0.176"
+version = "1.0.177"
 edition = "2021"
 license = "MIT"
 authors = ["P. Groner", "with support from Claude Code"]
@@ -44,6 +44,7 @@ uuid = { version = "1.29", features = ["v4", "serde"] }
 chrono = { version = "0.4", default-features = false, features = ["serde", "clock"] }
 secrecy = { version = "0.10", features = ["serde"] }
 zeroize = "1.9"
+windows-dpapi = "=0.2.0"
 sha2 = "0.11"
 hex = "0.4"
 base64 = "0.23"

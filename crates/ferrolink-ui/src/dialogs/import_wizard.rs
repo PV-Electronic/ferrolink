@@ -20,7 +20,7 @@ use egui::{
     Align, Button, CollapsingHeader, ComboBox, Context, Grid, Id, Key, Label, Layout, Modifiers,
     RichText, ScrollArea, Spinner, TextEdit, TextStyle, Ui,
 };
-use ferrolink_core::model::{Connection, ConnectionId, Folder, FolderId};
+use ferrolink_core::model::{Connection, ConnectionId, Folder, FolderId, ProfileId};
 use ferrolink_core::store::Store;
 use ferrolink_import::{
     apply_import, plan_import, ImportError, ImportOptions, ImportPlan, ImportSource, ImportSummary,
@@ -306,12 +306,16 @@ impl Preview {
     /// "42 connections in 6 folders".
     fn counts_text(&self) -> String {
         let connections = count_text(self.plan.connections.len(), "connection", "connections");
-        match self.plan.folders.len() {
+        let text = match self.plan.folders.len() {
             0 => connections,
             folders => format!(
                 "{connections} in {}",
                 count_text(folders, "folder", "folders")
             ),
+        };
+        match self.plan.profiles.len() {
+            0 => text,
+            n => format!("{text}, {}", count_text(n, "credential", "credentials")),
         }
     }
 }
@@ -755,6 +759,8 @@ impl ImportWizard {
         let before: HashSet<ConnectionId> = store.connections().iter().map(|c| c.id).collect();
         let mut plan = preview.plan.clone();
         let credentials = std::mem::take(&mut plan.credentials);
+        let profile_passwords = plan.profile_passwords.clone();
+        let profiles_before: HashSet<ProfileId> = store.profiles().iter().map(|p| p.id).collect();
         let options = ImportOptions {
             under: preview.under,
             save_passwords: false,
@@ -762,7 +768,13 @@ impl ImportWizard {
         };
         let summary = apply_import(plan, store, self.secrets.as_ref(), &options)?;
         let writes = if preview.save_passwords {
-            new_connection_passwords(&before, store, credentials)
+            new_passwords(
+                &before,
+                &profiles_before,
+                store,
+                credentials,
+                profile_passwords,
+            )
         } else {
             Vec::new()
         };
@@ -774,7 +786,7 @@ impl ImportWizard {
     }
 
     /// Saves the passwords on a thread; the report arrives in `poll_passwords`.
-    fn start_password_job(&mut self, writes: Vec<(ConnectionId, Credentials)>) {
+    fn start_password_job(&mut self, writes: Vec<(SecretKey, Credentials)>) {
         let count = writes.len();
         let (tx, rx) = mpsc::channel();
         let secrets = Arc::clone(&self.secrets);
@@ -1041,7 +1053,7 @@ fn draw_options(ui: &mut Ui, preview: &mut Preview) {
             ui.end_row();
         });
     ui.checkbox(skip_existing, "Skip connections that already exist");
-    let passwords = plan.credentials.len();
+    let passwords = plan_password_count(plan);
     if passwords > 0 {
         let label = format!(
             "Save the {} from the file",
@@ -1231,6 +1243,12 @@ fn summary_text(summary: &ImportSummary) -> String {
         ));
     }
     text.push('.');
+    if summary.credentials > 0 {
+        text.push_str(&format!(
+            " {} created.",
+            count_text(summary.credentials, "credential", "credentials")
+        ));
+    }
     let skipped = summary.skipped_existing;
     if skipped == 1 {
         text.push_str(" 1 already existed and was skipped.");
@@ -1269,28 +1287,42 @@ fn password_lines(report: PasswordReport) -> Vec<String> {
     lines
 }
 
-/// The credentials whose connection is new in the store: not in `before`, and in the store now.
-/// A connection that already existed keeps its password.
-fn new_connection_passwords(
-    before: &HashSet<ConnectionId>,
-    store: &Store,
-    credentials: Vec<(ConnectionId, Credentials)>,
-) -> Vec<(ConnectionId, Credentials)> {
-    credentials
-        .into_iter()
-        .filter(|(id, _)| !before.contains(id) && store.get(*id).is_some())
-        .collect()
+/// The passwords of a plan that the "Save the passwords" box covers: connections and profiles.
+fn plan_password_count(plan: &ImportPlan) -> usize {
+    plan.credentials.len() + plan.profile_passwords.len()
 }
 
-/// Saves the passwords. A connection that already has a password keeps it. Returns the counts.
+/// The passwords of the new connections and of the new credentials (profiles) in the store: an
+/// id that existed before is left out, so an existing password is never replaced.
+fn new_passwords(
+    before: &HashSet<ConnectionId>,
+    profiles_before: &HashSet<ProfileId>,
+    store: &Store,
+    connections: Vec<(ConnectionId, Credentials)>,
+    profiles: Vec<(ProfileId, Credentials)>,
+) -> Vec<(SecretKey, Credentials)> {
+    let connection_writes = connections
+        .into_iter()
+        .filter(|(id, _)| !before.contains(id) && store.get(*id).is_some())
+        .map(|(id, creds)| (SecretKey::Connection(id), creds));
+    let profile_writes = profiles
+        .into_iter()
+        .filter(|(id, _)| {
+            !profiles_before.contains(id) && store.profiles().iter().any(|p| p.id == *id)
+        })
+        .map(|(id, creds)| (SecretKey::Profile(id), creds));
+    connection_writes.chain(profile_writes).collect()
+}
+
+/// Saves the passwords. A connection or profile that already has a password keeps it. Returns
+/// the counts.
 fn save_passwords(
     secrets: &dyn SecretStore,
-    writes: &[(ConnectionId, Credentials)],
+    writes: &[(SecretKey, Credentials)],
 ) -> PasswordReport {
     let mut report = PasswordReport::default();
-    for (id, credentials) in writes {
-        let key = SecretKey::Connection(*id);
-        match secrets.get(&key) {
+    for (key, credentials) in writes {
+        match secrets.get(key) {
             Ok(Some(_)) => continue,
             Ok(None) => {}
             Err(_) => {
@@ -1298,7 +1330,7 @@ fn save_passwords(
                 continue;
             }
         }
-        match secrets.set(&key, credentials) {
+        match secrets.set(key, credentials) {
             Ok(()) => report.saved += 1,
             Err(_) => {
                 tracing::warn!("a password could not be saved during import");
@@ -1430,6 +1462,7 @@ mod tests {
             connections,
             credentials,
             warnings: Vec::new(),
+            ..ImportPlan::default()
         }
     }
 
@@ -1490,7 +1523,11 @@ mod tests {
     fn store_with_existing(dir: &std::path::Path) -> Store {
         let mut store = empty_store(dir);
         store
-            .import_batch(Vec::new(), vec![conn(1, "old", "old.example.com", None)])
+            .import_batch(
+                Vec::new(),
+                vec![conn(1, "old", "old.example.com", None)],
+                Vec::new(),
+            )
             .expect("save the existing connection");
         store
     }
@@ -2485,5 +2522,106 @@ mod tests {
         gate.finish(1, 0);
         silent.poll();
         assert_eq!(silent.take_late_failures(), None, "no failure, no sentence");
+    }
+
+    /// A credentials profile with a fixed id, for the count tests.
+    fn profile(id: u128, name: &str) -> ferrolink_core::model::Profile {
+        ferrolink_core::model::Profile {
+            id: ferrolink_core::model::ProfileId::from_u128(id),
+            name: name.to_owned(),
+            settings: Default::default(),
+            notes: String::new(),
+        }
+    }
+
+    #[test]
+    fn credentials_are_counted_in_the_preview() {
+        let mut plan = plan_with(
+            vec![folder(1, "Lab", None)],
+            vec![conn(2, "a", "a", Some(1))],
+            &[],
+        );
+        assert_eq!(
+            Preview::new(plan.clone(), Vec::new()).counts_text(),
+            "1 connection in 1 folder"
+        );
+        plan.profiles = vec![profile(7, "Admins")];
+        assert_eq!(
+            Preview::new(plan.clone(), Vec::new()).counts_text(),
+            "1 connection in 1 folder, 1 credential"
+        );
+        plan.profiles.push(profile(8, "Ops"));
+        assert!(Preview::new(plan, Vec::new())
+            .counts_text()
+            .ends_with(", 2 credentials"));
+    }
+
+    #[test]
+    fn the_password_box_counts_connection_and_profile_passwords() {
+        let mut plan = plan_with(Vec::new(), Vec::new(), &[]);
+        assert_eq!(plan_password_count(&plan), 0, "no box without passwords");
+        plan.profile_passwords = vec![(ferrolink_core::model::ProfileId::from_u128(7), creds("p"))];
+        assert_eq!(plan_password_count(&plan), 1);
+        plan.credentials = vec![(ConnectionId::from_u128(3), creds("c"))];
+        assert_eq!(plan_password_count(&plan), 2);
+    }
+
+    #[test]
+    fn credentials_created_are_in_the_result() {
+        let one = ImportSummary {
+            connections: 1,
+            credentials: 1,
+            ..Default::default()
+        };
+        assert_eq!(
+            summary_text(&one),
+            "Imported 1 connection. 1 credential created."
+        );
+        let many = ImportSummary {
+            connections: 2,
+            credentials: 3,
+            ..Default::default()
+        };
+        assert_eq!(
+            summary_text(&many),
+            "Imported 2 connections. 3 credentials created."
+        );
+    }
+
+    #[test]
+    fn new_passwords_leave_out_ids_that_existed() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut store = empty_store(dir.path());
+        let old_conn = ConnectionId::from_u128(1);
+        let new_conn = ConnectionId::from_u128(2);
+        let old_profile = ferrolink_core::model::ProfileId::from_u128(5);
+        let new_profile = ferrolink_core::model::ProfileId::from_u128(6);
+        store
+            .import_batch(
+                Vec::new(),
+                vec![
+                    conn(1, "old", "old.example.com", None),
+                    conn(2, "new", "new.example.com", None),
+                ],
+                vec![profile(6, "New"), profile(5, "Old")],
+            )
+            .expect("batch");
+        let before: HashSet<ConnectionId> = HashSet::from([old_conn]);
+        let profiles_before: HashSet<ProfileId> = HashSet::from([old_profile]);
+        let writes = new_passwords(
+            &before,
+            &profiles_before,
+            &store,
+            vec![(old_conn, creds("x")), (new_conn, creds("y"))],
+            vec![(old_profile, creds("x")), (new_profile, creds("z"))],
+        );
+        let keys: Vec<SecretKey> = writes.into_iter().map(|(k, _)| k).collect();
+        assert_eq!(
+            keys,
+            vec![
+                SecretKey::Connection(new_conn),
+                SecretKey::Profile(new_profile)
+            ]
+        );
     }
 }

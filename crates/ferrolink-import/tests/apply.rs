@@ -2,11 +2,11 @@
 
 use std::time::Instant;
 
-use ferrolink_core::model::{CertPin, Connection, ConnectionSettings, Folder, FolderId};
+use ferrolink_core::model::{CertPin, Connection, ConnectionSettings, Folder, FolderId, Profile};
 use ferrolink_core::store::{Store, StoreError, StorePaths};
 use ferrolink_import::api::{apply_import, ImportError, ImportOptions, ImportPlan};
 use ferrolink_secrets::{Credentials, MemoryStore, SecretError, SecretKey, SecretStore};
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use uuid::Uuid;
 
 /// A store in a temporary folder.
@@ -339,4 +339,170 @@ fn two_thousand_connections_apply_in_one_write() {
     assert_eq!(summary.connections, 2000);
     assert_eq!(store.connections().len(), 2000);
     assert!(elapsed.as_secs_f64() < 1.0, "took {elapsed:?}");
+}
+
+/// A credentials profile with a new id.
+fn profile(name: &str, user: &str, domain: Option<&str>) -> Profile {
+    Profile {
+        id: Uuid::new_v4(),
+        name: name.to_owned(),
+        settings: ConnectionSettings {
+            username: Some(user.to_owned()),
+            domain: domain.map(str::to_owned),
+            ..ConnectionSettings::default()
+        },
+        notes: String::new(),
+    }
+}
+
+/// Credentials with a given password, for the profile's login.
+fn creds_with(user: &str, domain: Option<&str>, password: &str) -> Credentials {
+    Credentials {
+        username: user.to_owned(),
+        domain: domain.map(str::to_owned),
+        password: SecretString::from(password.to_owned()),
+    }
+}
+
+/// A plan with one folder holding one connection that uses the profile, and the profile password.
+fn profile_plan(p: &Profile, password: &str) -> ImportPlan {
+    let f = folder("Lab", None);
+    let mut c = conn("lab.example.com", Some(f.id));
+    c.profile = Some(p.id);
+    let login = p.settings.username.clone().unwrap_or_default();
+    ImportPlan {
+        folders: vec![f],
+        connections: vec![c],
+        profiles: vec![p.clone()],
+        profile_passwords: vec![(
+            p.id,
+            creds_with(&login, p.settings.domain.as_deref(), password),
+        )],
+        ..ImportPlan::default()
+    }
+}
+
+#[test]
+fn profile_is_created_once_with_its_password_when_asked() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = open(&dir);
+    let p = profile("Admins", "admin", Some("CORP"));
+    let secrets = MemoryStore::default();
+    let opts = ImportOptions {
+        save_passwords: true,
+        ..options()
+    };
+    let summary =
+        apply_import(profile_plan(&p, "pw-admin"), &mut store, &secrets, &opts).expect("applies");
+    assert_eq!(summary.credentials, 1);
+    assert_eq!(summary.passwords, 1);
+    assert_eq!(store.profiles().len(), 1);
+    assert_eq!(store.profiles()[0].id, p.id);
+    assert_eq!(store.connections()[0].profile, Some(p.id));
+    let saved = secrets
+        .get(&SecretKey::Profile(p.id))
+        .expect("reads")
+        .expect("saved");
+    assert_eq!(saved.password.expose_secret(), "pw-admin");
+}
+
+#[test]
+fn profile_without_save_box_is_written_without_password() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = open(&dir);
+    let p = profile("Admins", "admin", None);
+    let secrets = MemoryStore::default();
+    let summary =
+        apply_import(profile_plan(&p, "pw"), &mut store, &secrets, &options()).expect("applies");
+    assert_eq!(summary.credentials, 1);
+    assert_eq!(summary.passwords, 0);
+    assert_eq!(store.profiles().len(), 1);
+    assert!(secrets
+        .get(&SecretKey::Profile(p.id))
+        .expect("reads")
+        .is_none());
+}
+
+#[test]
+fn existing_credential_is_reused_and_its_password_kept() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = open(&dir);
+    let existing = profile("Admins", "alice", Some("CORP"));
+    store.upsert_profile(existing.clone()).expect("profile");
+    let secrets = MemoryStore::default();
+    secrets
+        .set(
+            &SecretKey::Profile(existing.id),
+            &creds_with("alice", Some("CORP"), "old-password"),
+        )
+        .expect("set");
+    let incoming = profile("admins", "ALICE", Some("corp"));
+    let opts = ImportOptions {
+        save_passwords: true,
+        ..options()
+    };
+    let summary = apply_import(
+        profile_plan(&incoming, "new-password"),
+        &mut store,
+        &secrets,
+        &opts,
+    )
+    .expect("applies");
+    assert_eq!(summary.credentials, 0);
+    assert_eq!(summary.passwords, 0);
+    assert_eq!(store.profiles().len(), 1, "no second credential");
+    assert_eq!(store.connections()[0].profile, Some(existing.id));
+    let kept = secrets
+        .get(&SecretKey::Profile(existing.id))
+        .expect("reads")
+        .expect("kept");
+    assert_eq!(kept.password.expose_secret(), "old-password");
+}
+
+#[test]
+fn same_name_with_other_login_gets_a_number() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = open(&dir);
+    store
+        .upsert_profile(profile("Admins", "bob", None))
+        .expect("profile");
+    let incoming = profile("Admins", "alice", None);
+    let summary = apply_import(
+        profile_plan(&incoming, "pw"),
+        &mut store,
+        &MemoryStore::default(),
+        &options(),
+    )
+    .expect("applies");
+    assert_eq!(summary.credentials, 1);
+    let names: Vec<&str> = store.profiles().iter().map(|p| p.name.as_str()).collect();
+    assert_eq!(names, vec!["Admins", "Admins (2)"]);
+    assert_eq!(store.connections()[0].profile, Some(incoming.id));
+}
+
+#[test]
+fn skipped_connection_creates_no_credential() {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let mut store = open(&dir);
+    store
+        .upsert_connection(conn("lab.example.com", None))
+        .expect("existing connection");
+    let p = profile("Admins", "admin", None);
+    let opts = ImportOptions {
+        skip_existing: true,
+        save_passwords: true,
+        ..options()
+    };
+    let secrets = MemoryStore::default();
+    let summary =
+        apply_import(profile_plan(&p, "pw"), &mut store, &secrets, &opts).expect("applies");
+    assert_eq!(summary.skipped_existing, 1);
+    assert_eq!(summary.connections, 0);
+    assert_eq!(summary.credentials, 0);
+    assert_eq!(summary.passwords, 0);
+    assert!(store.profiles().is_empty());
+    assert!(secrets
+        .get(&SecretKey::Profile(p.id))
+        .expect("reads")
+        .is_none());
 }

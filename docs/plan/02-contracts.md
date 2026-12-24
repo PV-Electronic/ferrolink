@@ -784,6 +784,8 @@ pub struct ImportPlan {
     pub folders: Vec<Folder>,
     pub connections: Vec<Connection>,
     pub credentials: Vec<(ConnectionId, Credentials)>,
+    pub profiles: Vec<Profile>,                             // credentials found (.rdg)
+    pub profile_passwords: Vec<(ProfileId, Credentials)>,   // saved only with save_passwords
     pub warnings: Vec<String>,
 }
 // Debug shows counts only.
@@ -817,3 +819,5 @@ Dependency versions resolved together: `aes-gcm` 0.10.3, `pbkdf2` 0.13.0, `sha1`
 `model::login_profile`, `Store::login_for`, `Store::delete_profile`, `Store::profile_usage`,
 `store::ProfileUsage`, `StoreError::ProfileNotFound`, `Store::is_read_only`. The login order is in
 `docs/design/credentials.md`.
+
+Contract change 2026-12-23 (owner approved): `ImportPlan::profiles` and `profile_passwords`, `ImportSummary::credentials`, and `Store::import_batch(folders, connections, profiles)`, all in one write.

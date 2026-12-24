@@ -4,6 +4,7 @@
 
 **Look**
 - Larger text and controls.
+- Import from Remote Desktop Connection Manager: credential profiles become credentials; on Windows the passwords are taken over too.
 - A bar at the top holds **New Connection…**, **Credentials…** and **Settings…**; the field below is labelled **Quick connect:**.
 - **All connections** is drawn as a tree with arrows, icons and guide lines. Each folder line has a **+** button (**Add New Connection**).
 - **Favorites** is shown only when a connection is a favorite.

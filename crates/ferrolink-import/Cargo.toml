@@ -25,5 +25,9 @@ tracing.workspace = true
 uuid.workspace = true
 zeroize.workspace = true
 
+# Passwords of .rdg files are protected by Windows for one user account.
+[target.'cfg(windows)'.dependencies]
+windows-dpapi.workspace = true
+
 [dev-dependencies]
 tempfile.workspace = true

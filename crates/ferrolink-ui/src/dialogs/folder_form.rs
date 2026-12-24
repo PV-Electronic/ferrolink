@@ -392,7 +392,7 @@ mod tests {
     fn store_with(dir: &std::path::Path, folders: Vec<Folder>) -> Store {
         let mut store = Store::open(StorePaths::in_dir(dir)).expect("open temp store");
         store
-            .import_batch(folders, Vec::new())
+            .import_batch(folders, Vec::new(), Vec::new())
             .expect("save temp folders");
         store
     }

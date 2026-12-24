@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use super::{io, normalize, put, ConnectionsFile, Store, StoreError};
-use crate::model::{Connection, ConnectionId, Folder, FolderId};
+use crate::model::{Connection, ConnectionId, Folder, FolderId, Profile};
 
 /// Deepest nesting of folders, counting the top level as level 1.
 const MAX_LEVELS: usize = 32;
@@ -369,6 +369,7 @@ fn apply_batch(
     file: &mut ConnectionsFile,
     folders: Vec<Folder>,
     connections: Vec<Connection>,
+    profiles: Vec<Profile>,
 ) -> Result<(), StoreError> {
     let changed: Vec<FolderId> = folders.iter().map(|f| f.id).collect();
     let replaced: HashSet<FolderId> = changed.iter().copied().collect();
@@ -387,6 +388,10 @@ fn apply_batch(
     let replaced: HashSet<ConnectionId> = connections.iter().map(|c| c.id).collect();
     file.connections.retain(|c| !replaced.contains(&c.id));
     file.connections.extend(connections);
+    for profile in profiles {
+        let id = profile.id;
+        put(&mut file.profiles, profile, |p| p.id == id);
+    }
     Ok(())
 }
 
@@ -579,16 +584,19 @@ impl Store {
     }
 
     /// Stores a whole import in one write. Folders are checked as `upsert_folder` checks them,
-    /// connections must name a folder of the result. Nothing is written when a check fails.
+    /// connections must name a folder of the result, profiles are put as `upsert_profile` puts
+    /// them. Nothing is written when a check fails.
     pub fn import_batch(
         &mut self,
         folders: Vec<Folder>,
         connections: Vec<Connection>,
+        profiles: Vec<Profile>,
     ) -> Result<(), StoreError> {
         let folders = clean_folders(folders)?;
         ensure_unique(folders.iter().map(|f| f.id))?;
         ensure_unique(connections.iter().map(|c| c.id))?;
-        self.mutate_connections(|file| apply_batch(file, folders, connections))
+        ensure_unique(profiles.iter().map(|p| p.id))?;
+        self.mutate_connections(|file| apply_batch(file, folders, connections, profiles))
     }
 
     /// Marks a folder expanded or collapsed in the tree. Folders that no longer exist are

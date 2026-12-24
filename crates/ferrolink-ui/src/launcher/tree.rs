@@ -505,7 +505,7 @@ mod tests {
             .map(|&(name, host, folder)| connection(name, host, folder))
             .collect();
         store
-            .import_batch(folders, conns)
+            .import_batch(folders, conns, Vec::new())
             .expect("save temp folders and connections");
         store
     }

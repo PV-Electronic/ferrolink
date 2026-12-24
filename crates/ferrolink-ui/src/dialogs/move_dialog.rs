@@ -165,6 +165,7 @@ mod tests {
                     profile: None,
                 }],
                 Vec::new(),
+                Vec::new(),
             )
             .expect("save temp folder");
         let mut conn = Connection::new("srv.example");
@@ -250,6 +251,7 @@ mod tests {
                     settings: Default::default(),
                     profile: None,
                 }],
+                Vec::new(),
                 Vec::new(),
             )
             .expect("save temp folder");

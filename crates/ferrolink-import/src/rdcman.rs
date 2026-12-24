@@ -2,20 +2,32 @@
 //!
 //! The file is read as a stream of XML events. Every element that matters becomes a node in an
 //! arena, in document order, so a node's parent always has a smaller index. Nothing recurses.
+//! Passwords are read only when they are DPAPI blobs of the current user account; they are kept
+//! as `SecretString` and never written to a node's text fields.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Read;
 use std::path::Path;
 
+use base64::engine::general_purpose::STANDARD;
+use base64::Engine as _;
 use ferrolink_core::model::{
-    ColorDepth, Connection, ConnectionSettings, DisplayMode, Folder, Gateway,
+    ColorDepth, Connection, ConnectionSettings, DisplayMode, Folder, FolderId, Gateway, Profile,
+    ProfileId,
 };
+use ferrolink_secrets::Credentials;
 use quick_xml::escape::unescape;
 use quick_xml::events::{BytesStart, Event};
 use quick_xml::Reader;
+use secrecy::SecretString;
 use uuid::Uuid;
+use zeroize::{Zeroize, Zeroizing};
 
 use crate::api::{ImportError, ImportPlan};
+use crate::dpapi;
+
+/// Decrypts a DPAPI blob; `None` when it cannot be read. The tests pass a fake.
+pub(crate) type Unprotect<'a> = &'a dyn Fn(&[u8]) -> Option<Zeroizing<Vec<u8>>>;
 
 /// Largest file that is read.
 const MAX_FILE_BYTES: u64 = 64 * 1024 * 1024;
@@ -50,10 +62,12 @@ enum Kind {
 struct Node {
     kind: Kind,
     parent: Option<usize>,
-    /// Leaf text by path below the node: `name` or `section/name`.
+    /// Leaf text by path below the node: `name` or `section/name`. Passwords are never here.
     fields: BTreeMap<String, String>,
     /// `inherit` attribute of each direct child element that has one.
     inherit: BTreeMap<String, String>,
+    /// The node's own readable password (its logon, or the password of a profile).
+    secret: Option<SecretString>,
 }
 
 /// An open element while the file is read.
@@ -65,18 +79,25 @@ struct Frame {
 }
 
 /// Parser state: the element stack and the nodes found so far.
-struct Parser {
+struct Parser<'a> {
     nodes: Vec<Node>,
     frames: Vec<Frame>,
     elements: usize,
-    passwords: usize,
+    /// Password elements that hold a password (readable or not), gateway ones included.
+    password_elements: usize,
+    /// Own passwords (logon or profile) that are there but cannot be read.
+    unreadable_passwords: usize,
     seen_root: bool,
+    unprotect: Unprotect<'a>,
 }
 
 /// Counts of things that are not imported, for the warnings.
 #[derive(Default)]
 struct Counts {
-    passwords: usize,
+    /// Passwords that are there but cannot be read.
+    unreadable: usize,
+    /// Passwords that are readable but not imported: gateway passwords and unused ones.
+    other_passwords: usize,
     missing_profiles: usize,
     empty_names: usize,
     bad_ports: usize,
@@ -84,18 +105,37 @@ struct Counts {
     gateways: usize,
 }
 
-/// User name and domain of a credentials profile.
-#[derive(Clone)]
-struct Login {
-    user: Option<String>,
-    domain: Option<String>,
+/// Everything read from the file.
+struct Parsed {
+    nodes: Vec<Node>,
+    password_elements: usize,
+    unreadable_passwords: usize,
+}
+
+/// What a password element holds once it is read.
+enum PasswordRead {
+    /// No password (empty text, or an empty value once decrypted).
+    Absent,
+    /// A password that is there but cannot be read.
+    Unreadable,
+    /// The password.
+    Value(SecretString),
 }
 
 /// Reads an RDCMan file.
 pub(crate) fn plan(path: &Path) -> Result<ImportPlan, ImportError> {
+    plan_with(path, &dpapi::unprotect, cfg!(windows))
+}
+
+/// Reads an RDCMan file with the given decryption; `on_windows` picks the warning sentences.
+pub(crate) fn plan_with(
+    path: &Path,
+    unprotect: Unprotect<'_>,
+    on_windows: bool,
+) -> Result<ImportPlan, ImportError> {
     let text = read_text(path)?;
-    let parsed = parse(&text)?;
-    Ok(build(parsed))
+    let parsed = parse(&text, unprotect)?;
+    Ok(build(parsed, on_windows))
 }
 
 /// A format error with a fixed sentence.
@@ -157,9 +197,9 @@ fn decode_utf16(bytes: &[u8], order: fn([u8; 2]) -> u16) -> Result<String, Impor
 }
 
 /// Parses the XML text into nodes. Refuses DTDs and too many or too deep elements.
-fn parse(text: &str) -> Result<Parsed, ImportError> {
+fn parse<'a>(text: &str, unprotect: Unprotect<'a>) -> Result<Parsed, ImportError> {
     let mut reader = Reader::from_str(text);
-    let mut parser = Parser::new();
+    let mut parser = Parser::new(unprotect);
     loop {
         let event = reader
             .read_event()
@@ -190,14 +230,9 @@ fn parse(text: &str) -> Result<Parsed, ImportError> {
     }
     Ok(Parsed {
         nodes: parser.nodes,
-        passwords: parser.passwords,
+        password_elements: parser.password_elements,
+        unreadable_passwords: parser.unreadable_passwords,
     })
-}
-
-/// Everything read from the file.
-struct Parsed {
-    nodes: Vec<Node>,
-    passwords: usize,
 }
 
 /// The text of a general reference such as `&amp;` or `&#38;`.
@@ -244,15 +279,53 @@ fn is_password_name(name: &str) -> bool {
     name.eq_ignore_ascii_case("password") || name.eq_ignore_ascii_case("gatewaypassword")
 }
 
-impl Parser {
-    /// An empty parser.
-    fn new() -> Self {
+/// Reads the text of a password element: base64 of a DPAPI blob for the current user account,
+/// whose plain text is UTF-16 little endian. Other formats, bad base64 and bad text are unreadable.
+fn read_password(text: &str, unprotect: Unprotect<'_>) -> PasswordRead {
+    let Ok(blob) = STANDARD.decode(text.trim()) else {
+        return PasswordRead::Unreadable;
+    };
+    if !dpapi::is_user_blob(&blob) {
+        return PasswordRead::Unreadable;
+    }
+    let Some(plain) = unprotect(&blob) else {
+        return PasswordRead::Unreadable;
+    };
+    let Some(mut password) = utf16_text(&plain) else {
+        return PasswordRead::Unreadable;
+    };
+    let kept = password.trim_end_matches('\0').len();
+    password.truncate(kept);
+    if password.is_empty() {
+        PasswordRead::Absent
+    } else {
+        PasswordRead::Value(SecretString::from(password))
+    }
+}
+
+/// The text of UTF-16 little endian bytes; `None` when the length is odd or the text is invalid.
+fn utf16_text(plain: &[u8]) -> Option<String> {
+    let (pairs, rest) = plain.as_chunks::<2>();
+    if !rest.is_empty() {
+        return None;
+    }
+    let mut units: Vec<u16> = pairs.iter().map(|p| u16::from_le_bytes(*p)).collect();
+    let text = String::from_utf16(&units).ok();
+    units.zeroize();
+    text
+}
+
+impl<'a> Parser<'a> {
+    /// An empty parser that reads passwords with `unprotect`.
+    fn new(unprotect: Unprotect<'a>) -> Self {
         Self {
             nodes: Vec::new(),
             frames: Vec::new(),
             elements: 0,
-            passwords: 0,
+            password_elements: 0,
+            unreadable_passwords: 0,
             seen_root: false,
+            unprotect,
         }
     }
 
@@ -334,6 +407,7 @@ impl Parser {
             parent,
             fields: BTreeMap::new(),
             inherit: BTreeMap::new(),
+            secret: None,
         });
     }
 
@@ -360,9 +434,6 @@ impl Parser {
             return;
         }
         let text = frame.text.trim().to_owned();
-        if is_password_name(&frame.name) && !text.is_empty() && self.nearest_node().is_some() {
-            self.passwords += 1;
-        }
         if text.is_empty() {
             return;
         }
@@ -371,11 +442,38 @@ impl Parser {
             return;
         };
         let key = match leaf - at {
-            1 => frame.name,
+            1 => frame.name.clone(),
             2 => format!("{}/{}", self.frames[at + 1].name, frame.name),
-            _ => return,
+            _ => String::new(),
         };
-        self.nodes[node].fields.insert(key, text);
+        if is_password_name(&frame.name) {
+            self.password(node, &key, &text);
+        } else if !key.is_empty() {
+            self.nodes[node].fields.insert(key, text);
+        }
+    }
+
+    /// Counts a password element; the node's own login or profile password is read and kept.
+    fn password(&mut self, node: usize, key: &str, text: &str) {
+        let own = match self.nodes[node].kind {
+            Kind::Profile => key.eq_ignore_ascii_case("password"),
+            _ => key.eq_ignore_ascii_case("logonCredentials/password"),
+        };
+        if !own {
+            self.password_elements += 1;
+            return;
+        }
+        match read_password(text, self.unprotect) {
+            PasswordRead::Absent => {}
+            PasswordRead::Unreadable => {
+                self.password_elements += 1;
+                self.unreadable_passwords += 1;
+            }
+            PasswordRead::Value(secret) => {
+                self.password_elements += 1;
+                self.nodes[node].secret = Some(secret);
+            }
+        }
     }
 
     /// Adds text to the innermost open element.
@@ -443,44 +541,52 @@ fn folder_name(raw: Option<String>) -> String {
     }
 }
 
-/// Credentials profiles of the file, by lower-case name.
-fn profile_table(nodes: &[Node]) -> HashMap<String, Login> {
+/// Credentials profiles of the file that have a name, by lower-case name; the first one wins.
+fn profile_table(nodes: &[Node]) -> HashMap<String, usize> {
     let mut table = HashMap::new();
-    for node in nodes.iter().filter(|n| n.kind == Kind::Profile) {
-        let Some(name) = value(node, "profileName") else {
-            continue;
-        };
-        let login = Login {
-            user: value(node, "userName"),
-            domain: value(node, "domain"),
-        };
-        table.entry(name.to_lowercase()).or_insert(login);
+    for (i, node) in nodes
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| n.kind == Kind::Profile)
+    {
+        if let Some(name) = value(node, "profileName") {
+            table.entry(name.to_lowercase()).or_insert(i);
+        }
     }
     table
 }
 
-/// Logon user name and domain. A profile named in the file fills what the section lacks.
+/// Logon user name and domain of a node. A profile the node names is returned when it has a
+/// user name: the profile then carries the login, and the node's own settings stay empty. A
+/// profile without a user name fills the domain only, as before.
 fn logon(
     node: &Node,
     s: &mut ConnectionSettings,
-    profiles: &HashMap<String, Login>,
+    nodes: &[Node],
+    profiles: &HashMap<String, usize>,
     c: &mut Counts,
-) {
-    let mut user = value(node, "logonCredentials/userName");
-    let mut domain = value(node, "logonCredentials/domain");
-    if user.is_none() {
-        if let Some(name) = value(node, "logonCredentials/profileName") {
-            match profiles.get(&name.to_lowercase()) {
-                Some(login) => {
-                    user = login.user.clone();
-                    domain = domain.or_else(|| login.domain.clone());
-                }
-                None => c.missing_profiles += 1,
-            }
-        }
+) -> Option<usize> {
+    let domain = value(node, "logonCredentials/domain");
+    if let Some(user) = value(node, "logonCredentials/userName") {
+        s.username = Some(user);
+        s.domain = domain;
+        return None;
     }
-    s.username = user;
-    s.domain = domain;
+    let Some(name) = value(node, "logonCredentials/profileName") else {
+        s.domain = domain;
+        return None;
+    };
+    let Some(&index) = profiles.get(&name.to_lowercase()) else {
+        c.missing_profiles += 1;
+        s.domain = domain;
+        return None;
+    };
+    let login = &nodes[index];
+    if value(login, "userName").is_some() {
+        return Some(index);
+    }
+    s.domain = domain.or_else(|| value(login, "domain"));
+    None
 }
 
 /// Display mode from the remote desktop section.
@@ -534,15 +640,18 @@ fn is_active_gateway(gateway: &Option<Gateway>) -> bool {
     matches!(gateway, Some(Gateway::RdGateway { .. }))
 }
 
-/// Copies the settings of a file, group or server section by section.
+/// Copies the settings of a file, group or server section by section. Returns the profile
+/// the node names, when that profile carries the login.
 fn apply_settings(
     node: &Node,
     s: &mut ConnectionSettings,
-    profiles: &HashMap<String, Login>,
+    nodes: &[Node],
+    profiles: &HashMap<String, usize>,
     c: &mut Counts,
-) {
+) -> Option<usize> {
+    let mut profile = None;
     if explicit(node, "logonCredentials") {
-        logon(node, s, profiles, c);
+        profile = logon(node, s, nodes, profiles, c);
     }
     if explicit(node, "connectionSettings") {
         s.port = value(node, "connectionSettings/port").and_then(|v| positive(&v));
@@ -556,14 +665,16 @@ fn apply_settings(
     if explicit(node, "gatewaySettings") {
         s.gateway = gateway(node);
     }
+    profile
 }
 
-/// Connection from a server node; `None` when it has no host name.
+/// Connection from a server node and the profile it names; `None` when it has no host name.
 fn server_connection(
     node: &Node,
-    profiles: &HashMap<String, Login>,
+    nodes: &[Node],
+    profiles: &HashMap<String, usize>,
     c: &mut Counts,
-) -> Option<Connection> {
+) -> Option<(Connection, Option<usize>)> {
     let raw = value(node, "properties/name")?;
     let (host, name_port, bad_port) = split_host_port(&raw);
     if bad_port {
@@ -576,11 +687,11 @@ fn server_connection(
     if let Some(display_name) = value(node, "properties/displayName") {
         conn.name = display_name;
     }
-    apply_settings(node, &mut conn.settings, profiles, c);
+    let profile = apply_settings(node, &mut conn.settings, nodes, profiles, c);
     if conn.settings.port.is_none() {
         conn.settings.port = name_port;
     }
-    Some(conn)
+    Some((conn, profile))
 }
 
 /// For each node, the folder node that holds its contents: the node itself for a file or a
@@ -617,16 +728,189 @@ fn homes(nodes: &[Node], c: &mut Counts) -> Vec<Option<usize>> {
     home
 }
 
-/// Folders and connections of the parsed file, with warnings.
-fn build(parsed: Parsed) -> ImportPlan {
+/// A new profile with a user name and an optional domain.
+fn new_profile(id: ProfileId, name: String, username: &str, domain: Option<String>) -> Profile {
+    Profile {
+        id,
+        name,
+        settings: ConnectionSettings {
+            username: Some(username.to_owned()),
+            domain,
+            ..ConnectionSettings::default()
+        },
+        notes: String::new(),
+    }
+}
+
+/// Credentials from a user name, an optional domain and a password.
+fn credentials(username: &str, domain: Option<&str>, password: &SecretString) -> Credentials {
+    Credentials {
+        username: username.to_owned(),
+        domain: domain.map(str::to_owned),
+        password: password.clone(),
+    }
+}
+
+/// Folders, connections and credentials of the file, built in document order.
+struct Builder<'a> {
+    nodes: &'a [Node],
+    /// Credentials profiles of the file by lower-case name.
+    profiles: HashMap<String, usize>,
+    /// The profile written for each profile node, made once for all the nodes that use it.
+    written: HashMap<usize, ProfileId>,
+    /// Passwords that became credentials.
+    used: usize,
+    counts: Counts,
+    plan: ImportPlan,
+}
+
+impl<'a> Builder<'a> {
+    /// A builder over the nodes of one file.
+    fn new(nodes: &'a [Node]) -> Self {
+        Self {
+            nodes,
+            profiles: profile_table(nodes),
+            written: HashMap::new(),
+            used: 0,
+            counts: Counts::default(),
+            plan: ImportPlan::default(),
+        }
+    }
+
+    /// The id of the profile a profile node makes, created on first use with its password.
+    fn profile_of(&mut self, index: usize) -> ProfileId {
+        if let Some(id) = self.written.get(&index) {
+            return *id;
+        }
+        let nodes = self.nodes;
+        let node = &nodes[index];
+        let id = Uuid::new_v4();
+        self.written.insert(index, id);
+        let username = value(node, "userName").unwrap_or_default();
+        let domain = value(node, "domain");
+        let name = value(node, "profileName").unwrap_or_default();
+        if let Some(secret) = &node.secret {
+            self.plan
+                .profile_passwords
+                .push((id, credentials(&username, domain.as_deref(), secret)));
+            self.used += 1;
+        }
+        self.plan
+            .profiles
+            .push(new_profile(id, name, &username, domain));
+        id
+    }
+
+    /// A folder with its own user name and a readable password gets a profile named after it.
+    /// The folder's own login is cleared, so the profile carries it.
+    fn folder_login(
+        &mut self,
+        index: usize,
+        settings: &mut ConnectionSettings,
+    ) -> Option<ProfileId> {
+        let nodes = self.nodes;
+        let node = &nodes[index];
+        let secret = node.secret.as_ref()?;
+        settings.username.as_ref()?;
+        let username = settings.username.take().unwrap_or_default();
+        let domain = settings.domain.take();
+        let id = Uuid::new_v4();
+        let name = folder_name(value(node, "properties/name"));
+        self.plan
+            .profile_passwords
+            .push((id, credentials(&username, domain.as_deref(), secret)));
+        self.used += 1;
+        self.plan
+            .profiles
+            .push(new_profile(id, name, &username, domain));
+        Some(id)
+    }
+
+    /// Adds a folder node as a folder of the plan.
+    fn folder(
+        &mut self,
+        index: usize,
+        id: FolderId,
+        folder_ids: &[Option<FolderId>],
+        home: &[Option<usize>],
+    ) {
+        let nodes = self.nodes;
+        let node = &nodes[index];
+        let parent = node
+            .parent
+            .and_then(|p| home[p])
+            .and_then(|h| folder_ids[h]);
+        let mut settings = ConnectionSettings::default();
+        let referenced =
+            apply_settings(node, &mut settings, nodes, &self.profiles, &mut self.counts);
+        let profile = match referenced {
+            Some(p) => Some(self.profile_of(p)),
+            None => self.folder_login(index, &mut settings),
+        };
+        self.plan.folders.push(Folder {
+            id,
+            name: folder_name(value(node, "properties/name")),
+            parent,
+            settings,
+            profile,
+        });
+    }
+
+    /// Adds a server node as a connection in `folder`, with its profile or its own password.
+    fn server(&mut self, index: usize, folder: Option<FolderId>) {
+        let nodes = self.nodes;
+        let node = &nodes[index];
+        let Some((mut conn, referenced)) =
+            server_connection(node, nodes, &self.profiles, &mut self.counts)
+        else {
+            self.counts.empty_names += 1;
+            return;
+        };
+        conn.folder = folder;
+        match referenced {
+            Some(p) => conn.profile = Some(self.profile_of(p)),
+            None => self.server_login(index, &conn),
+        }
+        self.plan.connections.push(conn);
+    }
+
+    /// A server with its own user name and a readable password gets the password for itself.
+    fn server_login(&mut self, index: usize, conn: &Connection) {
+        let nodes = self.nodes;
+        if let (Some(username), Some(secret)) = (&conn.settings.username, &nodes[index].secret) {
+            let password = credentials(username, conn.settings.domain.as_deref(), secret);
+            self.plan.credentials.push((conn.id, password));
+            self.used += 1;
+        }
+    }
+
+    /// The plan with its counts and warnings.
+    fn finish(self, password_elements: usize, unreadable: usize, on_windows: bool) -> ImportPlan {
+        let mut plan = self.plan;
+        let mut counts = self.counts;
+        counts.unreadable = unreadable;
+        counts.other_passwords = password_elements.saturating_sub(self.used + unreadable);
+        counts.gateways = plan
+            .folders
+            .iter()
+            .filter(|f| is_active_gateway(&f.settings.gateway))
+            .count()
+            + plan
+                .connections
+                .iter()
+                .filter(|x| is_active_gateway(&x.settings.gateway))
+                .count();
+        plan.warnings = warnings(&counts, on_windows);
+        plan
+    }
+}
+
+/// Folders, connections and credentials of the parsed file, with warnings.
+fn build(parsed: Parsed, on_windows: bool) -> ImportPlan {
     let nodes = parsed.nodes;
-    let mut c = Counts {
-        passwords: parsed.passwords,
-        ..Counts::default()
-    };
-    let profiles = profile_table(&nodes);
-    let home = homes(&nodes, &mut c);
-    let folder_ids: Vec<Option<Uuid>> = nodes
+    let mut b = Builder::new(&nodes);
+    let home = homes(&nodes, &mut b.counts);
+    let folder_ids: Vec<Option<FolderId>> = nodes
         .iter()
         .enumerate()
         .map(|(i, n)| {
@@ -634,74 +918,69 @@ fn build(parsed: Parsed) -> ImportPlan {
             folder.then(Uuid::new_v4)
         })
         .collect();
-    let mut plan = ImportPlan::default();
     for (i, node) in nodes.iter().enumerate() {
-        if let (Some(id), true) = (folder_ids[i], matches!(node.kind, Kind::File | Kind::Group)) {
-            plan.folders
-                .push(folder_of(node, id, &folder_ids, &home, &profiles, &mut c));
-        }
-        if node.kind == Kind::Server {
-            let folder = home[i].and_then(|h| folder_ids[h]);
-            match server_connection(node, &profiles, &mut c) {
-                Some(mut conn) => {
-                    conn.folder = folder;
-                    plan.connections.push(conn);
+        match node.kind {
+            Kind::File | Kind::Group => {
+                if let Some(id) = folder_ids[i] {
+                    b.folder(i, id, &folder_ids, &home);
                 }
-                None => c.empty_names += 1,
             }
+            Kind::Server => b.server(i, home[i].and_then(|h| folder_ids[h])),
+            Kind::Profile => {}
         }
     }
-    c.gateways = plan
-        .folders
-        .iter()
-        .filter(|f| is_active_gateway(&f.settings.gateway))
-        .count()
-        + plan
-            .connections
-            .iter()
-            .filter(|x| is_active_gateway(&x.settings.gateway))
-            .count();
-    plan.warnings = warnings(&c);
-    plan
+    b.finish(
+        parsed.password_elements,
+        parsed.unreadable_passwords,
+        on_windows,
+    )
 }
 
-/// The folder of a file or group node.
-fn folder_of(
-    node: &Node,
-    id: Uuid,
-    folder_ids: &[Option<Uuid>],
-    home: &[Option<usize>],
-    profiles: &HashMap<String, Login>,
-    c: &mut Counts,
-) -> Folder {
-    let parent = node
-        .parent
-        .and_then(|p| home[p])
-        .and_then(|h| folder_ids[h]);
-    let mut settings = ConnectionSettings::default();
-    apply_settings(node, &mut settings, profiles, c);
-    Folder {
-        id,
-        name: folder_name(value(node, "properties/name")),
-        parent,
-        settings,
-        profile: None,
-    }
-}
-
-/// One warning per kind of thing that was not imported; singular and plural are both written out.
-fn warnings(c: &Counts) -> Vec<String> {
-    let mut out = Vec::new();
-    match c.passwords {
-        0 => {}
-        1 => out.push(
+/// The sentence for passwords that were not imported, in the wording of the older versions.
+fn not_imported_sentence(n: usize) -> Option<String> {
+    match n {
+        0 => None,
+        1 => Some(
             "1 password was not imported, because Windows protects it for one user account."
                 .to_owned(),
         ),
-        n => out.push(format!(
+        n => Some(format!(
             "{n} passwords were not imported, because Windows protects them for one user account."
         )),
     }
+}
+
+/// The password sentences. Off Windows one sentence covers every password that was not
+/// imported. On Windows the unreadable passwords and the gateway or unused ones have their own.
+fn password_warnings(c: &Counts, on_windows: bool) -> Vec<String> {
+    if !on_windows {
+        return not_imported_sentence(c.unreadable + c.other_passwords)
+            .into_iter()
+            .collect();
+    }
+    let unreadable = match c.unreadable {
+        0 => None,
+        1 => Some(
+            "1 password could not be read, because the file protects it with a certificate or another Windows user account."
+                .to_owned(),
+        ),
+        n => Some(format!(
+            "{n} passwords could not be read, because the file protects them with a certificate or another Windows user account."
+        )),
+    };
+    let other = match c.other_passwords {
+        0 => None,
+        1 => Some("1 gateway or unused password was not imported.".to_owned()),
+        n => Some(format!(
+            "{n} gateway or unused passwords were not imported."
+        )),
+    };
+    unreadable.into_iter().chain(other).collect()
+}
+
+/// One warning per kind of thing that was not imported; singular and plural are both written out.
+fn warnings(c: &Counts, on_windows: bool) -> Vec<String> {
+    let mut out: Vec<String> = password_warnings(c, on_windows);
     match c.missing_profiles {
         0 => {}
         1 => out.push("1 entry uses a credentials profile that is not in the file; no user name was taken from it.".to_owned()),
@@ -735,3 +1014,6 @@ fn warnings(c: &Counts) -> Vec<String> {
     }
     out
 }
+
+#[cfg(test)]
+mod tests;

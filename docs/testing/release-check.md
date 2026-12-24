@@ -163,6 +163,8 @@ Use test accounts and test passwords only.
 | G4 | Remove every star, then add one. | **Favorites** disappears completely and comes back. | |
 | G5 | With a folder credential: change the password on the server, connect, sign in with the new password. Choose **Update credential**. | The bar names the credential and its use. The next connections using it sign in without a prompt. With **Save for this connection only**, only this one changes. | |
 | G6 | Run `./test-run.sh`. | The newest test build starts with its own settings; new log lines appear until **Ctrl+C**. | |
+| R1 | Windows, same account that saved the file: import a real `.rdg` with a credentials profile and passwords, tick **Save the N passwords from the file**. Connect. | The preview counts the credentials. **Credentials…** lists them. The connections sign in without asking. | |
+| R2 | macOS: import the same file. Enter one credential's password in **Credentials…**, connect to two servers that use it. | No passwords are imported; the note says so. Both connections sign in with the credential. | |
 
 ### Windows and macOS
 

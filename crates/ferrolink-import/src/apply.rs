@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use ferrolink_core::model::{self, Connection, ConnectionId, Folder, FolderId};
+use ferrolink_core::model::{self, Connection, ConnectionId, Folder, FolderId, Profile, ProfileId};
 use ferrolink_core::store::{Store, StoreError};
 use ferrolink_secrets::{Credentials, SecretKey, SecretStore};
 use uuid::Uuid;
@@ -26,7 +26,7 @@ struct FolderMap {
     new_folders: Vec<Option<Folder>>,
 }
 
-/// Applies a plan: merges folders, skips duplicates, writes once, then the passwords.
+/// Applies a plan: maps the profiles, merges folders, skips duplicates, writes once, then passwords.
 pub(crate) fn apply(
     plan: ImportPlan,
     store: &mut Store,
@@ -43,39 +43,36 @@ pub(crate) fn apply(
         folders,
         connections,
         credentials,
+        profiles,
+        profile_passwords,
         mut warnings,
     } = plan;
+    let profile_map = map_profiles(&profiles, store);
+    let folders = retarget_folders(folders, &profile_map);
+    let connections = retarget_connections(connections, &profile_map);
     let mut map = map_folders(&folders, options.under, store);
     let (conn_folder, conn_index) = connection_folders(&connections, &map, options.under);
-    let combined: Vec<Folder> = store
-        .folders()
-        .iter()
-        .cloned()
-        .chain(map.new_folders.iter().flatten().cloned())
-        .collect();
-    let skipped = if options.skip_existing {
-        find_duplicates(store, &connections, &conn_folder, &combined)
-    } else {
-        vec![false; connections.len()]
-    };
+    let skipped = detect_skipped(store, &connections, &conn_folder, &map, options);
     let created = decide_folders(&mut map, &conn_index, &skipped);
-    let writes_passwords = options.save_passwords;
     let (out_connections, writes) = finish_connections(
         connections,
         &conn_folder,
         &skipped,
         &credentials,
-        writes_passwords,
+        options.save_passwords,
         store,
     );
+    let written = written_profiles(&profile_map, &created, &out_connections);
+    let to_save = if options.save_passwords {
+        passwords_to_save(writes, &profile_passwords, &profile_map, &written)
+    } else {
+        Vec::new()
+    };
     let folder_count = created.len();
     let connection_count = out_connections.len();
-    store.import_batch(created, out_connections)?;
-    let (saved, failed) = if options.save_passwords {
-        save_passwords(secrets, &writes)
-    } else {
-        (0, 0)
-    };
+    let profile_count = written.len();
+    store.import_batch(created, out_connections, written)?;
+    let (saved, failed) = save_passwords(secrets, &to_save);
     if failed > 0 {
         warnings.push(unsaved_password_warning(failed));
     }
@@ -84,8 +81,205 @@ pub(crate) fn apply(
         connections: connection_count,
         skipped_existing: skipped.iter().filter(|s| **s).count(),
         passwords: saved,
+        credentials: profile_count,
         warnings,
     })
+}
+
+/// Where each credentials profile of the plan goes.
+struct ProfileMap {
+    /// Final id of each plan profile: an existing profile of the store, or the new one.
+    target: HashMap<ProfileId, ProfileId>,
+    /// Profiles that are new in the store, with their final ids, in plan order.
+    new: Vec<Profile>,
+}
+
+impl ProfileMap {
+    /// The id that a plan profile id stands for; an id that is not in the plan stays as it is.
+    fn target_of(&self, id: ProfileId) -> ProfileId {
+        self.target.get(&id).copied().unwrap_or(id)
+    }
+}
+
+/// Where one plan profile goes: an existing profile of the store, or a new one with this name.
+enum Placed {
+    Existing(ProfileId),
+    New(String),
+}
+
+/// Lower-case, trimmed form for comparing names and user names.
+fn fold(text: &str) -> String {
+    text.trim().to_lowercase()
+}
+
+/// True when two optional texts are the same, ignoring case; two absent texts are the same.
+fn same_text(a: Option<&str>, b: Option<&str>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => fold(a) == fold(b),
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+/// Finds the profile a plan profile stands for: the store profile with the same name, user
+/// name and domain, or the first free name ("name", "name (2)", ...).
+fn place_profile(profile: &Profile, stored: &[Profile], used_names: &HashSet<String>) -> Placed {
+    let base = profile.name.trim().to_owned();
+    let username = profile.settings.username.as_deref();
+    let domain = profile.settings.domain.as_deref();
+    let mut k = 1usize;
+    loop {
+        let name = if k == 1 {
+            base.clone()
+        } else {
+            format!("{base} ({k})")
+        };
+        let same_name = fold(&name);
+        let found = stored.iter().find(|p| {
+            fold(&p.name) == same_name
+                && same_text(p.settings.username.as_deref(), username)
+                && same_text(p.settings.domain.as_deref(), domain)
+        });
+        if let Some(existing) = found {
+            return Placed::Existing(existing.id);
+        }
+        if !used_names.contains(&same_name) {
+            return Placed::New(name);
+        }
+        k += 1;
+    }
+}
+
+/// Maps every plan profile to an existing store profile or to a new one. A new profile keeps
+/// its plan id unless the store has that id already.
+fn map_profiles(plan: &[Profile], store: &Store) -> ProfileMap {
+    let stored = store.profiles();
+    let mut used_names: HashSet<String> = stored.iter().map(|p| fold(&p.name)).collect();
+    let mut used_ids: HashSet<ProfileId> = stored.iter().map(|p| p.id).collect();
+    let mut map = ProfileMap {
+        target: HashMap::new(),
+        new: Vec::new(),
+    };
+    for profile in plan {
+        match place_profile(profile, stored, &used_names) {
+            Placed::Existing(id) => {
+                map.target.insert(profile.id, id);
+            }
+            Placed::New(name) => {
+                used_names.insert(fold(&name));
+                let id = if used_ids.insert(profile.id) {
+                    profile.id
+                } else {
+                    let fresh = Uuid::new_v4();
+                    used_ids.insert(fresh);
+                    fresh
+                };
+                map.target.insert(profile.id, id);
+                map.new.push(Profile {
+                    id,
+                    name,
+                    settings: profile.settings.clone(),
+                    notes: profile.notes.clone(),
+                });
+            }
+        }
+    }
+    map
+}
+
+/// Folders with their profile ids replaced by the ids of the store.
+fn retarget_folders(folders: Vec<Folder>, map: &ProfileMap) -> Vec<Folder> {
+    folders
+        .into_iter()
+        .map(|mut f| {
+            f.profile = f.profile.map(|id| map.target_of(id));
+            f
+        })
+        .collect()
+}
+
+/// Connections with their profile ids replaced by the ids of the store.
+fn retarget_connections(connections: Vec<Connection>, map: &ProfileMap) -> Vec<Connection> {
+    connections
+        .into_iter()
+        .map(|mut c| {
+            c.profile = c.profile.map(|id| map.target_of(id));
+            c
+        })
+        .collect()
+}
+
+/// The new profiles that a written folder or connection uses. Profiles of nothing written are
+/// not created.
+fn written_profiles(
+    map: &ProfileMap,
+    created: &[Folder],
+    connections: &[Connection],
+) -> Vec<Profile> {
+    let used: HashSet<ProfileId> = created
+        .iter()
+        .filter_map(|f| f.profile)
+        .chain(connections.iter().filter_map(|c| c.profile))
+        .collect();
+    map.new
+        .iter()
+        .filter(|p| used.contains(&p.id))
+        .cloned()
+        .collect()
+}
+
+/// For each connection: true when it is left out because the store has it already. Nothing is
+/// left out unless `skip_existing` is set.
+fn detect_skipped(
+    store: &Store,
+    connections: &[Connection],
+    conn_folder: &[Option<FolderId>],
+    map: &FolderMap,
+    options: &ImportOptions,
+) -> Vec<bool> {
+    if !options.skip_existing {
+        return vec![false; connections.len()];
+    }
+    let combined: Vec<Folder> = store
+        .folders()
+        .iter()
+        .cloned()
+        .chain(map.new_folders.iter().flatten().cloned())
+        .collect();
+    find_duplicates(store, connections, conn_folder, &combined)
+}
+
+/// The passwords to save after the write: the connections' and the written profiles'.
+fn passwords_to_save(
+    connections: Vec<(ConnectionId, Credentials)>,
+    profiles: &[(ProfileId, Credentials)],
+    map: &ProfileMap,
+    written: &[Profile],
+) -> Vec<(SecretKey, Credentials)> {
+    let mut out: Vec<(SecretKey, Credentials)> = connections
+        .into_iter()
+        .map(|(id, creds)| (SecretKey::Connection(id), creds))
+        .collect();
+    out.extend(profile_writes(profiles, map, written));
+    out
+}
+
+/// The passwords of the new profiles that are written, under their final ids.
+fn profile_writes(
+    passwords: &[(ProfileId, Credentials)],
+    map: &ProfileMap,
+    written: &[Profile],
+) -> Vec<(SecretKey, Credentials)> {
+    passwords
+        .iter()
+        .filter_map(|(id, creds)| {
+            let target = map.target_of(*id);
+            written
+                .iter()
+                .any(|p| p.id == target)
+                .then(|| (SecretKey::Profile(target), creds.clone()))
+        })
+        .collect()
 }
 
 /// Lower-case key of a folder: parent and trimmed name.
@@ -362,12 +556,12 @@ fn finish_one(
 /// Writes the passwords; returns (saved, failed). A failure is counted, never raised.
 fn save_passwords(
     secrets: &dyn SecretStore,
-    writes: &[(ConnectionId, Credentials)],
+    writes: &[(SecretKey, Credentials)],
 ) -> (usize, usize) {
     let mut saved = 0;
     let mut failed = 0;
-    for (id, creds) in writes {
-        match secrets.set(&SecretKey::Connection(*id), creds) {
+    for (key, creds) in writes {
+        match secrets.set(key, creds) {
             Ok(()) => saved += 1,
             Err(_) => {
                 tracing::warn!("a password could not be saved during import");
