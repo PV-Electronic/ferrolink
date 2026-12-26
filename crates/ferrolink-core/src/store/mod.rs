@@ -3,6 +3,7 @@
 mod folders;
 mod io;
 mod lock;
+mod restore;
 pub mod state;
 
 use std::fs;
@@ -14,6 +15,7 @@ use serde::{Deserialize, Serialize};
 pub use self::folders::{DeleteFolderMode, DeletedFolder};
 use self::io::FileStamp;
 use self::lock::WriteLock;
+pub use self::restore::{Restore, Restored};
 use crate::model::{
     self, CertPin, Connection, ConnectionId, ConnectionSettings, Folder, FolderId, Profile,
     ProfileId, RecentEntry, ResolvedSettings,
@@ -504,6 +506,11 @@ impl Store {
         self.connections()
             .iter()
             .find(|c| c.name.to_lowercase() == query || c.host.to_lowercase() == query)
+    }
+
+    /// The overrides of the file, `None` when none were ever saved.
+    pub fn default_overrides(&self) -> Option<ConnectionSettings> {
+        self.connections.value.defaults.clone()
     }
 
     /// Preset plus the overrides from the file.

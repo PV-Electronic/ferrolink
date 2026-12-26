@@ -2,6 +2,9 @@
 
 ## Unreleased (1.0)
 
+**Backup**
+- **Backup…** in the top bar saves connections, credentials or both to one file, and restores them. Credentials are encrypted with a password you choose.
+
 **Credentials**
 - **Move Logins Here…** in the Credentials window turns the logins saved on single connections and folders into shared credentials, after a preview.
 - The Credentials window shows **Used by** for the selected credential.

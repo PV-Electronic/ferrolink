@@ -828,3 +828,10 @@ Dependency versions resolved together: `aes-gcm` 0.10.3, `pbkdf2` 0.13.0, `sha1`
 `docs/design/credentials.md`.
 
 Contract change 2026-12-23 (owner approved): `ImportPlan::profiles` and `profile_passwords`, `ImportSummary::credentials`, and `Store::import_batch(folders, connections, profiles)`, all in one write.
+
+## 1.0, backup and restore (2026-12-24)
+
+Additions only. New in `ferrolink-core`: `Store::restore`, `Store::default_overrides`,
+`store::Restore`, `store::Restored`. New module `ferrolink_import::backup` (file format version 1:
+JSON; connections readable, credentials Argon2id and ChaCha20-Poly1305). New dependencies of
+`ferrolink-import`: `argon2`, `chacha20poly1305`, `getrandom`, `serde`, `serde_json`.

@@ -4,6 +4,7 @@
 
 pub mod api;
 mod apply;
+pub mod backup;
 mod dpapi;
 mod mremoteng;
 mod rdcman;

@@ -1,6 +1,7 @@
 //! Owned by T-025: dialogs.
 
 pub mod about;
+pub mod backup;
 pub mod collect_logins;
 pub mod connection_form;
 pub mod credential_form;

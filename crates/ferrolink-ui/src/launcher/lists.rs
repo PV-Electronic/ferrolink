@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
-use egui::{Align, Button, Label, Layout, RichText, Ui};
+use egui::{Align, Button, Color32, Label, Layout, RichText, Stroke, Ui};
 use ferrolink_core::model::{ConnectResult, Connection, ConnectionId};
 use ferrolink_core::store::state::visible_recents;
 use ferrolink_core::store::Store;
@@ -20,11 +20,46 @@ use crate::widgets::{icon_button, muted_label, section_header, star_toggle};
 /// Width of the host column of a saved row, in points.
 const HOST_WIDTH: f32 = 160.0;
 
+/// Where the second column (host, or time of a recent row) starts, from the list's left edge.
+/// Every row uses it, so the columns line up at every depth.
+const SECOND_COLUMN_X: f32 = 540.0;
+
 /// Narrowest the name of a saved row is cut to, in points.
 const NAME_MIN_WIDTH: f32 = 80.0;
 
 /// The reported state of the servers that have a running session, by (host in lower case, port).
 pub type OpenStates = HashMap<(String, u16), SessionState>;
+
+/// Buttons in a row show their frame only under the pointer, so the list stays calm.
+fn quiet_buttons(ui: &mut Ui) {
+    let inactive = &mut ui.visuals_mut().widgets.inactive;
+    inactive.weak_bg_fill = Color32::TRANSPARENT;
+    inactive.bg_stroke = Stroke::NONE;
+}
+
+/// The width of the name column that starts at the cursor, and of the column after it.
+fn column_widths(ui: &Ui) -> (f32, f32) {
+    let gap = ui.spacing().item_spacing.x;
+    let shared = ui.available_width() - gap;
+    // In a narrow window the second column gives way before the name does.
+    let second = (shared - NAME_MIN_WIDTH).clamp(0.0, HOST_WIDTH);
+    let aligned = ui.clip_rect().left() + SECOND_COLUMN_X - ui.cursor().left() - gap;
+    let name = aligned.min(shared - second).max(NAME_MIN_WIDTH);
+    (name, second)
+}
+
+/// A column of fixed width: its content starts at the left and the next column does not move up.
+fn column<R>(ui: &mut Ui, width: f32, height: f32, add: impl FnOnce(&mut Ui) -> R) -> R {
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, height),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            ui.set_min_width(width);
+            add(ui)
+        },
+    )
+    .inner
+}
 
 /// The dot in front of a row: green connected, red error, gray not connected.
 fn state_dot(ui: &mut Ui, open: &OpenStates, host: &str, port: u16, last_failed: bool) {
@@ -233,26 +268,8 @@ pub fn recents(ui: &mut Ui, store: &Store, open: &OpenStates, actions: &mut Vec<
             port: row.port,
         };
         ui.horizontal(|ui| {
+            quiet_buttons(ui);
             state_dot(ui, open, &row.host, row.port, row.failed);
-            let label = ui.selectable_label(false, &row.label);
-            if label.clicked() {
-                actions.push(Action::Connect {
-                    target: row.target.clone(),
-                    admin: false,
-                });
-            }
-            label.context_menu(|ui| {
-                if ui.button("Remove from recent").clicked() {
-                    actions.push(remove.clone());
-                    ui.close();
-                }
-            });
-            let when = relative_time(now, row.at);
-            if row.failed {
-                muted_label(ui, &format!("{when}, last attempt failed"));
-            } else {
-                muted_label(ui, &when);
-            }
             let mut favorite = row.saved.is_some_and(|(_, favorite)| favorite);
             if star_toggle(ui, &mut favorite).clicked() {
                 actions.push(match row.saved {
@@ -275,6 +292,29 @@ pub fn recents(ui: &mut Ui, store: &Store, open: &OpenStates, actions: &mut Vec<
             if icon_button(ui, "\u{1f5d1}", "Remove from recent").clicked() {
                 actions.push(remove.clone());
             }
+            let (name_width, _) = column_widths(ui);
+            let height = ui.spacing().interact_size.y;
+            let label = column(ui, name_width, height, |ui| {
+                ui.add(Button::selectable(false, row.label.as_str()).truncate())
+            });
+            if label.clicked() {
+                actions.push(Action::Connect {
+                    target: row.target.clone(),
+                    admin: false,
+                });
+            }
+            label.context_menu(|ui| {
+                if ui.button("Remove from recent").clicked() {
+                    actions.push(remove.clone());
+                    ui.close();
+                }
+            });
+            let when = relative_time(now, row.at);
+            if row.failed {
+                muted_label(ui, &format!("{when}, last attempt failed"));
+            } else {
+                muted_label(ui, &when);
+            }
         });
     }
     if any && ui.small_button("Clear recent").clicked() {
@@ -282,8 +322,8 @@ pub fn recents(ui: &mut Ui, store: &Store, open: &OpenStates, actions: &mut Vec<
     }
 }
 
-/// One saved connection: state dot, star, name, host, the screen, console and edit buttons, and the context menu. The
-/// name is cut off to the width left over, so a long name never widens the window. The port
+/// One saved connection: state dot, star, the screen, console and edit buttons, name, host and
+/// the context menu. The name is cut off to the width left over, so a long name never widens the window. The port
 /// is the one the connection really uses (its folders and the defaults included).
 pub fn saved_row(
     ui: &mut Ui,
@@ -310,6 +350,7 @@ pub(super) fn saved_row_led(
     let height = metrics(Platform::current()).control_height;
     let mut ids = Vec::new();
     ui.horizontal(|ui| {
+        quiet_buttons(ui);
         if let Some(lead) = lead {
             lead(ui, height);
         }
@@ -320,26 +361,6 @@ pub(super) fn saved_row_led(
         if star.clicked() {
             actions.push(Action::ToggleFavorite(conn.id));
         }
-        // The gaps between the widgets are taken off the name, so the row stays in its width.
-        let gap = ui.spacing().item_spacing.x;
-        let shared = ui.available_width() - 3.0 * height - 4.0 * gap;
-        // In a narrow window the host gives way before the name does.
-        let host_width = (shared - NAME_MIN_WIDTH).clamp(0.0, HOST_WIDTH);
-        let name_width = (shared - host_width).max(NAME_MIN_WIDTH);
-        let row = ui
-            .allocate_ui_with_layout(
-                egui::vec2(name_width, height),
-                Layout::left_to_right(Align::Center),
-                |ui| ui.add(Button::selectable(selected, conn.name.as_str()).truncate()),
-            )
-            .inner;
-        ids.push(row.id);
-        let colour = palette(ui.visuals().dark_mode).muted;
-        ui.allocate_ui_with_layout(
-            egui::vec2(host_width, height),
-            Layout::left_to_right(Align::Center),
-            |ui| ui.add(Label::new(RichText::new(conn.host.as_str()).color(colour)).truncate()),
-        );
         let screen = connect_button(ui, Via::Screen, CONNECT_SCREEN);
         ids.push(screen.id);
         let console = connect_button(ui, Via::Console, CONNECT_CONSOLE);
@@ -352,6 +373,15 @@ pub(super) fn saved_row_led(
         if edit.clicked() {
             actions.push(Action::Edit(conn.id));
         }
+        let (name_width, host_width) = column_widths(ui);
+        let row = column(ui, name_width, height, |ui| {
+            ui.add(Button::selectable(selected, conn.name.as_str()).truncate())
+        });
+        ids.push(row.id);
+        let colour = palette(ui.visuals().dark_mode).muted;
+        column(ui, host_width, height, |ui| {
+            ui.add(Label::new(RichText::new(conn.host.as_str()).color(colour)).truncate())
+        });
         if row.clicked() || screen.clicked() {
             actions.push(Action::Connect {
                 target: LaunchTarget::Saved(conn.id),

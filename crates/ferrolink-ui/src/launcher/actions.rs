@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use egui::Context;
 use ferrolink_core::model::{
@@ -18,6 +19,7 @@ use super::folder_question::{FolderQuestion, QuestionChoice};
 use super::spawn::{file_args, spawn_args, spawn_process, LaunchTarget, DEFAULT_PORT};
 use super::ssh_terminal;
 use crate::dialogs::about::AboutPage;
+use crate::dialogs::backup::BackupDialog;
 use crate::dialogs::connection_form::{parse_host, store_overrides, ConnectionForm};
 use crate::dialogs::credentials::{credentials_available, CredentialsWindow};
 use crate::dialogs::defaults_page::DefaultsPage;
@@ -94,6 +96,8 @@ pub enum Action {
     Credentials,
     /// Open the Help page.
     Help,
+    /// Open the Backup and Restore dialog.
+    Backup,
     /// Copy the script that sets up an SSH server.
     CopySshScript,
 }
@@ -116,6 +120,7 @@ impl Action {
                 | Self::Settings
                 | Self::Credentials
                 | Self::Help
+                | Self::Backup
         )
     }
 }
@@ -185,6 +190,7 @@ impl Launcher {
             Action::CopyHost(host) => ctx.copy_text(host),
             Action::OpenSsh(id) => self.open_ssh(id),
             Action::Help => self.help = Some(HelpPage::default()),
+            Action::Backup => self.open_backup(),
             Action::CopySshScript => {
                 ctx.copy_text(SSH_SETUP_SCRIPT.to_owned());
                 self.toasts.push(
@@ -266,6 +272,7 @@ impl Launcher {
             || self.defaults.is_some()
             || self.about.is_some()
             || self.help.is_some()
+            || self.backup.is_some()
             || self.folder_form.is_some()
             || self.move_dialog.is_some()
             || self.folder_question.is_some()
@@ -277,6 +284,13 @@ impl Launcher {
     fn open_credentials(&mut self) {
         if credentials_available(&self.store) {
             self.credential_window = Some(CredentialsWindow::new());
+        }
+    }
+
+    /// Opens Backup and Restore, unless the store is read-only (public mode).
+    fn open_backup(&mut self) {
+        if credentials_available(&self.store) {
+            self.backup = Some(BackupDialog::new(Arc::clone(&self.import_secrets)));
         }
     }
 

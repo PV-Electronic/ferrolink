@@ -145,22 +145,23 @@ fn rdg_password_warning() {
         <gatewaySettings inherit="None"><hostName>gw.example.com</hostName><gatewayPassword>PLACEHOLDER-2</gatewayPassword></gatewaySettings>"#,
     );
     let plan = plan_of(&text).expect("reads");
-    assert!(
-        plan.warnings.contains(
-            &"3 passwords were not imported, because Windows protects them for one user account."
-                .to_owned()
-        ),
-        "warnings: {:?}",
-        plan.warnings
-    );
-    assert_eq!(
-        plan.warnings
-            .iter()
-            .filter(|w| w.contains("password"))
-            .count(),
-        1,
-        "one warning for all passwords"
-    );
+    // None of the placeholders is a DPAPI blob. On Windows the two logon passwords and the
+    // gateway password get a sentence each; elsewhere one sentence covers all three.
+    let expected: &[&str] = if cfg!(windows) {
+        &[
+            "2 passwords could not be read, because the file protects them with a certificate or another Windows user account.",
+            "1 gateway or unused password was not imported.",
+        ]
+    } else {
+        &["3 passwords were not imported, because Windows protects them for one user account."]
+    };
+    let about_passwords: Vec<&str> = plan
+        .warnings
+        .iter()
+        .map(String::as_str)
+        .filter(|w| w.contains("password"))
+        .collect();
+    assert_eq!(about_passwords, expected);
     assert_eq!(
         plan.connections[0].settings.username.as_deref(),
         Some("alice")
@@ -308,10 +309,12 @@ fn rdg_warnings_singular() {
     assert!(plan
         .warnings
         .contains(&"1 server without a host name was skipped.".to_owned()));
-    assert!(plan.warnings.contains(
-        &"1 password was not imported, because Windows protects it for one user account."
-            .to_owned()
-    ));
+    let password = if cfg!(windows) {
+        "1 password could not be read, because the file protects it with a certificate or another Windows user account."
+    } else {
+        "1 password was not imported, because Windows protects it for one user account."
+    };
+    assert!(plan.warnings.contains(&password.to_owned()));
     assert!(plan.warnings.contains(
         &"1 gateway setting was kept, but FerroLink does not use RD Gateway yet.".to_owned()
     ));

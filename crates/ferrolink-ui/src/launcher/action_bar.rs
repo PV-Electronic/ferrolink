@@ -1,4 +1,5 @@
-//! The top action bar of the launcher: New Connection, Credentials, Settings and Help in one row.
+//! The top action bar of the launcher: New Connection, Credentials, Backup, Settings and Help in
+//! one row.
 //!
 //! The bar is a top panel, so it stays above the scrolling content. Its buttons push the same
 //! actions as the shortcuts and the native menu (`Action::New`, `Action::Credentials`,
@@ -11,8 +12,8 @@ use super::actions::Action;
 use crate::theme::{metrics, Platform};
 use crate::widgets::kbd_hint;
 
-/// Below this width the shortcut hints are hidden, so the three buttons keep their room.
-const HINTS_MIN_WIDTH: f32 = 520.0;
+/// Below this width the shortcut hints are hidden, so the buttons keep their room.
+const HINTS_MIN_WIDTH: f32 = 680.0;
 
 /// Draws the bar as the top panel of the window. `credentials` is false in public (read-only)
 /// mode, where the Credentials button is not offered.
@@ -31,6 +32,10 @@ pub fn show(ui: &mut Ui, credentials: bool, actions: &mut Vec<Action>) {
             }
             if credentials && ui.button("Credentials\u{2026}").clicked() {
                 actions.push(Action::Credentials);
+            }
+            // Backup reads saved passwords, so it goes with the credentials.
+            if credentials && ui.button("Backup\u{2026}").clicked() {
+                actions.push(Action::Backup);
             }
             if ui.button("Settings\u{2026}").clicked() {
                 actions.push(Action::Settings);
@@ -74,7 +79,7 @@ mod tests {
     const START: Vec2 = Vec2::new(820.0, 640.0);
     const MINIMUM: Vec2 = Vec2::new(600.0, 500.0);
     /// A window narrower than the hints need.
-    const NARROW: Vec2 = Vec2::new(450.0, 500.0);
+    const NARROW: Vec2 = Vec2::new(520.0, 500.0);
 
     /// A launcher over a temp store; `read_only` opens the store the way public mode does.
     fn launcher(dir: &std::path::Path, ctx: &Context, read_only: bool) -> Launcher {
@@ -200,6 +205,7 @@ mod tests {
         let buttons = [
             "New Connection\u{2026}",
             "Credentials\u{2026}",
+            "Backup\u{2026}",
             "Settings\u{2026}",
             "Help\u{2026}",
         ];
@@ -213,10 +219,6 @@ mod tests {
                 "cut off: {rect:?}"
             );
         }
-        assert!(
-            find(&shown.nodes, &kbd_text("Ctrl+N")).is_some(),
-            "the hint is hidden at the minimum width"
-        );
 
         let label = bounds(&shown.nodes, LABEL);
         let field = shown
@@ -233,6 +235,15 @@ mod tests {
             (centre(label) - centre(field)).abs() < 2.0,
             "label and field are not on one line"
         );
+    }
+
+    #[test]
+    fn start_window_shows_the_hints() {
+        let ctx = accessible_context();
+        let mut add = |ui: &mut Ui| show(ui, true, &mut Vec::new());
+        let shown = settle(&ctx, START, &mut add);
+        assert!(find(&shown.nodes, &kbd_text("Ctrl+N")).is_some());
+        assert!(bounds(&shown.nodes, "Help\u{2026}").x1 <= f64::from(START.x));
     }
 
     #[test]

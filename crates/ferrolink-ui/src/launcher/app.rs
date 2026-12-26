@@ -22,6 +22,7 @@ use super::spawn::{config_override, LaunchTarget};
 use super::status_bar::{self, StatusInfo};
 use super::tree;
 use crate::dialogs::about::AboutPage;
+use crate::dialogs::backup::BackupDialog;
 use crate::dialogs::connection_form::{ConnectionForm, FormOutcome};
 use crate::dialogs::credentials::{credentials_available, CredentialsWindow};
 use crate::dialogs::defaults_page::{DefaultsOutcome, DefaultsPage};
@@ -52,6 +53,8 @@ pub struct Launcher {
     pub(super) about: Option<AboutPage>,
     /// The Help page while it is open.
     pub(super) help: Option<HelpPage>,
+    /// The Backup and Restore dialog while it is open.
+    pub(super) backup: Option<BackupDialog>,
     /// The folder form (new or edit).
     pub(super) folder_form: Option<FolderForm>,
     /// The dialog that moves a connection to another folder.
@@ -112,6 +115,7 @@ impl Launcher {
             defaults: None,
             about: None,
             help: None,
+            backup: None,
             folder_form: None,
             move_dialog: None,
             folder_question: None,
@@ -199,6 +203,14 @@ impl Launcher {
         }
         if self.help.as_mut().is_some_and(|page| !page.show(ctx)) {
             self.help = None;
+        }
+        let store = &mut self.store;
+        if self
+            .backup
+            .as_mut()
+            .is_some_and(|dialog| !dialog.show(ctx, store))
+        {
+            self.backup = None;
         }
     }
 

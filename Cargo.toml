@@ -129,6 +129,8 @@ russh = "0.66"
 quick-xml = "0.42"
 argon2 = "0.6"
 chacha20poly1305 = "0.11"
+# Salt and nonce of a backup.
+getrandom = "0.4"
 # mRemoteNG import (V-013): AES-GCM with PBKDF2-HMAC-SHA1
 # 0.10 dates from a pre-release pin in ironrdp 0.17 that is gone; C-1 may move to 0.11.
 aes-gcm = "0.10"
