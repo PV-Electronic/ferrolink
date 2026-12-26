@@ -13,7 +13,7 @@ pub(crate) const MAX_RECTS: usize = 16;
 
 impl Framebuffer {
     /// A black, transparent buffer of the given size.
-    pub(crate) fn new(width: u16, height: u16) -> Self {
+    pub fn new(width: u16, height: u16) -> Self {
         Self {
             width,
             height,
