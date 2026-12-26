@@ -1,6 +1,6 @@
 # FerroLink release notes
 
-## 0.9.180 — 2026-12-26
+## 0.9.182 — 2026-12-26
 
 **Backup**
 - **Backup…** in the top bar saves connections, credentials or both to one file, and restores them. Credentials are encrypted with a password you choose.
