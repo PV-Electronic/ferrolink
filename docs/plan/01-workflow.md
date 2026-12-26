@@ -31,7 +31,7 @@ repeat:
   3. For each: set status = in-progress in STATUS.md, then spawn the agent named in the task's "Model"
      in the worktree created for it (do not also set isolation "worktree",
      which would make a second one) and this prompt:
-        "You are the <role> for task <ID>. Work in <worktree path>. Read CLAUDE.md, AGENTS.md, docs/plan/02-contracts.md and
+        "You are the <role> for task <ID>. Work in <worktree path>. Read CONTRIBUTING.md, docs/plan/01-workflow.md (Task rules), docs/plan/02-contracts.md and
          the section '<ID>' in docs/plan/<file>. Implement it on branch task/<ID>-<slug>.
          Finish with the hand-off note docs/handoff/<ID>.md."
      Run them in parallel (background).
@@ -88,3 +88,43 @@ The coordinator keeps one row per task: id, title, wave, model, depends, status 
 ## Spikes
 
 Spikes produce knowledge, not product code. Each writes `docs/notes/<spike-id>.md` with: question, answer (yes/no/partly), evidence, exact crate names and versions, code snippets the follow-up tasks must use, and changes recommended to the plan. Spike code lives in `spikes/<id>/` (excluded from the workspace default members) and is not merged into product crates. The coordinator reads every spike note and updates affected task sections before scheduling dependants.
+
+## Task rules
+
+When a task file and these rules disagree, the task file wins for that task only.
+
+### Scope
+
+- Work on exactly one task id. Read that task in `docs/plan/10-mvp-tasks.md` or `docs/plan/20-v1-tasks.md` in full before writing code.
+- Only create or edit files listed under **Owns** in your task. You may read anything.
+- If you need a change in a file you do not own, stop and write it under "Blocked / requests" in your hand-off note. Do not edit it.
+- Never change a type or signature in `docs/plan/02-contracts.md` or in the code that implements it (`crates/ferrolink-core/src/model.rs`, `crates/*/src/api.rs`). If a contract is wrong, report it; the coordinator creates a contract-change task.
+- Do not add features the task does not ask for. Do not "improve" unrelated code.
+
+### Git
+
+- Work on branch `task/<TASK-ID>-<short-slug>` (for example `task/T-014-cli-parser`). The coordinator creates a git worktree for you.
+- Small commits with messages `<TASK-ID>: <what changed>`.
+- Never force-push, never rewrite history, never merge into `main` yourself. The coordinator merges after review.
+
+### Done and hand-off
+
+Run the three checks of [CONTRIBUTING.md](../../CONTRIBUTING.md#before-you-hand-off) and paste the tail of the output into the hand-off note.
+
+**Automated vs manual "Done when" items.** An item is *manual* when it needs a lab Windows server, a GUI check on an OS you cannot run, real user files, a GitHub Actions run or a release tag. Do what you can (for example a documented command to run), list each manual item under "Manual verification" in the hand-off with the exact steps, and use Status `needs-manual` instead of `ready-for-review`. Reviewers judge only the automated items; manual items are executed by the user or by the acceptance runs T-033 / V-042.
+
+Create `docs/handoff/<TASK-ID>.md`:
+
+```
+# <TASK-ID> hand-off
+Status: ready-for-review | needs-manual | blocked
+Branch: task/...
+Summary: 2–5 lines of what was built.
+Files changed: list
+Tests added: list of test names
+Check output: tail of fmt/clippy/test
+Deviations from task: none | list with reason
+Blocked / requests: none | list
+```
+
+Reviewers do not write feature code. They may fix typos in their own review file only.

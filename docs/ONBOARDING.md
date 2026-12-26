@@ -9,7 +9,7 @@ Welcome. This page gets a new developer from zero to a first merged task. Read i
 | What | Where |
 |---|---|
 | Product spec, decisions, UX | [`docs/plan/00-overview.md`](plan/00-overview.md) |
-| Rules for every contributor (human or AI) | [`AGENTS.md`](../AGENTS.md) |
+| Rules for every contributor | [`CONTRIBUTING.md`](../CONTRIBUTING.md) |
 | Architecture, decisions, process model, data files | [`docs/plan/00-overview.md`](plan/00-overview.md) |
 | How work is scheduled, reviewed, merged | [`docs/plan/01-workflow.md`](plan/01-workflow.md) |
 | Frozen public types and traits between crates | [`docs/plan/02-contracts.md`](plan/02-contracts.md) |
@@ -155,7 +155,7 @@ Config lives beside the program (`config/` next to the executable, so `target/de
    ```
 4. Read the task section, the contracts it uses and any spike notes it references. Implement only the files under **Owns**. Write the tests with exactly the listed names.
 5. Run the three checks (section 3). Commit as `T-014: <what changed>`.
-6. Write `docs/handoff/T-014.md` (template in `AGENTS.md` §7). Status `ready-for-review`, or `needs-manual` if some done criteria need a lab server or another OS.
+6. Write `docs/handoff/T-014.md` (template in [`01-workflow.md`](plan/01-workflow.md#done-and-hand-off)). Status `ready-for-review`, or `needs-manual` if some done criteria need a lab server or another OS.
 7. Review is done by the Sonnet reviewer agent or a teammate, recorded in `docs/reviews/T-014.md`. Fix findings; the coordinator merges.
 
 ### Running the AI workflow (coordinator)
@@ -164,7 +164,7 @@ Open Claude Code in the repo root and say: *"Act as coordinator and continue wit
 
 ## 6. Coding rules in one minute
 
-Full rules: `AGENTS.md`. The ones people trip over:
+Full rules: [`CONTRIBUTING.md`](../CONTRIBUTING.md#code-rules). The ones people trip over:
 
 - No `unwrap()`/`expect()` outside tests. Library errors with `thiserror`, the binary with `anyhow`.
 - Never log, print or `Debug`-format a secret. Secrets are `secrecy::SecretString`.

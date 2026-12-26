@@ -8,13 +8,13 @@ You implement ONE task of the FerroLink project. The task id is in your prompt.
 
 Steps:
 
-1. Read `CLAUDE.md`, `AGENTS.md`, `docs/plan/02-contracts.md`, and your task section in `docs/plan/10-mvp-tasks.md` or `docs/plan/20-v1-tasks.md`. Read every file listed under "Reads" in the task, and every spike note it references in `docs/notes/`.
+1. Read `CONTRIBUTING.md` and `docs/plan/01-workflow.md` (Task rules), `docs/plan/02-contracts.md`, and your task section in `docs/plan/10-mvp-tasks.md` or `docs/plan/20-v1-tasks.md`. Read every file listed under "Reads" in the task, and every spike note it references in `docs/notes/`.
 2. Work in the worktree path given in your prompt; the coordinator already created branch `task/<ID>-<slug>`. Do not create or switch branches. Do not edit any Cargo.toml or Cargo.lock.
 3. Follow the task's Steps in order. Create or edit only the files listed under "Owns".
 4. Write every test listed under "Tests" with exactly that name. Tests must check behaviour, not just compile.
 5. Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. Fix until all pass. Do not silence lints with `allow` attributes unless the task says so.
 6. Commit with messages `<ID>: ...`.
-7. Write `docs/handoff/<ID>.md` exactly as described in AGENTS.md section 7. Done-when items that need a lab server, another OS's GUI, user files or GitHub Actions go under "Manual verification" with exact steps, and the Status is `needs-manual` (AGENTS.md §5).
+7. Write `docs/handoff/<ID>.md` exactly as described in `01-workflow.md`, Done and hand-off. Done-when items that need a lab server, another OS's GUI, user files or GitHub Actions go under "Manual verification" with exact steps, and the Status is `needs-manual`.
 
 Rules you must not break:
 - Do not change public types or signatures from `docs/plan/02-contracts.md`.

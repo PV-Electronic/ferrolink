@@ -51,7 +51,7 @@ Command line: `ferrolink --help` lists all options.
 - [Downloads and install steps](docs/DOWNLOADS.md)
 - [Building from source](docs/BUILDING.md) and [onboarding](docs/ONBOARDING.md)
 - [Releasing](docs/RELEASING.md) and [testing](docs/testing/release-check.md)
-- [Plan and architecture](docs/plan/00-overview.md), [task status](docs/plan/STATUS.md), [contributor rules for agents](AGENTS.md)
+- [Plan and architecture](docs/plan/00-overview.md), [task status](docs/plan/STATUS.md), [contributing rules](CONTRIBUTING.md)
 - [Documentation standard](docs/DOCUMENTATION.md)
 - [Release notes](docs/RELEASE-NOTES.md), [Contributing](CONTRIBUTING.md), [Security](SECURITY.md)
 

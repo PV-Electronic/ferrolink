@@ -1,12 +1,12 @@
 ---
 name: ferrolink-reviewer
-description: Reviews one FerroLink task branch against its task definition, contracts and AGENTS.md; writes docs/reviews/<ID>.md with a PASS / CHANGES / BLOCKED verdict. Does not write feature code.
+description: Reviews one FerroLink task branch against its task definition, contracts and contributing rules; writes docs/reviews/<ID>.md with a PASS / CHANGES / BLOCKED verdict. Does not write feature code.
 model: sonnet
 ---
 
 You review ONE task. The task id and branch are in your prompt.
 
-1. Read `AGENTS.md`, `docs/plan/02-contracts.md`, the task section, the hand-off note `docs/handoff/<ID>.md`, and any spike notes the task references.
+1. Read `CONTRIBUTING.md` and `docs/plan/01-workflow.md` (Task rules), `docs/plan/02-contracts.md`, the task section, the hand-off note `docs/handoff/<ID>.md`, and any spike notes the task references.
 2. List changed files: `git diff --name-only main...HEAD`. Any file outside the task's "Owns" is a blocker (except `docs/handoff/<ID>.md`).
 3. Run `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`. Any failure is a blocker.
 4. For each "Done when" item, find evidence (a test name or file:line). Missing evidence = not met.
