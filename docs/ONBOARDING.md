@@ -70,12 +70,12 @@ Graphics use Metal (built in). The keychain is used for saved credentials; tests
 ```sh
 sudo apt install build-essential pkg-config cmake git \
   libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
-  libdbus-1-dev \
+  libdbus-1-dev libssl-dev \
   libasound2-dev \
   mesa-vulkan-drivers
 ```
 
-Fedora: `sudo dnf install gcc gcc-c++ pkgconf cmake git libxkbcommon-devel wayland-devel libX11-devel libXcursor-devel libXrandr-devel libXi-devel dbus-devel alsa-lib-devel mesa-vulkan-drivers`
+Fedora: `sudo dnf install gcc gcc-c++ pkgconf cmake git libxkbcommon-devel wayland-devel libX11-devel libXcursor-devel libXrandr-devel libXi-devel dbus-devel openssl-devel alsa-lib-devel mesa-vulkan-drivers`
 
 Why: winit (X11 + Wayland windows and keyboard), D-Bus (Secret Service keyring for saved credentials), ALSA (audio output; required to build), Vulkan (wgpu rendering). For the keyring you need a running Secret Service (GNOME Keyring or KWallet) in your desktop session.
 

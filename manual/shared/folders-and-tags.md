@@ -3,6 +3,13 @@
 Use folders to group connections, for example one folder per customer or per site. Use tags to
 mark connections across folders, for example `web` or `production`.
 
+## Highlights
+
+- Folders form a tree and can be nested up to 32 levels.
+- A folder can hold settings and a default credential for everything in it.
+- Tags mark connections across folders; search them with `tag:name`.
+- Deleting a folder with contents asks first.
+
 ## Where the folders are
 
 The **All connections** list shows the folders and connections as a tree.

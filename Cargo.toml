@@ -4,7 +4,7 @@ members = ["crates/*", "apps/*"]
 exclude = ["spikes"]
 
 [workspace.package]
-version = "1.0.178"
+version = "1.0.179"
 edition = "2021"
 license = "MIT"
 authors = ["P. Groner", "with support from Claude Code"]

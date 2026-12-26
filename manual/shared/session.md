@@ -1,5 +1,12 @@
 # The session window
 
+## Highlights
+
+- One window for each server.
+- An action panel for **Ctrl+Alt+Del**, clipboard, zoom and full screen.
+- **Ctrl+Alt+Enter** switches full screen.
+- A new or changed certificate is shown before you sign in.
+
 ## Action panel
 
 The panel offers **Ctrl+Alt+Del**, clipboard on or off, smart sizing, full screen, zoom and

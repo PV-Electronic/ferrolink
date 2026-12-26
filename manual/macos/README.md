@@ -2,10 +2,8 @@
 
 ## Install
 
-The [Releases page](https://github.com/PV-Electronic/ferrolink/releases) has a zip: unpack it and move **FerroLink.app** to **Applications**. The disk image is
-not on that page yet.
-
-Open the disk image and drag **FerroLink** onto **Applications**. The app is not notarised yet: at
+The [Releases page](https://github.com/PV-Electronic/ferrolink/releases) has a disk image and a zip. Open the disk image and drag
+**FerroLink** onto **Applications**, or unpack the zip and move **FerroLink.app** there. The app is not notarised yet: at
 the first start of a downloaded copy, macOS blocks it. Allow it under **System Settings** >
 **Privacy & Security** > **Open Anyway**.
 

@@ -3,6 +3,13 @@
 A credential is a saved sign-in that several connections can share: a name, a user name, a domain,
 a password and notes. The password is kept by your system's password store, not in FerroLink's files.
 
+## Highlights
+
+- One sign-in for several connections, with notes.
+- A folder can have a default credential.
+- A new password applies to everything that uses the credential.
+- Passwords are kept by your system's password store.
+
 ## Open the list
 
 - **macOS** also: the **FerroLink** menu, then **Credentials…**.

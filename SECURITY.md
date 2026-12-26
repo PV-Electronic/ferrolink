@@ -1,6 +1,6 @@
 # Security
 
-FerroLink is in early development and has no release. Do not rely on it to protect real systems or credentials yet.
+FerroLink is in early development. Only the latest release gets fixes. Do not rely on it to protect real systems or credentials yet.
 
 To report a vulnerability, contact the maintainers privately through GitHub. Do not put exploit details, credentials or server addresses in a public issue.
 

@@ -1,5 +1,12 @@
 # Connections
 
+## Highlights
+
+- **Quick connect:** opens a server by name, without saving anything first.
+- Saved connections in folders, with favorites and a recent list.
+- Each row shows its state and opens the remote desktop or a command line.
+- A deleted connection comes back with **Undo**.
+
 ## The bar at the top
 
 **New Connection…**, **Credentials…** and **Settings…** are at the top of the launcher. In

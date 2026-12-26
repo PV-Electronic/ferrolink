@@ -1,24 +1,22 @@
-# FerroLink manual
+<img src="images/app-icon.png" width="64" alt="FerroLink icon">
 
-FerroLink is a remote desktop (RDP) client and connection manager by PV-Electronic.
+# FerroLink user manual
 
-## All systems
+FerroLink is a remote desktop (RDP) client and connection manager by PV-Electronic. This manual describes version 1.0.
+In it, **Ctrl** means the **Cmd** key on macOS unless a page says otherwise.
 
 - [Connections](shared/connections.md): quick connect, saved connections, favorites, recent list
-- [Folders and tags](shared/folders-and-tags.md): folders, settings in folders, tags, search by tag
-- [Credentials](shared/credentials.md): shared sign-ins, folder default, notes, passwords
-- [SSH terminal](shared/ssh-terminal.md): command line on a server, in your own terminal
-- [Import connections](shared/import.md): mRemoteNG, Remote Desktop Connection Manager and .rdp files
+  - [Folders and tags](shared/folders-and-tags.md): folders, settings in folders, search by tag
+  - [Credentials](shared/credentials.md): shared sign-ins, folder default, notes, passwords
+  - [Import connections](shared/import.md): mRemoteNG, Remote Desktop Connection Manager and `.rdp` files
 - [The session window](shared/session.md): action panel, full screen, clipboard, certificates
+  - [SSH terminal](shared/ssh-terminal.md): command line on a server, in your own terminal
+  - [Servers with old security](shared/server-without-tls.md)
+- [Keyboard shortcuts](shared/shortcuts.md)
 - [Help with problems](shared/troubleshooting.md)
-- [Frequently asked questions](shared/faq.md)
-- [Servers with old security](shared/server-without-tls.md)
+- [Questions and answers](shared/faq.md)
 - [About page and updates](shared/about-and-updates.md)
+- Your system: [Windows](windows/README.md), [macOS](macos/README.md), [Linux](linux/README.md)
 
-## Your system
-
-- [Windows](windows/README.md)
-- [macOS](macos/README.md)
-- [Linux](linux/README.md)
-
-In this manual **Ctrl** means the **Cmd** key on macOS unless a page says otherwise.
+Developer team: PV-Electronic, Lyss. Author: P. Groner with support by Claude Code. Contact:
+[info@pv-groner.ch](mailto:info@pv-groner.ch). Licence: [MIT](../LICENSE).

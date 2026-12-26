@@ -1,69 +1,81 @@
+<p align="center"><img src="manual/images/app-icon.png" width="96" alt="FerroLink icon"></p>
+
 # FerroLink
 
-by PV-Electronic. Cross-platform RDP client and connection manager for sysadmins — pure Rust, built on [IronRDP](https://github.com/Devolutions/IronRDP). macOS, Windows, Linux. Drop-in `mstsc` command-line replacement.
+**Your remote desktops and their sign-ins in one place.** A connection manager and RDP client for people who look after
+many servers. Written in Rust on [IronRDP](https://github.com/Devolutions/IronRDP), for Windows, macOS and Linux.
+Free and open source (MIT). By PV-Electronic.
 
-**Status: early development.** See the [release notes](docs/RELEASE-NOTES.md) for what works and what does not.
+[**Download the latest release**](https://github.com/PV-Electronic/ferrolink/releases/latest) · [User manual](manual/README.md) ·
+[All downloads and install steps](docs/DOWNLOADS.md)
 
-## Download
+## What sets FerroLink apart
 
-Release binaries are on the **[Releases page](https://github.com/PV-Electronic/ferrolink/releases)**; the newest one is always at [releases/latest](https://github.com/PV-Electronic/ferrolink/releases/latest).
+| | What you get |
+| --- | --- |
+| **One sign-in for many servers** | Shared credentials with notes; a folder can have a default credential that its connections inherit. |
+| **Bring your list with you** | Import from mRemoteNG, Remote Desktop Connection Manager (`.rdg`) and `.rdp` files, with a preview first. |
+| **Folders that carry settings** | A tree of folders and tags; a connection uses its own value, then its folder's, then the defaults. |
+| **Careful with secrets** | Passwords go to Keychain, Windows Credential Manager or Secret Service, never into FerroLink's files. |
+| **Certificates you see** | A new or changed server certificate is shown to you before anything about your password is sent. |
+| **Also a command line** | One click opens `ssh` in your own terminal. |
+| **Starts like `mstsc`** | `ferrolink /v:server01 /f`, `/admin`, `/public` and `.rdp` files. |
 
-| System | File |
-|---|---|
-| macOS (Apple silicon and Intel) | `FerroLink-<version>-macos-universal.dmg` (disk image) or `FerroLink-<version>-macos-universal.zip` (the app) |
-| Windows, x64 | `FerroLink-<version>-windows-x64-setup.zip` (the setup) or `ferrolink-x86_64-pc-windows-msvc.zip` (standalone exe) |
-| Windows, ARM64 | `ferrolink-aarch64-pc-windows-msvc.zip` |
-| Linux, x64 | `ferrolink-x86_64-unknown-linux-gnu.tar.gz` |
+> **Status:** early development. The downloads are version 0.5.172. Shared credentials, folders, tags, import, the SSH
+> terminal and older-TLS support belong to **1.0**, which is on `main` and not released yet. Linux and Windows are little
+> tried by hand. The builds are not notarised or publisher-signed, so macOS and Windows ask for confirmation at first start.
 
-Each file comes with a `.sha256` checksum. The builds are not notarised or signed by a publisher, so macOS and Windows warn at the first start. How to install: [manual](manual/README.md).
+## Also in the box
 
-- **New here? Start with [docs/ONBOARDING.md](docs/ONBOARDING.md)** — prerequisites, setup, how we work, where the open tasks are.
-- Open tasks: [docs/plan/STATUS.md](docs/plan/STATUS.md)
-- Architecture and decisions: [docs/plan/00-overview.md](docs/plan/00-overview.md)
-- Contributor rules: [AGENTS.md](AGENTS.md)
+- **Sessions.** One window per server, an action panel with Ctrl+Alt+Del, clipboard, zoom and full screen.
+- **Old servers.** Switches per connection for old RDP security and older TLS, off by default, with a warning.
+- **Launcher.** Quick connect, favorites, recent list, search by tag, delete with Undo.
+- **No background traffic.** It looks for a new version only when you press the button.
+
+## Quick start
+
+| | |
+| --- | --- |
+| Quick connect | `Ctrl+K`, type a host, `Enter` |
+| New connection | `Ctrl+N` |
+| Edit / favorite / delete the selected connection | `Ctrl+E` / `Ctrl+D` / `Delete` |
+| Settings | `Ctrl+,` |
+| Full screen in a session | `Ctrl+Alt+Enter` |
+
+On macOS read `Cmd` for `Ctrl`; see [all shortcuts](manual/shared/shortcuts.md).
+Command line: `ferrolink --help` lists all options.
+
+## Documentation
+
+- [User manual](manual/README.md)
+- [Downloads and install steps](docs/DOWNLOADS.md)
+- [Building from source](docs/BUILDING.md) and [onboarding](docs/ONBOARDING.md)
+- [Releasing](docs/RELEASING.md) and [testing](docs/testing/release-check.md)
+- [Plan and architecture](docs/plan/00-overview.md), [task status](docs/plan/STATUS.md), [contributor rules for agents](AGENTS.md)
+- [Documentation standard](docs/DOCUMENTATION.md)
+- [Release notes](docs/RELEASE-NOTES.md), [Contributing](CONTRIBUTING.md), [Security](SECURITY.md)
 
 ## Build
 
-Needs Rust (pinned in `rust-toolchain.toml`) and the system tools listed in [docs/ONBOARDING.md](docs/ONBOARDING.md).
-
 ```sh
-cargo build --workspace
-cargo run -p ferrolink
-```
-
-Checks (also run by CI on Linux, Windows and macOS):
-
-```sh
-cargo fmt --all -- --check
-cargo clippy --workspace --all-targets -- -D warnings
+cargo build --release      # target/release/ferrolink
 cargo test --workspace
-cargo deny check
-cargo audit
 ```
 
-## Layout
+The Rust version is pinned in `rust-toolchain.toml`. System libraries: [docs/BUILDING.md](docs/BUILDING.md).
 
-| Path | Content |
-|---|---|
-| `apps/ferrolink` | the binary |
-| `crates/ferrolink-core` | data model, settings, store, .rdp files, display math |
-| `crates/ferrolink-cli` | command-line parsing |
-| `crates/ferrolink-secrets` | credential storage |
-| `crates/ferrolink-transport` | TCP, TLS, certificate pinning, proxies |
-| `crates/ferrolink-session` | IronRDP session engine |
-| `crates/ferrolink-ui` | egui screens and widgets |
+## Version numbers
 
-## Authors
+`1.0.<build>`: the build number grows by one with every commit. `BUILD` holds it; `scripts/bump-build.py` and the
+pre-commit hook in `.githooks/` keep the crate version in step.
 
-P. Groner, with support from Claude Code. See [AUTHORS.md](AUTHORS.md).
+## Licence
 
-## Licence and legal
+MIT, see [LICENSE](LICENSE), Copyright (c) 2026 PV-Electronic. The software is provided "as is", without warranty.
+Third-party components and their licences: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+Author: P. Groner, supported by [Claude Code](https://claude.com/claude-code). Contact:
+[info@pv-groner.ch](mailto:info@pv-groner.ch).
 
-- [MIT licence](LICENSE), Copyright (c) 2026 PV-Electronic. The software is provided "as is", without warranty of any kind.
-- Dependencies and their licences: [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
-- [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
-- Microsoft, Windows, Remote Desktop and `mstsc` are trademarks of the Microsoft group of companies. Apple and macOS are trademarks of Apple Inc. Linux is a trademark of Linus Torvalds. Other names belong to their owners and are used only to describe compatibility. FerroLink is an independent project, not affiliated with or endorsed by any of them.
-
-## Manual
-
-User documentation, help and FAQ: [manual/](manual/README.md).
+Microsoft, Windows, Remote Desktop and `mstsc` are trademarks of the Microsoft group of companies. Apple and macOS are
+trademarks of Apple Inc. Linux is a trademark of Linus Torvalds. Other names belong to their owners and are used only to
+describe compatibility. FerroLink is an independent project, not affiliated with or endorsed by any of them.

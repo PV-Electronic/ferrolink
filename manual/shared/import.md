@@ -12,6 +12,13 @@ the result.
 To see the imported folders and tags afterwards, read [Folders and tags](folders-and-tags.md).
 Connections in general are on the [Connections](connections.md) page.
 
+## Highlights
+
+- Reads mRemoteNG, Remote Desktop Connection Manager (`.rdg`) and `.rdp` files.
+- Shows a preview before anything is written.
+- Saves passwords only when you tick the box.
+- Never changes the file you import.
+
 ## Start the import
 
 1. On the **All connections** line, choose **Import…**. While the passwords of an earlier import are

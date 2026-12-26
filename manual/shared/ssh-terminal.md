@@ -13,6 +13,13 @@ password to it. The server needs an SSH server, such as OpenSSH Server on Window
 The user name is **SSH user** (under **Advanced**), else the user of the connection's login. The
 port is **SSH port**, 22 unless changed.
 
+## Highlights
+
+- Opens `ssh` in your own terminal with one click.
+- Your keys and terminal settings work as usual.
+- FerroLink does not pass a saved password to it.
+- Includes a script to set up OpenSSH on Windows Server.
+
 ## Set up the server (Windows Server 2012 to 2025)
 
 In FerroLink choose **Help…**, then **Copy Script** (or right-click a connection, **More**,
