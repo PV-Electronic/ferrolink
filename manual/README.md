@@ -2,7 +2,7 @@
 
 # FerroLink user manual
 
-FerroLink is a remote desktop (RDP) client and connection manager by PV-Electronic. This manual describes version 1.0.
+FerroLink is a remote desktop (RDP) client and connection manager by PV-Electronic. This manual describes version 0.9.
 In it, **Ctrl** means the **Cmd** key on macOS unless a page says otherwise.
 
 - [Connections](shared/connections.md): quick connect, saved connections, favorites, recent list

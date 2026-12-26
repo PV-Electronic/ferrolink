@@ -7,5 +7,5 @@
    which the app reads for **Check for updates**.
 5. Work through [testing/release-check.md](testing/release-check.md).
 
-The version is `1.0.<build>` (`BUILD`, raised by the pre-commit hook). A failed tag stays; history is not rewritten.
+The version is `0.9.<build>` (`BUILD`, raised by the pre-commit hook). A failed tag stays; history is not rewritten.
 CI and Integration can also be started by hand on `main` without a release.

@@ -1,6 +1,6 @@
 # FerroLink release notes
 
-## Unreleased (1.0)
+## 0.9.180 — 2026-12-26
 
 **Backup**
 - **Backup…** in the top bar saves connections, credentials or both to one file, and restores them. Credentials are encrypted with a password you choose.
@@ -27,7 +27,7 @@
 - A bar at the top holds **New Connection…**, **Credentials…** and **Settings…**; the field below is labelled **Quick connect:**.
 - **All connections** is drawn as a tree with arrows, icons and guide lines. Each folder line has a **+** button (**Add New Connection**).
 - **Favorites** is shown only when a connection is a favorite.
-- The version is now 1.0.<build>.
+- The version is now 0.9.<build>.
 
 **Sign-in**
 - After a shared credential was refused, FerroLink offers to update it when you sign in with the same user.

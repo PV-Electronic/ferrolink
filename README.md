@@ -18,12 +18,12 @@ Free and open source (MIT). By PV-Electronic.
 | **Folders that carry settings** | A tree of folders and tags; a connection uses its own value, then its folder's, then the defaults. |
 | **Careful with secrets** | Passwords go to Keychain, Windows Credential Manager or Secret Service, never into FerroLink's files. |
 | **Certificates you see** | A new or changed server certificate is shown to you before anything about your password is sent. |
+| **Backup and restore** | Connections, credentials or both in one file; credentials are encrypted with your password. |
 | **Also a command line** | One click opens `ssh` in your own terminal. |
 | **Starts like `mstsc`** | `ferrolink /v:server01 /f`, `/admin`, `/public` and `.rdp` files. |
 
-> **Status:** early development. The downloads are version 0.5.172. Shared credentials, folders, tags, import, the SSH
-> terminal and older-TLS support belong to **1.0**, which is on `main` and not released yet. Linux and Windows are little
-> tried by hand. The builds are not notarised or publisher-signed, so macOS and Windows ask for confirmation at first start.
+> **Status:** early development, on the way to 1.0. Linux and Windows are little tried by hand. The builds are not
+> notarised or publisher-signed, so macOS and Windows ask for confirmation at first start.
 
 ## Also in the box
 
@@ -66,7 +66,7 @@ The Rust version is pinned in `rust-toolchain.toml`. System libraries: [docs/BUI
 
 ## Version numbers
 
-`1.0.<build>`: the build number grows by one with every commit. `BUILD` holds it; `scripts/bump-build.py` and the
+`0.9.<build>` until 1.0: the build number grows by one with every commit. `BUILD` holds it; `scripts/bump-build.py` and the
 pre-commit hook in `.githooks/` keep the crate version in step.
 
 ## Licence

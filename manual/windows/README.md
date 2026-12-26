@@ -29,5 +29,4 @@ An update or uninstall keeps the `config` folder. Delete it yourself if you no l
 
 ## Keys
 
-The action keys are **Ctrl**. In the published version 0.5.172 a console window opens together
-with FerroLink; closing it closes the program.
+The action keys are **Ctrl**.
