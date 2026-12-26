@@ -17,6 +17,16 @@ if ! grep -q "^## $version " docs/RELEASE-NOTES.md; then
   echo "docs/RELEASE-NOTES.md has no entry for $version" >&2
   exit 1
 fi
+# A full release shows its news on the main page; pre-releases (with "-") are exempt.
+case "$version" in
+  *-*) ;;
+  *)
+    if ! grep -q "^## What's new in $version\$" README.md; then
+      echo "README.md has no section: ## What's new in $version" >&2
+      exit 1
+    fi
+    ;;
+esac
 
 if command -v gitleaks >/dev/null 2>&1; then
   gitleaks git . --redact --no-banner -v

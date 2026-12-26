@@ -9,6 +9,16 @@ Free and open source (MIT). By PV-Electronic.
 [**Download the latest release**](https://github.com/PV-Electronic/ferrolink/releases/latest) · [User manual](manual/README.md) ·
 [All downloads and install steps](docs/DOWNLOADS.md)
 
+## What's new in 0.9.182
+
+- **Backup and restore.** Connections, credentials or both in one file; credentials are encrypted with your password.
+- **Shared credentials.** Turn saved logins into shared ones, see what uses each, set a default on a folder.
+- **SSH terminal.** One click opens `ssh` in your own terminal, with a script that sets up OpenSSH on Windows Server.
+- **Folders, tags and import** from mRemoteNG, Remote Desktop Connection Manager and `.rdp` files.
+- **Older servers** such as Windows Server 2012 R2, with a switch per connection.
+
+All changes: [release notes](docs/RELEASE-NOTES.md).
+
 ## What sets FerroLink apart
 
 | | What you get |

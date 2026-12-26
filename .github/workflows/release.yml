@@ -147,6 +147,24 @@ jobs:
             '{version: $version, released: $released, release_url: $url}' > artifacts/version.json
           cat artifacts/version.json
 
+      # The release description is the section of this version in the release notes.
+      - uses: actions/checkout@v4
+        with:
+          path: source
+          sparse-checkout: |
+            docs
+            README.md
+      - name: Take the release notes and check the README
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#v}"
+          awk -v v="$version" '/^## / { on = ($2 == v); next } on' source/docs/RELEASE-NOTES.md > notes.md
+          grep -q '[^[:space:]]' notes.md || { echo "no release notes for $version" >&2; exit 1; }
+          case "$version" in
+            *-*) ;;
+            *) grep -qx "## What's new in $version" source/README.md || { echo "README.md does not show $version" >&2; exit 1; } ;;
+          esac
+
       - name: List release files
         run: ls -la artifacts
 
@@ -155,4 +173,5 @@ jobs:
           files: artifacts/*
           fail_on_unmatched_files: true
           prerelease: ${{ contains(github.ref_name, '-') }}
+          body_path: notes.md
           generate_release_notes: true

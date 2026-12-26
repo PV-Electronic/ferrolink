@@ -6,6 +6,17 @@
 - Coding and testing rules are below; setup is in [docs/ONBOARDING.md](docs/ONBOARDING.md). Planned tasks follow [docs/plan/01-workflow.md](docs/plan/01-workflow.md).
 - Never commit credentials, keys, or real server names and addresses.
 
+## Full releases
+
+A full release (a `v*` tag without `-`) is done only when this is true and public:
+
+- The build, the tag, the release and `version.json` name the same version, and the tag points at the tested commit.
+- `docs/RELEASE-NOTES.md` has the section `## <version> ` for users; it becomes the release description.
+- `README.md` shows the newest state, with `## What's new in <version>`, before the tag.
+- After publishing: the release is latest and not a draft, its files are there and the README is on `main`.
+
+Steps: [docs/RELEASING.md](docs/RELEASING.md).
+
 ## Toolchain and workspace
 
 - Rust stable, pinned in `rust-toolchain.toml`. Edition 2021.
