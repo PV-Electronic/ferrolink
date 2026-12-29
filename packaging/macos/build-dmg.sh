@@ -98,4 +98,8 @@ mkdir -p "$out_dir"
 out_dir="$(cd "$out_dir" && pwd)"
 rm -f "$out_dir/$name.dmg"
 hdiutil convert -quiet "$work/rw.dmg" -format UDZO -imagekey zlib-level=9 -o "$out_dir/$name.dmg"
+# shellcheck source=packaging/macos/sign.sh
+. "$repo_root/packaging/macos/sign.sh"
+sign "$out_dir/$name.dmg"
+notarise "$out_dir/$name.dmg"
 echo "wrote $out_dir/$name.dmg"
