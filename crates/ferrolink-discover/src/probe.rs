@@ -230,7 +230,8 @@ mod tests {
             .collect();
         assert_eq!(progress.len(), 2);
         assert!(progress.iter().all(|(_, total)| *total == 2));
-        assert_eq!(progress.last(), Some(&(2, 2)));
+        // The workers send in parallel, so the last report to arrive need not be the highest.
+        assert_eq!(progress.iter().max(), Some(&(2, 2)));
     }
 
     #[test]

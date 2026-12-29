@@ -3016,7 +3016,7 @@ mod tests {
 
     /// Size of the windows the tests draw in unless they say otherwise.
     fn draw_size() -> egui::Vec2 {
-        egui::vec2(800.0, 900.0)
+        egui::vec2(800.0, 1100.0)
     }
 
     /// Size of the smallest launcher window.
@@ -3076,13 +3076,14 @@ mod tests {
         frame_in(ctx, draw_size(), vec![button(false)], &mut show)
     }
 
-    /// Frames without input until the dialog has settled in its size and place (about eight).
+    /// Frames without input until the dialog has settled in its size and place. The dialog moves
+    /// a step per frame; with the taller Windows controls it takes a dozen.
     fn settle(
         ctx: &egui::Context,
         size: egui::Vec2,
         mut show: impl FnMut(&egui::Context) -> Option<FormOutcome>,
     ) {
-        for _ in 0..10 {
+        for _ in 0..20 {
             frame_in(ctx, size, vec![], &mut show);
         }
     }

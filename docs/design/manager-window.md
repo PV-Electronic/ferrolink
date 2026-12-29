@@ -26,6 +26,34 @@ sessions). Status: analysis only, nothing here is built.
 | Folder | table of its connections: name, host, credential, state |
 | Connection | settings with their source, credential, last connect, Connect |
 
+## Owner's layout choice (2026-12-29)
+
+This replaces the toolbar-and-top-tabs sketch above for the integrated window. Open sessions are
+listed in the left panel, not in a tab strip.
+
+```
++--------------------+---------------------------------------------------+
+| CONNECTIONS      + |                                                   |
+|   > Azure          |                                                   |
+|   v Lab            |                                                   |
+|       srv01        |   remote desktop of the selected open window      |
+|       srv02        |                                                   |
+|====================|                                                   |
+| OPEN WINDOWS       |                                                   |
+|   srv01          x |                                                   |
+|   srv02          x |                                                   |
+| settings   +       |                                                   |
++--------------------+---------------------------------------------------+
+                     ^ drag to change the width of the left panel
+```
+
+- Left panel: the connections on top, the navigation of the open windows below, and a small row of
+  actions at the bottom. Each open window has a close button; a click shows it on the right.
+- The right side is the session and takes all remaining space.
+- The left panel's width can be dragged and is remembered.
+- Designed for full screen first.
+- Visual model: a sidebar with a "Tabs" list, one highlighted row, and a bottom action row.
+
 ## What exists and what is missing
 
 | Part | Today | Missing |
