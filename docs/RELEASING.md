@@ -30,19 +30,26 @@ Actions:
 | `APPLE_ID` | secret | the Apple ID of the developer account |
 | `APPLE_APP_PASSWORD` | secret | an app-specific password named `ferrolink` of that Apple ID (account.apple.com) |
 
-Set them with `gh`, which asks for each secret value without showing it:
+Export the certificate in **Keychain Access** (`open -a "Keychain Access"`): **login** > **My Certificates**, right-click
+**Developer ID Application** > **Export**, format `.p12`, name `certificate-ferrolink`, on the desktop. Select only
+this certificate: `security export` on the command line can only export all identities at once.
+
+Set the values with `gh`, which asks for each secret without showing it:
 
 ```sh
 gh variable set MACOS_SIGN_IDENTITY --body "Developer ID Application: <name> (<team id>)"
-base64 -i certificate.p12 | gh secret set MACOS_CERTIFICATE_P12
+base64 -i ~/Desktop/certificate-ferrolink.p12 | gh secret set MACOS_CERTIFICATE_P12
 gh secret set MACOS_CERTIFICATE_PASSWORD
 gh secret set APPLE_ID
 gh secret set APPLE_APP_PASSWORD
 ```
 
-`packaging/macos/export-certificate.sh` writes such a `.p12` with only the Developer ID certificate, as
-`~/Desktop/certificate-ferrolink.p12`. Delete the `.p12` afterwards. Start the workflow by hand before the first tag (dry run: builds and signs,
-publishes nothing). A tag fails when the variable is missing.
+First check that `gh secret list` shows all four secrets. Only then delete `certificate-ferrolink.p12` from the desktop:
+it holds the private signing key.
+
+GitHub shows names only, so start the workflow by hand before the first tag (dry run: builds, signs and notarises,
+publishes nothing). `scripts/pre-release.sh` checks that the variable and the secrets exist; a tag fails without the
+variable.
 
 A signed and notarised build on a Mac, with a profile stored once (it asks for the app-specific password):
 

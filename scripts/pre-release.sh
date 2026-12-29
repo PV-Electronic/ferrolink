@@ -28,6 +28,25 @@ case "$version" in
     ;;
 esac
 
+# The release workflow signs and notarises the macOS build and fails without these (docs/RELEASING.md).
+if ! command -v gh >/dev/null 2>&1; then
+  echo "gh is not installed: it is needed to check the signing secrets on GitHub" >&2
+  exit 1
+fi
+if ! variables=$(gh variable list --json name --jq '.[].name') || ! secrets=$(gh secret list --json name --jq '.[].name'); then
+  echo "cannot read the GitHub variables and secrets: check gh auth status" >&2
+  exit 1
+fi
+missing=""
+printf '%s\n' "$variables" | grep -qx MACOS_SIGN_IDENTITY || missing="$missing MACOS_SIGN_IDENTITY"
+for name in MACOS_CERTIFICATE_P12 MACOS_CERTIFICATE_PASSWORD APPLE_ID APPLE_APP_PASSWORD; do
+  printf '%s\n' "$secrets" | grep -qx "$name" || missing="$missing $name"
+done
+if [ -n "$missing" ]; then
+  echo "missing on GitHub:$missing (docs/RELEASING.md)" >&2
+  exit 1
+fi
+
 if command -v gitleaks >/dev/null 2>&1; then
   gitleaks git . --redact --no-banner -v
 else

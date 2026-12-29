@@ -2057,7 +2057,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink"
-version = "0.9.184"
+version = "0.9.185"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -2082,7 +2082,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-cli"
-version = "0.9.184"
+version = "0.9.185"
 dependencies = [
  "ferrolink-core",
  "proptest",
@@ -2093,7 +2093,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-core"
-version = "0.9.184"
+version = "0.9.185"
 dependencies = [
  "chrono",
  "criterion",
@@ -2109,7 +2109,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-discover"
-version = "0.9.184"
+version = "0.9.185"
 dependencies = [
  "crossbeam-channel",
  "if-addrs 0.16.0",
@@ -2120,7 +2120,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-import"
-version = "0.9.184"
+version = "0.9.185"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2",
@@ -2145,7 +2145,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-secrets"
-version = "0.9.184"
+version = "0.9.185"
 dependencies = [
  "ferrolink-core",
  "keyring",
@@ -2162,7 +2162,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-session"
-version = "0.9.184"
+version = "0.9.185"
 dependencies = [
  "chrono",
  "crossbeam-channel",
@@ -2195,7 +2195,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-transport"
-version = "0.9.184"
+version = "0.9.185"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2231,7 +2231,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-ui"
-version = "0.9.184"
+version = "0.9.185"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2275,7 +2275,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-vnc"
-version = "0.9.184"
+version = "0.9.185"
 dependencies = [
  "aes 0.9.4",
  "crossbeam-channel",
