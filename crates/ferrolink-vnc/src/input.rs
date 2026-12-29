@@ -199,6 +199,64 @@ mod tests {
     }
 
     #[test]
+    fn release_all_releases_held_characters() {
+        let mut input = input();
+        let mut out = Vec::new();
+        input.event(
+            InputEvent::Unicode {
+                ch: '@',
+                down: true,
+            },
+            &mut out,
+        );
+        assert_eq!(out, key_event(u32::from(b'@'), true));
+        out.clear();
+        input.release_all(&mut out);
+        assert_eq!(out, key_event(u32::from(b'@'), false));
+        out.clear();
+        // The release after the reset sends nothing more.
+        input.event(
+            InputEvent::Unicode {
+                ch: '@',
+                down: false,
+            },
+            &mut out,
+        );
+        assert_eq!(out, key_event(u32::from(b'@'), false));
+    }
+
+    #[test]
+    fn command_and_option_keys_use_the_mapping() {
+        let keys = KeyMapping::default();
+        // Command: the Windows key scan codes (Mac Command on a Windows client, Super on Linux).
+        assert_eq!(scancode_keysym(0x5B, true, &keys), Some(0xFFEB));
+        assert_eq!(scancode_keysym(0x5C, true, &keys), Some(0xFFEB));
+        // Option: Alt scan code (Mac Option on a Windows client).
+        assert_eq!(scancode_keysym(0x38, false, &keys), Some(0xFFE9));
+        // A character typed with Command held: Command down, then the letter.
+        let mut input = Input::new(keys);
+        let mut out = Vec::new();
+        input.event(
+            InputEvent::Key {
+                scancode: 0x5B,
+                extended: true,
+                down: true,
+            },
+            &mut out,
+        );
+        input.event(
+            InputEvent::Unicode {
+                ch: 'c',
+                down: true,
+            },
+            &mut out,
+        );
+        let mut expected = key_event(0xFFEB, true).to_vec();
+        expected.extend_from_slice(&key_event(u32::from(b'c'), true));
+        assert_eq!(out, expected);
+    }
+
+    #[test]
     fn key_up_sends_the_same_keysym_as_down() {
         let mut input = input();
         let mut out = Vec::new();

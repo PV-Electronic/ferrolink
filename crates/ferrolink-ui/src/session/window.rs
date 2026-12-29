@@ -19,11 +19,13 @@ use parking_lot::Mutex;
 use winit::application::ApplicationHandler;
 use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop, EventLoopProxy};
-use winit::keyboard::{KeyCode, ModifiersState, PhysicalKey};
+use winit::keyboard::{Key, KeyCode, ModifiersState, PhysicalKey};
+use winit::platform::modifier_supplement::KeyEventExtModifierSupplement;
 use winit::window::{CursorIcon, CustomCursor, Fullscreen, WindowId};
 
 use super::keymap;
 use super::render::Gfx;
+use super::vnc_keys::{ClientOs, KeyPress, Logical, VncKeys};
 use crate::theme;
 
 /// The data the window draws. The session task implements it; tests use a fake.
@@ -51,6 +53,8 @@ pub struct WindowOptions {
     pub smart_sizing: bool,
     /// Text on the Dock icon (macOS).
     pub badge: Option<String>,
+    /// Send printable keys as characters of the local layout (VNC) instead of scan codes (RDP).
+    pub vnc_keys: bool,
 }
 
 impl Default for WindowOptions {
@@ -61,6 +65,7 @@ impl Default for WindowOptions {
             initial_client: None,
             smart_sizing: false,
             badge: None,
+            vnc_keys: false,
         }
     }
 }
@@ -256,6 +261,37 @@ impl InputMapper {
     }
 }
 
+/// The local key event as the VNC key logic needs it.
+fn vnc_press(code: KeyCode, event: &winit::event::KeyEvent) -> KeyPress {
+    KeyPress {
+        code,
+        logical: logical_of(&event.logical_key),
+        base: single_char(&event.key_without_modifiers()),
+        down: event.state == ElementState::Pressed,
+        repeat: event.repeat,
+    }
+}
+
+fn logical_of(key: &Key) -> Logical {
+    match key {
+        Key::Dead(_) => Logical::Dead,
+        Key::Character(_) => single_char(key).map_or(Logical::Other, Logical::Char),
+        _ => Logical::Other,
+    }
+}
+
+/// The character of a key that produces exactly one character.
+fn single_char(key: &Key) -> Option<char> {
+    let Key::Character(text) = key else {
+        return None;
+    };
+    let mut chars = text.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) => Some(c),
+        _ => None,
+    }
+}
+
 /// Ctrl+Alt+Enter everywhere, Cmd+Ctrl+F also on macOS.
 pub fn is_fullscreen_shortcut(code: KeyCode, mods: ModifiersState, macos: bool) -> bool {
     let enter = matches!(code, KeyCode::Enter | KeyCode::NumpadEnter);
@@ -301,6 +337,8 @@ pub struct SessionWindow {
     control: WindowControl,
     mapper: InputMapper,
     modifiers: ModifiersState,
+    /// Key state of a VNC session; `None` for RDP.
+    vnc_keys: Option<VncKeys>,
     gfx: Option<Gfx>,
     repaint_at: Option<Instant>,
     error: Option<anyhow::Error>,
@@ -328,12 +366,14 @@ impl SessionWindow {
             proxy: event_loop.create_proxy(),
         };
         let smart = options.smart_sizing;
+        let vnc_keys = options.vnc_keys.then(|| VncKeys::new(ClientOs::current()));
         Self {
             source,
             options,
             control,
             mapper: InputMapper::new((0, 0), (1, 1), smart),
             modifiers: ModifiersState::empty(),
+            vnc_keys,
             gfx: None,
             repaint_at: None,
             error: None,
@@ -574,14 +614,27 @@ impl SessionWindow {
                     Self::toggle_fullscreen(gfx);
                 }
                 // The modifiers went to the server already: release them there.
-                self.input(vec![InputEvent::ReleaseAllKeys]);
+                self.release_all_keys();
             }
+            return;
+        }
+        if let Some(keys) = self.vnc_keys.as_mut() {
+            let events = keys.key(vnc_press(code, event));
+            self.input(events);
             return;
         }
         if let Some(input) = InputMapper::key(code, down, event.repeat) {
             self.input(vec![input]);
         }
         // Never log key codes, mapped or not: the log would record passwords.
+    }
+
+    /// Releases every key on the server and forgets the local key state.
+    fn release_all_keys(&mut self) {
+        if let Some(keys) = self.vnc_keys.as_mut() {
+            keys.reset();
+        }
+        self.input(vec![InputEvent::ReleaseAllKeys]);
     }
 
     fn handle_event(&mut self, event_loop: &ActiveEventLoop, event: WindowEvent) {
@@ -607,6 +660,9 @@ impl SessionWindow {
             }
             WindowEvent::ModifiersChanged(mods) => self.modifiers = mods.state(),
             WindowEvent::Focused(false) => {
+                if let Some(keys) = self.vnc_keys.as_mut() {
+                    keys.reset();
+                }
                 if let Some(callback) = self.on_focus_lost.as_mut() {
                     callback();
                 }

@@ -23,6 +23,7 @@ use crate::dialogs::backup::BackupDialog;
 use crate::dialogs::connection_form::{parse_host, store_overrides, ConnectionForm};
 use crate::dialogs::credentials::{credentials_available, CredentialsWindow};
 use crate::dialogs::defaults_page::DefaultsPage;
+use crate::dialogs::discover::DiscoverDialog;
 use crate::dialogs::folder_form::FolderForm;
 use crate::dialogs::help::{HelpPage, SSH_SETUP_SCRIPT};
 use crate::dialogs::move_dialog::MoveDialog;
@@ -98,6 +99,8 @@ pub enum Action {
     Help,
     /// Open the Backup and Restore dialog.
     Backup,
+    /// Open the Search Network dialog. Nothing is searched until its Search button is pressed.
+    SearchNetwork,
     /// Copy the script that sets up an SSH server.
     CopySshScript,
 }
@@ -121,6 +124,7 @@ impl Action {
                 | Self::Credentials
                 | Self::Help
                 | Self::Backup
+                | Self::SearchNetwork
         )
     }
 }
@@ -191,6 +195,7 @@ impl Launcher {
             Action::OpenSsh(id) => self.open_ssh(id),
             Action::Help => self.help = Some(HelpPage::default()),
             Action::Backup => self.open_backup(),
+            Action::SearchNetwork => self.discover = Some(DiscoverDialog::new()),
             Action::CopySshScript => {
                 ctx.copy_text(SSH_SETUP_SCRIPT.to_owned());
                 self.toasts.push(
@@ -278,6 +283,7 @@ impl Launcher {
             || self.folder_question.is_some()
             || self.import.as_ref().is_some_and(|wizard| wizard.open)
             || self.credential_window.is_some()
+            || self.discover.is_some()
     }
 
     /// Opens the credentials window, unless the store is read-only (public mode).
@@ -294,14 +300,52 @@ impl Launcher {
         }
     }
 
-    /// Opens the platform's terminal with `ssh` to the connection.
+    /// Opens the platform's terminal with `ssh` to the connection. When neither the settings nor
+    /// a cached login name the user, the saved login is read on a thread first.
     fn open_ssh(&mut self, id: ConnectionId) {
         let Some(conn) = self.store.get(id) else {
             return;
         };
-        let target = ssh_terminal::target(&self.store, conn);
-        if let Err(message) = ssh_terminal::open(&conn.name, &target) {
+        let cached = self
+            .credentials
+            .get(&id)
+            .map(ssh_terminal::Login::from_credentials);
+        let target = ssh_terminal::target(&self.store, conn, cached.as_ref());
+        if target.user.is_some() || cached.is_some() {
+            self.open_ssh_target(id, &target);
+            return;
+        }
+        let (secrets, ctx) = self.credential_jobs.handles();
+        match ssh_terminal::OwnLoginLookup::start(secrets, ctx, id) {
+            Some(lookup) => self.ssh_lookups.push((id, lookup)),
+            None => self.open_ssh_target(id, &target),
+        }
+    }
+
+    /// Starts `ssh` for `target`, showing a toast when no terminal opens.
+    fn open_ssh_target(&mut self, id: ConnectionId, target: &ssh_terminal::Target) {
+        let Some(conn) = self.store.get(id) else {
+            return;
+        };
+        if let Err(message) = ssh_terminal::open(&conn.name, target) {
             self.toasts.push(message, None);
+        }
+    }
+
+    /// Opens the SSH terminals that waited for a saved login read.
+    pub(super) fn poll_ssh_lookups(&mut self) {
+        let waiting = std::mem::take(&mut self.ssh_lookups);
+        for (id, lookup) in waiting {
+            match lookup.poll() {
+                None => self.ssh_lookups.push((id, lookup)),
+                Some(login) => {
+                    let Some(conn) = self.store.get(id) else {
+                        continue;
+                    };
+                    let target = ssh_terminal::target(&self.store, conn, login.as_ref());
+                    self.open_ssh_target(id, &target);
+                }
+            }
         }
     }
 
@@ -349,7 +393,7 @@ impl Launcher {
         let (host, port) = match target {
             LaunchTarget::Saved(id) => {
                 let conn = self.store.get(*id)?;
-                (conn.host.as_str(), self.store.resolve(conn).port)
+                (conn.host.as_str(), self.store.server_port(conn))
             }
             LaunchTarget::Host(input) => (input.host.as_str(), input.port.unwrap_or(DEFAULT_PORT)),
         };

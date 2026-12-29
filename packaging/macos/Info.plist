@@ -19,13 +19,21 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>0.9.183</string>
+	<string>0.9.184</string>
 	<key>CFBundleVersion</key>
-	<string>0.9.183</string>
+	<string>0.9.184</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>11.0</string>
 	<key>NSHighResolutionCapable</key>
 	<true/>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>FerroLink connects to computers on your local network and searches them when you ask it to.</string>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_rfb._tcp</string>
+		<string>_ssh._tcp</string>
+		<string>_rdp._tcp</string>
+	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

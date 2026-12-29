@@ -25,7 +25,9 @@ mod render;
 pub mod save_bar;
 #[doc(hidden)]
 pub mod testing;
+mod vnc_keys;
 #[doc(hidden)]
+pub mod vnc_start;
 pub mod window;
 
 use std::cell::RefCell;
@@ -34,10 +36,12 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use egui::{Align2, Area, Context, Id, Order};
+use ferrolink_core::model::Protocol;
 use ferrolink_session::api::{
     spawn_session, Framebuffer, Rect, SecurityInfo, SessionCommand, SessionConfig, SessionEvent,
     SessionHandle,
 };
+use ferrolink_vnc::spawn_vnc;
 use parking_lot::Mutex;
 
 use self::cert_dialog::LegacyChoice;
@@ -109,7 +113,11 @@ impl LivePorts {
 
 impl Ports for LivePorts {
     fn start(&mut self, config: SessionConfig) {
-        let handle = spawn_session(config, &self.runtime);
+        let handle = if config.protocol == Protocol::Vnc {
+            spawn_vnc(vnc_start::vnc_config(config))
+        } else {
+            spawn_session(config, &self.runtime)
+        };
         self.shared.borrow_mut().framebuffer = Arc::clone(&handle.framebuffer);
         self.handle = Some(handle);
     }
@@ -180,6 +188,7 @@ enum DialogKey {
     Prompt(u32),
     Cert,
     Legacy,
+    Vnc,
 }
 
 /// Draws the controller's state every frame.
@@ -283,7 +292,7 @@ impl Overlay {
             ctx.request_repaint_after(CLIPBOARD_POLL);
         }
         if let Some(security) = ctrl.security() {
-            security_details(ctx, security, &mut self.show_details);
+            security_details(ctx, security, ctrl.is_vnc(), &mut self.show_details);
         }
     }
 
@@ -293,6 +302,7 @@ impl Overlay {
             Phase::NeedCredentials => Some(DialogKey::Prompt(ctrl.prompt_serial())),
             Phase::CertPrompt => Some(DialogKey::Cert),
             Phase::LegacyPrompt => Some(DialogKey::Legacy),
+            Phase::VncPrompt => Some(DialogKey::Vnc),
             _ => None,
         }
     }
@@ -331,6 +341,11 @@ impl Overlay {
             Some(DialogKey::Legacy) => match cert_dialog::legacy_warning(ctx, &host) {
                 Some(LegacyChoice::ConnectAnyway) => ctrl.decide_legacy(true),
                 Some(LegacyChoice::Cancel) => ctrl.decide_legacy(false),
+                None => {}
+            },
+            Some(DialogKey::Vnc) => match cert_dialog::vnc_warning(ctx) {
+                Some(LegacyChoice::ConnectAnyway) => ctrl.decide_vnc(true),
+                Some(LegacyChoice::Cancel) => ctrl.decide_vnc(false),
                 None => {}
             },
             None => self.prompt = None,
@@ -468,10 +483,14 @@ pub fn security_lines(security: &SecurityInfo) -> Vec<String> {
     lines
 }
 
-fn security_details(ctx: &Context, security: &SecurityInfo, open: &mut bool) {
+fn security_details(ctx: &Context, security: &SecurityInfo, vnc: bool, open: &mut bool) {
     centered_window("Security details")
         .open(open)
         .show(ctx, |ui| {
+            if vnc {
+                ui.label("Not encrypted: VNC sends the screen and input without encryption.");
+                return;
+            }
             for line in security_lines(security) {
                 ui.label(line);
             }
@@ -516,6 +535,7 @@ pub fn run_window(mut deps: SessionWindowDeps) -> anyhow::Result<i32> {
         initial_client: None,
         smart_sizing: true,
         badge: Some(badge),
+        vnc_keys: deps.connection.protocol == Protocol::Vnc,
     };
     let source = LiveSource {
         shared: Rc::clone(&shared),

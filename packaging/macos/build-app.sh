@@ -1,11 +1,9 @@
 #!/usr/bin/env bash
-# Builds an unsigned FerroLink.app from a compiled `ferrolink` binary and zips it.
+# Builds FerroLink.app from a compiled `ferrolink` binary and zips it.
 #
 # Usage: packaging/macos/build-app.sh <ferrolink-binary> <version> <target-triple> <output-dir>
 #
-# The bundle is signed with a Developer ID certificate if the keychain has one, otherwise ad hoc
-# (see below). Without notarisation Gatekeeper still blocks the first start of a downloaded copy;
-# notarisation is task V-040.
+# The bundle is signed, and notarised when a notary profile is set: see sign.sh.
 # The zip holds one folder, FerroLink-<version>-<target>/, with FerroLink.app, LICENSE and
 # THIRD-PARTY-NOTICES.md and THIRD-PARTY-LICENSES.txt beside it.
 set -euo pipefail
@@ -49,32 +47,15 @@ plutil -lint "$app/Contents/Info.plist" >/dev/null
 
 cp "$repo_root/LICENSE" "$repo_root/THIRD-PARTY-NOTICES.md" "$licenses" "$stage/$name/"
 
-# Signing decides whether "Always Allow" on a saved password survives the next build. macOS keeps
-# that answer per Team ID, which only an Apple-issued certificate has; an ad-hoc or self-signed
-# build is remembered by its code hash, so every new build asks again.
-# CODESIGN_IDENTITY wins ("-" forces ad hoc). Otherwise a "Developer ID Application" certificate
-# in the keychain is used if there is exactly one kind of it, else the signature is ad hoc.
-identity="${CODESIGN_IDENTITY:-}"
-timestamp=()
-if [ -z "$identity" ]; then
-    found="$(security find-identity -v -p codesigning |
-        sed -n 's/.*"\(Developer ID Application: .*\)"$/\1/p' | sort -u)"
-    if [ -n "$found" ] && [ "$(printf '%s\n' "$found" | wc -l)" -eq 1 ]; then
-        identity="$found"
-        # A local build needs no trusted time stamp, which would mean a call to Apple.
-        timestamp=(--timestamp=none)
-        echo "signing with the Developer ID certificate from the keychain"
-    else
-        identity="-"
-        echo "signing ad hoc: macOS will ask for saved passwords again after each build"
-    fi
-fi
-codesign --force --sign "$identity" ${timestamp[@]+"${timestamp[@]}"} "$app"
-codesign --verify --verbose=2 "$app"
+# shellcheck source=packaging/macos/sign.sh
+. "$repo_root/packaging/macos/sign.sh"
+sign "$app"
+notarise "$app"
 
 mkdir -p "$out_dir"
 out_dir="$(cd "$out_dir" && pwd)"
 zip_path="$out_dir/$name.zip"
 rm -f "$zip_path"
-(cd "$stage" && zip -r -X -q "$zip_path" "$name")
+# ditto keeps what the signature and the stapled ticket need.
+ditto -c -k --norsrc --keepParent "$stage/$name" "$zip_path"
 echo "wrote $zip_path"

@@ -401,6 +401,47 @@ async fn apple_login_encrypts_the_credentials() {
 }
 
 #[tokio::test]
+async fn refused_apple_login_names_the_server_facts() {
+    let (client_io, mut server) = tokio::io::duplex(1 << 16);
+    let client = start(config("alice", "hunter2"), client_io);
+    let fake = tokio::spawn(async move {
+        server.write_all(b"RFB 003.008\n").await.expect("version");
+        let mut version = [0u8; 12];
+        server
+            .read_exact(&mut version)
+            .await
+            .expect("client version");
+        server.write_all(&[3, 1, 2, 30]).await.expect("types");
+        let mut chosen = [0u8; 1];
+        server.read_exact(&mut chosen).await.expect("chosen");
+        assert_eq!(chosen[0], 30);
+        server.write_all(&2u16.to_be_bytes()).await.expect("gen");
+        server.write_all(&64u16.to_be_bytes()).await.expect("len");
+        server.write_all(&[0xFF; 64]).await.expect("prime");
+        server
+            .write_all(&padded_bytes(&[3], 64))
+            .await
+            .expect("public");
+        let mut answer = [0u8; 192];
+        server.read_exact(&mut answer).await.expect("answer");
+        server.write_all(&1u32.to_be_bytes()).await.expect("result");
+        let reason = b"Authentication failed.";
+        let len = u32::try_from(reason.len()).expect("length");
+        server.write_all(&len.to_be_bytes()).await.expect("len");
+        server.write_all(reason).await.expect("reason");
+    });
+    let reason = next_disconnect(&client).await;
+    fake.await.expect("fake server");
+    assert_eq!(
+        reason,
+        DisconnectReason::AuthFailed(
+            "Authentication failed. (method 30, key 64 bytes, generator 2, server offered [1, 2, 30])"
+                .to_owned()
+        )
+    );
+}
+
+#[tokio::test]
 async fn vnc_password_challenge_uses_des() {
     let (client_io, mut server) = tokio::io::duplex(1 << 16);
     let client = start(config("", "secret"), client_io);

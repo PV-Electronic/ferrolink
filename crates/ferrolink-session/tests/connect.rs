@@ -42,6 +42,7 @@ fn config(port: u16, pin: Option<CertPin>, legacy_security: bool) -> SessionConf
         require_nla: true,
         legacy_security,
         older_tls: false,
+        protocol: ferrolink_core::model::Protocol::Rdp,
     }
 }
 

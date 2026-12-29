@@ -118,6 +118,7 @@ impl Demo {
             scale_percent: self.scale_percent,
             smart_available: self.server_resizes,
             zoom_available: self.server_resizes,
+            vnc: false,
         };
         if let Some(action) = self.toolbar.show(ctx, &info) {
             self.apply(action);

@@ -13,9 +13,11 @@ workspace = true
 
 [dependencies]
 ferrolink-core.workspace = true
+ferrolink-discover.workspace = true
 ferrolink-import.workspace = true
 ferrolink-secrets.workspace = true
 ferrolink-session.workspace = true
+ferrolink-vnc.workspace = true
 ferrolink-transport.workspace = true
 anyhow.workspace = true
 arboard.workspace = true

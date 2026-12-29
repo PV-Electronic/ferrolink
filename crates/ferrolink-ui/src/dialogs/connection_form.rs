@@ -13,7 +13,7 @@ use egui::{
 use ferrolink_core::display::PRESETS;
 use ferrolink_core::model::{
     resolve, ClipboardMode, ColorDepth, Connection, ConnectionId, ConnectionSettings, DisplayMode,
-    FolderId, Gateway, PqPolicy, ResolvedSettings,
+    FolderId, Gateway, PqPolicy, Protocol, ResolvedSettings, VNC_DEFAULT_PORT,
 };
 use ferrolink_core::store::Store;
 
@@ -81,6 +81,17 @@ pub(crate) const LEGACY_SWITCH: &str = "Allow old, insecure RDP security";
 
 /// Label of the older TLS switch.
 const OLDER_TLS_SWITCH: &str = "Allow older TLS encryption";
+/// Label of the protocol drop-down entries.
+pub(crate) fn protocol_label(protocol: Protocol) -> &'static str {
+    match protocol {
+        Protocol::Rdp => "Remote Desktop (RDP)",
+        Protocol::Vnc => "Mac Screen Sharing (VNC)",
+    }
+}
+/// Label of the VNC switch that skips the "not encrypted" warning.
+const VNC_NO_WARNING_SWITCH: &str = "Connect without the encryption warning";
+/// Note under the VNC switch.
+const VNC_NO_WARNING_NOTE: &str = "VNC is not encrypted. Switch this on only for a host you     trust; the warning is then not shown before connecting.";
 
 // ---------------------------------------------------------------------------------------------
 // Host text: validation and the port split-off.
@@ -406,25 +417,49 @@ pub fn store_overrides(
 fn saved_settings(
     settings: &ConnectionSettings,
     inherited: &ResolvedSettings,
+    vnc: bool,
 ) -> ConnectionSettings {
     let mut eff = resolve_settings(settings, inherited);
     eff.legacy_security = settings.legacy_security == Some(true);
     eff.older_tls = settings.older_tls == Some(true);
     let mut saved = settings.clone();
-    store_form(&eff, inherited, &mut saved);
+    store_form(&eff, inherited, &mut saved, vnc);
     saved
 }
 
 /// Writes the form's values as overrides against `inherited` (see `store_overrides`). Legacy
-/// security is stored only as `Some(true)` on the connection itself.
+/// security is stored only as `Some(true)` on the connection itself. A VNC connection keeps its
+/// own port: the RDP port is not its port.
 fn store_form(
     eff: &ResolvedSettings,
     inherited: &ResolvedSettings,
     settings: &mut ConnectionSettings,
+    vnc: bool,
 ) {
+    let own_port = settings.port;
     store_overrides(eff, inherited, settings);
+    if vnc {
+        settings.port = own_port;
+    }
     settings.legacy_security = eff.legacy_security.then_some(true);
     settings.older_tls = eff.older_tls.then_some(true);
+}
+
+/// Clears the settings that only RDP uses. A VNC connection stores none of them.
+fn clear_rdp_only(settings: &mut ConnectionSettings) {
+    settings.domain = None;
+    settings.admin_session = None;
+    settings.display = None;
+    settings.color_depth = None;
+    settings.remote_scale_percent = None;
+    settings.smart_sizing = None;
+    settings.gateway = None;
+    settings.pq_policy = None;
+    settings.redirect_folder = None;
+    settings.audio = None;
+    settings.legacy_security = None;
+    settings.older_tls = None;
+    settings.keyboard_layout = None;
 }
 
 /// `Some(value)` when it differs from the inherited value, else `None`.
@@ -607,8 +642,8 @@ pub(crate) fn main_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inheri
     display_rows(ui, eff, inherit);
 }
 
-/// The user name and domain rows (the own login of a connection, or of the defaults page).
-pub(crate) fn account_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
+/// The user name row.
+pub(crate) fn username_row(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
     text_row(
         ui,
         eff,
@@ -618,6 +653,11 @@ pub(crate) fn account_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inh
         USERNAME_FIELD,
         |eff| &mut eff.username,
     );
+}
+
+/// The user name and domain rows (the own login of a connection, or of the defaults page).
+pub(crate) fn account_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inherit<'_>) {
+    username_row(ui, eff, inherit);
     text_row(
         ui,
         eff,
@@ -627,6 +667,58 @@ pub(crate) fn account_rows(ui: &mut Ui, eff: &mut ResolvedSettings, inherit: Inh
         DOMAIN_FIELD,
         |eff| &mut eff.domain,
     );
+}
+
+/// The Advanced rows of a VNC connection: port (own, 5900 when empty), clipboard, the prompt
+/// switch and the SSH rows. The RDP rows are not shown.
+fn vnc_advanced_rows(
+    ui: &mut Ui,
+    settings: &mut ConnectionSettings,
+    eff: &mut ResolvedSettings,
+    inherit: Inherit<'_>,
+) {
+    let label = label_cell(ui, "Port");
+    let mut port = settings.port.unwrap_or(VNC_DEFAULT_PORT);
+    ui.horizontal(|ui| {
+        let response = ui
+            .add(DragValue::new(&mut port).range(1..=65535))
+            .labelled_by(label);
+        muted_label(ui, "Default 5900");
+        if response.changed() {
+            settings.port = (port != VNC_DEFAULT_PORT).then_some(port);
+        }
+    });
+    ui.end_row();
+    grid_row(
+        ui,
+        eff,
+        inherit,
+        Field::Clipboard,
+        "Clipboard",
+        clipboard_control,
+    );
+    grid_row(
+        ui,
+        eff,
+        inherit,
+        Field::PromptForCredentials,
+        "",
+        |ui, eff| {
+            ui.checkbox(&mut eff.prompt_for_credentials, "Prompt for credentials");
+        },
+    );
+    text_row(
+        ui,
+        eff,
+        inherit,
+        Field::SshUsername,
+        "SSH user",
+        "cf-ssh-user",
+        |eff| &mut eff.ssh_username,
+    );
+    grid_row(ui, eff, inherit, Field::SshPort, "SSH port", |ui, eff| {
+        ui.add(DragValue::new(&mut eff.ssh_port).range(1..=65535));
+    });
 }
 
 /// The rows of the display, colour, scale and other settings below the account rows.
@@ -1152,6 +1244,22 @@ impl ConnectionForm {
         form
     }
 
+    /// A form for a computer found on the network: the name and protocol are filled in and the
+    /// name is kept when the host changes.
+    pub fn for_discovered(
+        defaults: &ResolvedSettings,
+        name: &str,
+        host: &str,
+        protocol: Protocol,
+    ) -> Self {
+        let mut form = Self::new_with_defaults(defaults);
+        form.draft = Connection::new(host);
+        form.draft.name = name.to_owned();
+        form.draft.protocol = protocol;
+        form.name_edited = true;
+        form
+    }
+
     /// A form for a new connection placed in `folder` (the top level for `None`).
     pub fn new_in_folder(folder: Option<FolderId>) -> Self {
         let mut form = Self::new_with_defaults(&ResolvedSettings::microsoft_rdp_direct());
@@ -1265,7 +1373,7 @@ impl ConnectionForm {
         }
         let inherited = self.inherited(source);
         let mut now = self.draft.clone();
-        now.settings = saved_settings(&now.settings, &inherited);
+        now.settings = saved_settings(&now.settings, &inherited, now.protocol == Protocol::Vnc);
         now != *snapshot
     }
 
@@ -1384,7 +1492,8 @@ impl ConnectionForm {
         keep_edits(&mut self.draft.settings, &before, &eff, reset);
         // The first frame drops own values that equal the inherited ones: that is not a change.
         if self.snapshot.is_none() {
-            store_form(&eff, &inherited, &mut self.draft.settings);
+            let vnc = self.is_vnc();
+            store_form(&eff, &inherited, &mut self.draft.settings, vnc);
         }
         self.snapshot.get_or_insert_with(|| self.draft.clone());
         clear_undo_history(ui.ctx(), Id::unique(PASSWORD_FIELD));
@@ -1443,13 +1552,25 @@ impl ConnectionForm {
             from: &inherited,
         };
         self.main_grid(ui, &mut eff, inherit, legacy_inherit);
+        if self.is_vnc() {
+            ui.checkbox(&mut self.draft.vnc_without_warning, VNC_NO_WARNING_SWITCH);
+            muted_label(ui, VNC_NO_WARNING_NOTE);
+        }
         let spacing = metrics(Platform::current()).item_spacing;
         let show_layout = !self.rdp_file;
+        let vnc = self.is_vnc();
+        let settings = &mut self.draft.settings;
         let advanced = CollapsingHeader::new("Advanced").show(ui, |ui| {
             Grid::new("connection-advanced")
                 .num_columns(3)
                 .spacing(spacing)
-                .show(ui, |ui| advanced_rows(ui, &mut eff, inherit, show_layout));
+                .show(ui, |ui| {
+                    if vnc {
+                        vnc_advanced_rows(ui, settings, &mut eff, inherit);
+                    } else {
+                        advanced_rows(ui, &mut eff, inherit, show_layout);
+                    }
+                });
         });
         record(ui, "Advanced", advanced.header_response.id);
         self.follow_focus(ui);
@@ -1473,18 +1594,24 @@ impl ConnectionForm {
         legacy_inherit: Inherit<'_>,
     ) {
         let spacing = metrics(Platform::current()).item_spacing;
+        let vnc = self.is_vnc();
         Grid::new("connection-fields")
             .num_columns(3)
             .spacing(spacing)
             .show(ui, |ui| {
                 if self.sign_in_active {
                     self.own_login_rows(ui, eff, inherit);
+                } else if vnc {
+                    username_row(ui, eff, inherit);
                 } else {
                     account_rows(ui, eff, inherit);
                 }
-                display_rows(ui, eff, inherit);
-                older_tls_row(ui, eff, legacy_inherit);
-                legacy_row(ui, eff, legacy_inherit);
+                // VNC has no display, colour, TLS or legacy security settings.
+                if !vnc {
+                    display_rows(ui, eff, inherit);
+                    older_tls_row(ui, eff, legacy_inherit);
+                    legacy_row(ui, eff, legacy_inherit);
+                }
             });
     }
 
@@ -1514,6 +1641,9 @@ impl ConnectionForm {
             .num_columns(2)
             .spacing(spacing)
             .show(ui, |ui| {
+                if !self.rdp_file {
+                    self.protocol_row(ui);
+                }
                 let host_label = label_cell(ui, "Host (FQDN)");
                 let host = TextEdit::singleline(&mut self.draft.host)
                     .id(Id::unique(HOST_FIELD))
@@ -1558,6 +1688,31 @@ impl ConnectionForm {
                     self.tags_row(ui, store);
                 }
             });
+    }
+
+    /// The protocol drop-down: RDP or VNC. Switching back restores the RDP form.
+    fn protocol_row(&mut self, ui: &mut Ui) {
+        let label = label_cell(ui, "Protocol");
+        ComboBox::from_id_salt("connection-protocol")
+            .selected_text(protocol_label(self.draft.protocol))
+            .width(FIELD_WIDTH)
+            .show_ui(ui, |ui| {
+                for protocol in [Protocol::Rdp, Protocol::Vnc] {
+                    ui.selectable_value(
+                        &mut self.draft.protocol,
+                        protocol,
+                        protocol_label(protocol),
+                    );
+                }
+            })
+            .response
+            .labelled_by(label);
+        ui.end_row();
+    }
+
+    /// True when the draft is a VNC connection.
+    fn is_vnc(&self) -> bool {
+        self.draft.protocol == Protocol::Vnc
     }
 
     /// The folder drop-down: "No folder" first, then every folder by its full path.
@@ -1618,7 +1773,11 @@ impl ConnectionForm {
         if !self.sign_in.is_own() {
             return;
         }
-        account_rows(ui, eff, inherit);
+        if self.is_vnc() {
+            username_row(ui, eff, inherit);
+        } else {
+            account_rows(ui, eff, inherit);
+        }
         if self.keychain {
             self.password_row(ui);
         }
@@ -1705,14 +1864,27 @@ impl ConnectionForm {
     ) -> Result<Connection, Vec<String>> {
         self.secret_plan = None;
         let text = self.draft.host.clone();
-        take_host(&mut self.draft, &mut eff.port, &text).map_err(|e| vec![e])?;
+        let vnc = self.is_vnc();
+        if vnc {
+            // The host text may carry the port: it is the connection's own VNC port.
+            let mut port = self.draft.settings.port.unwrap_or(VNC_DEFAULT_PORT);
+            take_host(&mut self.draft, &mut port, &text).map_err(|e| vec![e])?;
+            self.draft.settings.port = (port != VNC_DEFAULT_PORT).then_some(port);
+        } else {
+            take_host(&mut self.draft, &mut eff.port, &text).map_err(|e| vec![e])?;
+        }
         let name = self.draft.name.trim().to_owned();
         self.draft.name = if name.is_empty() {
             auto_name(&self.draft.host)
         } else {
             name
         };
-        store_form(eff, inherited, &mut self.draft.settings);
+        store_form(eff, inherited, &mut self.draft.settings, vnc);
+        if vnc {
+            clear_rdp_only(&mut self.draft.settings);
+        } else {
+            self.draft.vnc_without_warning = false;
+        }
         if self.sign_in_active {
             self.apply_sign_in(eff).map_err(|e| vec![e])?;
         }
@@ -2017,11 +2189,14 @@ mod tests {
     fn older_tls_is_stored_only_when_the_connection_switches_it_on() {
         let inherited = ResolvedSettings::microsoft_rdp_direct();
         let mut own = ConnectionSettings::default();
-        assert_eq!(saved_settings(&own, &inherited).older_tls, None);
+        assert_eq!(saved_settings(&own, &inherited, false).older_tls, None);
         own.older_tls = Some(true);
-        assert_eq!(saved_settings(&own, &inherited).older_tls, Some(true));
+        assert_eq!(
+            saved_settings(&own, &inherited, false).older_tls,
+            Some(true)
+        );
         own.older_tls = Some(false);
-        assert_eq!(saved_settings(&own, &inherited).older_tls, None);
+        assert_eq!(saved_settings(&own, &inherited, false).older_tls, None);
     }
 
     #[test]
@@ -3557,5 +3732,64 @@ mod tests {
             texts.push(text.clone());
         }
         texts
+    }
+
+    /// Saves a form's draft through the same path as the Save button, without drawing it.
+    fn finish_draft(form: &mut ConnectionForm) -> Connection {
+        let defaults = defaults();
+        let mut eff = resolve_settings(&form.draft.settings, &defaults);
+        form.finish(&mut eff, &defaults).expect("saves")
+    }
+
+    #[test]
+    fn vnc_connection_saves_protocol_and_no_rdp_overrides() {
+        let mut conn = Connection::new("mac.example");
+        conn.settings.domain = Some("LAB".to_owned());
+        conn.settings.legacy_security = Some(true);
+        conn.settings.display = Some(DisplayMode::Fullscreen);
+        let mut form = ConnectionForm::edit(&conn);
+        form.draft.protocol = Protocol::Vnc;
+        form.draft.vnc_without_warning = true;
+        let saved = finish_draft(&mut form);
+        assert_eq!(saved.protocol, Protocol::Vnc);
+        assert!(saved.vnc_without_warning);
+        assert_eq!(saved.settings.domain, None);
+        assert_eq!(saved.settings.legacy_security, None);
+        assert_eq!(saved.settings.display, None);
+    }
+
+    #[test]
+    fn discovered_computer_prefills_name_host_and_protocol() {
+        let defaults = ResolvedSettings::microsoft_rdp_direct();
+        let form =
+            ConnectionForm::for_discovered(&defaults, "Studio", "192.168.1.20", Protocol::Vnc);
+        assert_eq!(form.draft.name, "Studio");
+        assert_eq!(form.draft.host, "192.168.1.20");
+        assert_eq!(form.draft.protocol, Protocol::Vnc);
+        assert!(form.name_edited, "the host must not rename the computer");
+        assert_eq!(form.draft.settings.port, None, "the protocol's own port");
+    }
+
+    #[test]
+    fn vnc_port_is_stored_only_when_it_differs_from_5900() {
+        let mut form = ConnectionForm::new_with_defaults(&defaults());
+        form.draft.host = "mac.example".to_owned();
+        form.draft.protocol = Protocol::Vnc;
+        form.draft.settings.port = Some(5900);
+        assert_eq!(finish_draft(&mut form).settings.port, None);
+        form.draft.settings.port = Some(5901);
+        assert_eq!(finish_draft(&mut form).settings.port, Some(5901));
+    }
+
+    #[test]
+    fn switching_back_to_rdp_saves_rdp_and_drops_the_warning_switch() {
+        let mut form = ConnectionForm::new_with_defaults(&defaults());
+        form.draft.host = "rdp.example".to_owned();
+        form.draft.protocol = Protocol::Vnc;
+        form.draft.vnc_without_warning = true;
+        form.draft.protocol = Protocol::Rdp;
+        let saved = finish_draft(&mut form);
+        assert_eq!(saved.protocol, Protocol::Rdp);
+        assert!(!saved.vnc_without_warning);
     }
 }

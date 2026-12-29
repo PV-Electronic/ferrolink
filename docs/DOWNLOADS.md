@@ -13,8 +13,8 @@ All versions are on the [releases page](https://github.com/PV-Electronic/ferroli
 
 ## Install
 
-- **macOS:** open the disk image and drag FerroLink onto Applications, or unpack the zip. The app is not notarised: allow
-  it under **System Settings > Privacy & Security > Open Anyway**. More: [FerroLink on macOS](../manual/macos/README.md).
+- **macOS:** open the disk image and drag FerroLink onto Applications, or unpack the zip. The app is signed and notarised by
+  Apple. More: [FerroLink on macOS](../manual/macos/README.md).
 - **Windows:** unzip the setup zip and run the setup, or unpack the program zip into a folder you can write to.
   SmartScreen may warn: **More info**, then **Run anyway**. More: [FerroLink on Windows](../manual/windows/README.md).
 - **Linux:** unpack the archive into a folder you can write to and start `ferrolink`. More:

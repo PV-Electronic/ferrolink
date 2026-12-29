@@ -19,8 +19,9 @@ use tracing_subscriber::util::SubscriberInitExt;
 /// Level used when neither the command line, the environment nor the settings name one.
 const DEFAULT_LEVEL: &str = "info";
 /// Appended after the user's filter, so they replace any `winit=` or `egui_winit=` directive the
-/// user wrote. `rustls_platform_verifier` logs every self-signed certificate at error level.
-const CAPS: &str = "winit=warn,egui_winit=warn,rustls_platform_verifier=off";
+/// user wrote. `rustls_platform_verifier` logs every self-signed certificate at error level. The
+/// graphics crates (`naga`, `wgpu*`) and `mdns_sd` flood `--debug` logs, so they stay at warn.
+const CAPS: &str = "winit=warn,egui_winit=warn,rustls_platform_verifier=off,naga=warn,wgpu_core=warn,wgpu_hal=warn,wgpu=warn,mdns_sd=warn";
 /// Crates whose own messages can contain typed keys.
 const KEY_LOGGERS: [&str; 2] = ["winit", "egui_winit"];
 /// Log files older than this are deleted at start-up.
@@ -317,6 +318,40 @@ mod tests {
             .target("egui_winit")
             .build();
         log::Log::log(&tracing_log::LogTracer::new(), &record);
+    }
+
+    #[test]
+    fn graphics_and_discovery_libraries_log_only_warnings() {
+        for level in ["debug", "trace"] {
+            let buf = SharedBuf::default();
+            let subscriber = test_subscriber(level, buf.clone());
+            tracing::subscriber::with_default(subscriber, || {
+                tracing::debug!(target: "ferrolink", "APP_DEBUG");
+                tracing::debug!(target: "naga::front::wgsl", "NAGA_DEBUG");
+                tracing::debug!(target: "wgpu_core::device", "WGPU_CORE_DEBUG");
+                tracing::trace!(target: "wgpu_hal::vulkan", "WGPU_HAL_TRACE");
+                tracing::debug!(target: "wgpu", "WGPU_DEBUG");
+                tracing::debug!(target: "mdns_sd::service_daemon", "MDNS_DEBUG");
+                tracing::warn!(target: "wgpu_hal::vulkan", "WGPU_HAL_WARN_KEPT");
+                tracing::warn!(target: "mdns_sd", "MDNS_WARN_KEPT");
+            });
+            let text = buf.text();
+            assert!(text.contains("APP_DEBUG"), "{level}: app debug must pass");
+            assert!(
+                text.contains("WGPU_HAL_WARN_KEPT"),
+                "{level}: warn must pass"
+            );
+            assert!(text.contains("MDNS_WARN_KEPT"), "{level}: warn must pass");
+            for marker in [
+                "NAGA_DEBUG",
+                "WGPU_CORE_DEBUG",
+                "WGPU_HAL_TRACE",
+                "WGPU_DEBUG",
+                "MDNS_DEBUG",
+            ] {
+                assert!(!text.contains(marker), "{level}: {marker} was logged");
+            }
+        }
     }
 
     #[test]

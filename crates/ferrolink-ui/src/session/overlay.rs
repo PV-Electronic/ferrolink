@@ -50,6 +50,9 @@ pub struct ToolbarInfo {
     pub smart_available: bool,
     /// Whether the zoom buttons work (the server can change the screen size).
     pub zoom_available: bool,
+    /// VNC session: no Ctrl+Alt+Del, no smart-sizing switch and no zoom; the badge says
+    /// "Not encrypted".
+    pub vnc: bool,
 }
 
 /// An action the user chose in the toolbar.
@@ -232,7 +235,11 @@ fn toolbar_row(ui: &mut Ui, info: &ToolbarInfo) -> Option<ToolbarAction> {
     if let Some(security) = &info.security {
         // The title bar names the security, but full screen has no title bar.
         if info.fullscreen {
-            let (text, kind) = security_badge(security);
+            let (text, kind) = if info.vnc {
+                vnc_badge()
+            } else {
+                security_badge(security)
+            };
             badge(ui, &text, kind);
         }
         // macOS has this button in the title bar, which full screen does not show.
@@ -244,8 +251,10 @@ fn toolbar_row(ui: &mut Ui, info: &ToolbarInfo) -> Option<ToolbarAction> {
     if let Some(rtt) = info.rtt {
         muted_label(ui, &format!("RTT {} ms", rtt.as_millis()));
     }
-    let cad = ui.button("Ctrl+Alt+Del");
-    pick(&mut action, cad, ToolbarAction::CtrlAltDel);
+    if !info.vnc {
+        let cad = ui.button("Ctrl+Alt+Del");
+        pick(&mut action, cad, ToolbarAction::CtrlAltDel);
+    }
     let clipboard = if info.clipboard_on {
         "Clipboard: on"
     } else {
@@ -253,15 +262,17 @@ fn toolbar_row(ui: &mut Ui, info: &ToolbarInfo) -> Option<ToolbarAction> {
     };
     let response = ui.button(clipboard);
     pick(&mut action, response, ToolbarAction::ToggleClipboard);
-    let smart = if info.smart_sizing {
-        "Smart sizing: on"
-    } else {
-        "Smart sizing: off"
-    };
-    let response = ui
-        .add_enabled(info.smart_available, egui::Button::new(smart))
-        .on_disabled_hover_text(SMART_UNAVAILABLE);
-    pick(&mut action, response, ToolbarAction::ToggleSmartSizing);
+    if !info.vnc {
+        let smart = if info.smart_sizing {
+            "Smart sizing: on"
+        } else {
+            "Smart sizing: off"
+        };
+        let response = ui
+            .add_enabled(info.smart_available, egui::Button::new(smart))
+            .on_disabled_hover_text(SMART_UNAVAILABLE);
+        pick(&mut action, response, ToolbarAction::ToggleSmartSizing);
+    }
     let screen = if info.fullscreen {
         "Exit full screen"
     } else {
@@ -273,11 +284,13 @@ fn toolbar_row(ui: &mut Ui, info: &ToolbarInfo) -> Option<ToolbarAction> {
         ui.add_enabled(info.zoom_available, egui::Button::new(text))
             .on_disabled_hover_text(ZOOM_UNAVAILABLE)
     };
-    let response = zoom(ui, "Zoom out");
-    pick(&mut action, response, ToolbarAction::ScaleDown);
-    muted_label(ui, &format!("{} %", info.scale_percent));
-    let response = zoom(ui, "Zoom in");
-    pick(&mut action, response, ToolbarAction::ScaleUp);
+    if !info.vnc {
+        let response = zoom(ui, "Zoom out");
+        pick(&mut action, response, ToolbarAction::ScaleDown);
+        muted_label(ui, &format!("{} %", info.scale_percent));
+        let response = zoom(ui, "Zoom in");
+        pick(&mut action, response, ToolbarAction::ScaleUp);
+    }
     let response = ui.button("Disconnect");
     pick(&mut action, response, ToolbarAction::Disconnect);
     action
@@ -356,6 +369,11 @@ pub fn security_badge(security: &SecurityInfo) -> (String, BadgeKind) {
         return ("Standard RDP security".to_owned(), BadgeKind::Warning);
     }
     tls_badge(&security.tls)
+}
+
+/// Badge text and colour for a VNC session: it is never encrypted and never shown as secure.
+pub fn vnc_badge() -> (String, BadgeKind) {
+    ("Not encrypted".to_owned(), BadgeKind::Warning)
 }
 
 /// Badge text and colour for a TLS session. Accepts both "TLSv1.3" (as rustls reports it) and

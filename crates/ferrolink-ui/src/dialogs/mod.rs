@@ -7,6 +7,7 @@ pub mod connection_form;
 pub mod credential_form;
 pub mod credentials;
 pub mod defaults_page;
+pub mod discover;
 pub mod edit_rdp;
 pub mod folder_form;
 pub mod help;

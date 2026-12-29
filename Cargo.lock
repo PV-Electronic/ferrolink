@@ -2057,7 +2057,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink"
-version = "0.9.183"
+version = "0.9.184"
 dependencies = [
  "anyhow",
  "assert_cmd",
@@ -2082,7 +2082,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-cli"
-version = "0.9.183"
+version = "0.9.184"
 dependencies = [
  "ferrolink-core",
  "proptest",
@@ -2093,7 +2093,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-core"
-version = "0.9.183"
+version = "0.9.184"
 dependencies = [
  "chrono",
  "criterion",
@@ -2108,8 +2108,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrolink-discover"
+version = "0.9.184"
+dependencies = [
+ "crossbeam-channel",
+ "if-addrs 0.16.0",
+ "mdns-sd",
+ "thiserror 2.0.21",
+ "tracing",
+]
+
+[[package]]
 name = "ferrolink-import"
-version = "0.9.183"
+version = "0.9.184"
 dependencies = [
  "aes-gcm 0.10.3",
  "argon2",
@@ -2134,7 +2145,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-secrets"
-version = "0.9.183"
+version = "0.9.184"
 dependencies = [
  "ferrolink-core",
  "keyring",
@@ -2151,7 +2162,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-session"
-version = "0.9.183"
+version = "0.9.184"
 dependencies = [
  "chrono",
  "crossbeam-channel",
@@ -2184,7 +2195,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-transport"
-version = "0.9.183"
+version = "0.9.184"
 dependencies = [
  "anyhow",
  "base64 0.23.1",
@@ -2220,7 +2231,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-ui"
-version = "0.9.183"
+version = "0.9.184"
 dependencies = [
  "anyhow",
  "arboard",
@@ -2232,10 +2243,12 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "ferrolink-core",
+ "ferrolink-discover",
  "ferrolink-import",
  "ferrolink-secrets",
  "ferrolink-session",
  "ferrolink-transport",
+ "ferrolink-vnc",
  "gethostname",
  "objc2 0.6.5",
  "objc2-app-kit 0.3.2",
@@ -2262,7 +2275,7 @@ dependencies = [
 
 [[package]]
 name = "ferrolink-vnc"
-version = "0.9.183"
+version = "0.9.184"
 dependencies = [
  "aes 0.9.4",
  "crossbeam-channel",
@@ -2333,6 +2346,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b09cf3155332e944990140d967ff5eceb70df778b34f77d8075db46e4704e6d8"
 dependencies = [
  "num-traits",
+]
+
+[[package]]
+name = "flume"
+version = "0.12.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "5e139bc46ca777eb5efaf62df0ab8cc5fd400866427e56c68b22e414e53bd3be"
+dependencies = [
+ "futures-core",
+ "futures-sink",
+ "spin",
 ]
 
 [[package]]
@@ -3126,6 +3150,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "if-addrs"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c0a05c691e1fae256cf7013d99dad472dc52d5543322761f83ec8d47eab40d2b"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "if-addrs"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "66e27d2dfde140aa27f47efd755d684f7149e8144084b1ccca0c09870b1fca05"
+dependencies = [
+ "libc",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "image"
 version = "0.25.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3726,6 +3770,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "mdns-sd"
+version = "0.23.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8f8b7c8adf0f20ef79dcd97e3d53ef9b733ed47496611a9abbccd2f8fd4eeaef"
+dependencies = [
+ "fastrand",
+ "flume",
+ "if-addrs 0.15.0",
+ "log",
+ "mio",
+ "socket-pktinfo",
+ "socket2",
+]
+
+[[package]]
 name = "memchr"
 version = "2.8.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3782,6 +3841,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2cdc282e00476816b4c0672d24e3cbf09caf9fef4916d8910fd9ffcefaebdc0b"
 dependencies = [
  "libc",
+ "log",
  "wasi",
  "windows-sys 0.61.2",
 ]
@@ -6313,6 +6373,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "dd538fb6910ac1099850255cf94a94df6551fbdd602454387d0adb2d1ca6dead"
 dependencies = [
  "serde",
+]
+
+[[package]]
+name = "socket-pktinfo"
+version = "0.4.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ebed71a43801aa9e62b6d9a28c5b22802537920532af04b57138973e82961d26"
+dependencies = [
+ "libc",
+ "socket2",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

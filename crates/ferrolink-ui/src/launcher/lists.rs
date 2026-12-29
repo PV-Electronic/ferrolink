@@ -193,7 +193,7 @@ pub fn recent_rows(store: &Store) -> Vec<RecentRow> {
                 .or_else(|| {
                     store.connections().iter().find(|c| {
                         c.host.eq_ignore_ascii_case(&entry.host)
-                            && store.resolve(c).port == entry.port
+                            && store.server_port(c) == entry.port
                     })
                 });
             let target = match saved {
@@ -346,7 +346,7 @@ pub(super) fn saved_row_led(
     actions: &mut Vec<Action>,
     lead: Option<fn(&mut Ui, f32)>,
 ) -> Vec<egui::Id> {
-    let port = store.resolve(conn).port;
+    let port = store.server_port(conn);
     let height = metrics(Platform::current()).control_height;
     let mut ids = Vec::new();
     ui.horizontal(|ui| {

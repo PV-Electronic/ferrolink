@@ -1,5 +1,5 @@
 # cargo-dist configuration (release packaging, see docs/plan/10-mvp-tasks.md T-032).
-# Release artifacts are unsigned. Signing is task V-040.
+# cargo-dist artifacts are unsigned. The macOS app is signed and notarised by release.yml.
 # Only the `ferrolink` binary is packaged. macOS `.app` bundles are made by
 # packaging/macos/build-app.sh from the release workflow, not by cargo-dist.
 # The release workflow is hand-written (.github/workflows/release.yml), so cargo-dist

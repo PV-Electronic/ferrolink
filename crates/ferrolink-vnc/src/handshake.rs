@@ -80,6 +80,15 @@ pub(crate) fn choose(
     }
 }
 
+/// Parameters the server sent in the Apple exchange, kept for the failure message.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct AppleParams {
+    /// Diffie-Hellman generator.
+    generator: u16,
+    /// Length of the prime and of the keys, in bytes.
+    key_len: usize,
+}
+
 /// Runs the whole handshake and returns the login label and the server's size.
 pub(crate) async fn run<S>(
     io: &mut S,
@@ -133,11 +142,14 @@ where
     let method = choose(&offered, !cfg.username.is_empty(), has_password)?;
     tracing::debug!(security = method.label(), "vnc security type chosen");
     io.write_all(&[method.code()]).await?;
-    match method {
-        Method::Apple => apple_login(io, cfg).await?,
-        Method::Vnc => vnc_login(io, cfg).await?,
-        Method::None => {}
-    }
+    let apple = match method {
+        Method::Apple => Some(apple_login(io, cfg).await?),
+        Method::Vnc => {
+            vnc_login(io, cfg).await?;
+            None
+        }
+        Method::None => None,
+    };
     let result = io.read_u32().await?;
     if result != 0 {
         let reason = read_text(io).await?;
@@ -146,12 +158,29 @@ where
         } else {
             reason
         };
+        let reason = match apple {
+            Some(params) => format!("{reason}{}", apple_facts(params, &offered)),
+            None => reason,
+        };
         return Err(VncError::Auth(reason));
     }
     Ok(method)
 }
 
-async fn apple_login<S>(io: &mut S, cfg: &VncConfig) -> Result<(), VncError>
+/// Protocol facts of a refused Apple login, appended to the failure message. None is a secret.
+fn apple_facts(params: AppleParams, offered: &[u8]) -> String {
+    let list = offered
+        .iter()
+        .map(u8::to_string)
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!(
+        " (method {SEC_APPLE}, key {} bytes, generator {}, server offered [{list}])",
+        params.key_len, params.generator
+    )
+}
+
+async fn apple_login<S>(io: &mut S, cfg: &VncConfig) -> Result<AppleParams, VncError>
 where
     S: AsyncRead + AsyncWrite + Unpin,
 {
@@ -185,7 +214,7 @@ where
     io.write_all(&answer.encrypted).await?;
     io.write_all(&answer.public).await?;
     io.flush().await?;
-    Ok(())
+    Ok(AppleParams { generator, key_len })
 }
 
 async fn vnc_login<S>(io: &mut S, cfg: &VncConfig) -> Result<(), VncError>
@@ -232,6 +261,22 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn apple_facts_list_the_offered_methods() {
+        let params = AppleParams {
+            generator: 2,
+            key_len: 66,
+        };
+        assert_eq!(
+            apple_facts(params, &[1, 2, 30]),
+            " (method 30, key 66 bytes, generator 2, server offered [1, 2, 30])"
+        );
+        assert_eq!(
+            apple_facts(params, &[]),
+            " (method 30, key 66 bytes, generator 2, server offered [])"
+        );
+    }
 
     #[test]
     fn method_order() {

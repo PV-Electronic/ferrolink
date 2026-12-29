@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use ferrolink_cli::{ConnectArgs, ConnectTarget};
-use ferrolink_core::model::{Connection, ConnectionSettings};
+use ferrolink_core::model::{Connection, ConnectionSettings, Protocol};
 use ferrolink_core::rdpfile::{self, RdpFile};
 use ferrolink_core::store::Store;
 
@@ -31,8 +31,10 @@ pub fn resolve_target(
 ) -> Result<(Connection, Vec<String>), Failure> {
     match target {
         ConnectTarget::Host { host, port } => {
+            // mstsc style and quick connect are RDP only: a saved VNC connection never answers.
             let mut conn = store
                 .find_exact(host)
+                .filter(|saved| saved.protocol == Protocol::Rdp)
                 .cloned()
                 .unwrap_or_else(|| Connection::new(host));
             if let Some(port) = port {
@@ -120,7 +122,7 @@ pub fn connection_for(
     tracing::debug!(
         target = target_kind(&args.target),
         host = %conn.host,
-        port = ?conn.settings.port,
+        port = ?store.server_port(&conn),
         public = args.public_mode,
         warnings = warnings.len(),
         "connect target resolved"

@@ -1,17 +1,22 @@
-# Unsigned release builds (task T-032). Runs on a version tag such as v0.1.0.
+# Release builds (task T-032). Runs on a version tag such as v0.1.0.
 #
-# Linux and Windows archives come from cargo-dist (dist-workspace.toml).
+# Only Windows x64 and macOS universal are built, until the owner asks for all platforms again
+# (docs/RELEASING.md). The Windows archive comes from cargo-dist (dist-workspace.toml).
 # macOS ships one universal build (Apple silicon and Intel) as a zipped FerroLink.app and as a disk
 # image, made by packaging/macos/build-universal.sh, because cargo-dist would produce a bare binary
 # tarball for the macOS targets. The cargo-dist plan still lists them.
 # Windows x64 ships the standalone exe (cargo-dist zip) and the setup exe in its own zip, because
 # many companies block direct .exe downloads. The setup is built by packaging/windows/ferrolink.nsi.
-# Nothing here is signed or notarised: signing is task V-040. No secrets are used.
+# macOS is signed with a Developer ID certificate and notarised: variable MACOS_SIGN_IDENTITY and four
+# secrets (docs/RELEASING.md). A tag fails without them. Windows files are not signed.
+#
+# Dry run: a manual start (Actions > Release > Run workflow) builds and signs, without publishing.
 name: Release
 
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -41,15 +46,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-latest
-            package: dist
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
-            package: dist
-          # Native arm64 Windows runner. Not verified yet: see docs/handoff/T-032.md.
-          - target: aarch64-pc-windows-msvc
-            runner: windows-11-arm
             package: dist
           - target: universal-apple-darwin
             rust_targets: aarch64-apple-darwin x86_64-apple-darwin
@@ -59,19 +57,20 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      # Keep this package list identical to .github/workflows/ci.yml and docs/ONBOARDING.md (Linux).
-      - name: Install Linux packages
-        if: runner.os == 'Linux'
+      - name: A tagged macOS release is signed
+        if: matrix.package == 'app' && github.ref_type == 'tag' && vars.MACOS_SIGN_IDENTITY == ''
         run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config cmake git \
-            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
-            libdbus-1-dev \
-            libasound2-dev \
-            mesa-vulkan-drivers
+          echo "set the variable MACOS_SIGN_IDENTITY and the signing secrets (docs/RELEASING.md)"; exit 1
+
+      # The version of a tag, or of the checked-out tree for a dry run.
+      - name: Version
+        shell: bash
+        run: |
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then v="${GITHUB_REF_NAME#v}"; else v="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"; fi
+          echo "VERSION=$v" >> "$GITHUB_ENV"
 
       - name: Install NASM
-        if: runner.os == 'Windows' && matrix.target == 'x86_64-pc-windows-msvc'
+        if: runner.os == 'Windows'
         uses: ilammy/setup-nasm@v1
 
       # Installs the version and components pinned in rust-toolchain.toml.
@@ -92,10 +91,51 @@ jobs:
         if: matrix.package == 'dist'
         run: dist build --artifacts=local --target ${{ matrix.target }}
 
+      - name: macOS signing certificate and notary login
+        if: matrix.package == 'app' && vars.MACOS_SIGN_IDENTITY != ''
+        env:
+          IDENTITY: ${{ vars.MACOS_SIGN_IDENTITY }}
+          CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password=$(openssl rand -hex 24)
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          printf '%s' "$CERTIFICATE_P12" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
+          security import "$RUNNER_TEMP/certificate.p12" -k "$keychain" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/certificate.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" > /dev/null
+          security list-keychains -d user -s "$keychain" $(security list-keychains -d user | tr -d '"')
+          team=${IDENTITY##*\(}
+          xcrun notarytool store-credentials ferrolink --apple-id "$APPLE_ID" --password "$APPLE_APP_PASSWORD" \
+            --team-id "${team%\)}" --keychain "$keychain"
+          {
+            echo "MACOS_SIGN_IDENTITY=$IDENTITY"
+            echo "MACOS_NOTARY_PROFILE=ferrolink"
+            echo "MACOS_NOTARY_KEYCHAIN=$keychain"
+          } >> "$GITHUB_ENV"
+
       - name: Build the universal app and disk image
         if: matrix.package == 'app'
         shell: bash
-        run: packaging/macos/build-universal.sh "${GITHUB_REF_NAME#v}" target/app
+        run: packaging/macos/build-universal.sh "$VERSION" target/app
+
+      - name: The app in the zip is signed and notarised
+        if: matrix.package == 'app' && vars.MACOS_SIGN_IDENTITY != ''
+        run: |
+          mkdir zipcheck && ditto -x -k target/app/*-macos-universal.zip zipcheck
+          app=$(find zipcheck -maxdepth 2 -name FerroLink.app)
+          codesign --verify --deep --strict "$app"
+          xcrun stapler validate "$app"
+          xcrun stapler validate target/app/*-macos-universal.dmg
+
+      - name: Remove the signing keychain
+        if: always() && matrix.package == 'app'
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" 2>/dev/null || true
 
       # The standalone exe is in the cargo-dist zip. The setup is a second file, zipped alone.
       - name: Build the Windows setup
@@ -106,7 +146,7 @@ jobs:
           $exe = @("dist", "release") | ForEach-Object { "target/x86_64-pc-windows-msvc/$_/ferrolink.exe" } |
             Where-Object { Test-Path $_ } | Select-Object -First 1
           if (-not $exe) { Get-ChildItem target -Recurse -Filter ferrolink.exe | Select-Object -ExpandProperty FullName; Write-Error "ferrolink.exe not found"; exit 1 }
-          packaging/windows/build-setup.ps1 -Version ($env:GITHUB_REF_NAME.TrimStart('v')) -Exe $exe -OutDir target/distrib
+          packaging/windows/build-setup.ps1 -Version $env:VERSION -Exe $exe -OutDir target/distrib
 
       - name: Upload archives
         if: matrix.package == 'dist'
@@ -127,6 +167,7 @@ jobs:
   release:
     name: publish GitHub release
     needs: build
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     permissions:
       contents: write
