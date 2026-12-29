@@ -22,8 +22,8 @@ use std::time::{Duration, Instant};
 
 use ferrolink_core::display;
 use ferrolink_core::model::{
-    CertPin, ClipboardMode, ConnectResult, Connection, DisplayMode, ProfileId, RecentEntry,
-    ResolvedSettings,
+    CertPin, ClipboardMode, ConnectResult, Connection, DisplayMode, ProfileId, Protocol,
+    RecentEntry, ResolvedSettings,
 };
 use ferrolink_core::store::{PanelState, Store};
 use ferrolink_secrets::{Credentials, SecretKey, SecretStore};
@@ -36,6 +36,7 @@ use ferrolink_transport::{PresentedCert, TrustDecision};
 use super::keymap;
 use super::overlay::{ToolbarAction, ToolbarInfo};
 use super::save_bar::{CredentialOffer, SaveChoice};
+use super::vnc_start::is_loopback;
 use crate::api::SessionWindowDeps;
 
 /// How often the local clipboard is read while the window has focus.
@@ -66,6 +67,8 @@ pub enum Phase {
     CertPrompt,
     /// The Standard RDP Security warning is open.
     LegacyPrompt,
+    /// The "not encrypted" warning for a VNC connection is open; nothing has been sent yet.
+    VncPrompt,
     /// The session is up.
     Connected,
     /// The session ended; a bar explains why, or the window is closing.
@@ -222,8 +225,9 @@ pub fn exit_code(reason: &DisconnectReason, connected: bool) -> i32 {
 /// Longest technical detail shown and logged.
 const DETAIL_MAX: usize = 300;
 
-/// The text of the bar shown for a reason; `None` when the window just closes.
-pub fn describe(reason: &DisconnectReason) -> Option<String> {
+/// The text of the bar shown for a reason of a session of `protocol`; `None` when the window
+/// just closes.
+pub fn describe(reason: &DisconnectReason, protocol: Protocol) -> Option<String> {
     let text = match reason {
         DisconnectReason::User | DisconnectReason::Logoff | DisconnectReason::CertRejected => {
             return None
@@ -233,6 +237,10 @@ pub fn describe(reason: &DisconnectReason) -> Option<String> {
             "The host name was not found. Check the spelling, DNS or VPN"
         }
         DisconnectReason::Network(_) => "The connection was lost or could not be made",
+        DisconnectReason::AuthFailed(_) if protocol == Protocol::Vnc => {
+            "Sign-in failed. Check the account name and password of the Mac, and that Screen \
+             Sharing on the Mac allows this account."
+        }
         DisconnectReason::AuthFailed(_) => "Sign-in failed",
         DisconnectReason::PqRequired => {
             "The server does not support the post-quantum key exchange this connection requires"
@@ -359,6 +367,8 @@ pub struct Controller {
     pending_trust: Option<(PresentedCert, Option<CertPin>)>,
     pending_pin: Option<CertPin>,
     legacy_confirmed: bool,
+    /// The VNC "not encrypted" warning was accepted for this window.
+    vnc_confirmed: bool,
     save_offer: bool,
     /// The shared credential whose password was refused last; cleared by an attempt that does
     /// not concern it.
@@ -417,6 +427,7 @@ impl Controller {
             pending_trust: None,
             pending_pin: None,
             legacy_confirmed: false,
+            vnc_confirmed: false,
             save_offer: false,
             refused_profile: None,
             attempt_profile: None,
@@ -474,16 +485,21 @@ impl Controller {
         if self.phase == Phase::Disconnected {
             return format!("Disconnected \u{2014} {}", self.connection.name);
         }
-        let info = self
-            .security
-            .as_ref()
-            .map(|s| crate::session::overlay::security_badge(s).0);
+        let info = self.security.as_ref().map(|s| self.badge_for(s).0);
         window_title(
             &self.connection.name,
             &self.connection.host,
             info.as_deref(),
             self.settings.admin_session,
         )
+    }
+
+    /// Badge text and colour for a running session; VNC is never shown as secure.
+    pub fn badge_for(&self, security: &SecurityInfo) -> (String, crate::widgets::BadgeKind) {
+        if self.is_vnc() {
+            return crate::session::overlay::vnc_badge();
+        }
+        crate::session::overlay::security_badge(security)
     }
 
     /// Error text for the credential prompt.
@@ -599,6 +615,7 @@ impl Controller {
             scale_percent: self.scale_percent,
             smart_available: self.smart_available(),
             zoom_available: self.zoom_available(),
+            vnc: self.is_vnc(),
         }
     }
 
@@ -686,6 +703,10 @@ impl Controller {
     // ----- starting -----
 
     fn begin(&mut self) {
+        if self.vnc_warning_pending() {
+            self.open_vnc_warning();
+            return;
+        }
         // A new attempt has refused nothing yet; a refusal sets the marker again.
         self.refused_profile = None;
         if let Some((creds, profile)) = self.stored_credentials() {
@@ -736,6 +757,10 @@ impl Controller {
         let (Some(client), Some(creds)) = (self.client, self.creds.clone()) else {
             return;
         };
+        if self.vnc_warning_pending() {
+            self.open_vnc_warning();
+            return;
+        }
         let config = self.build_config(creds, client);
         self.last_resize = Some((config.initial_size, config.scale_percent));
         self.phase = Phase::Connecting;
@@ -755,10 +780,62 @@ impl Controller {
         self.ports.window(WindowOp::Title(title));
     }
 
+    /// The protocol of this connection.
+    pub fn protocol(&self) -> Protocol {
+        self.connection.protocol
+    }
+
+    /// True for a VNC connection.
+    pub fn is_vnc(&self) -> bool {
+        self.protocol() == Protocol::Vnc
+    }
+
+    /// The TCP port of this session: the VNC port for VNC, else the resolved RDP port.
+    fn server_port(&self) -> u16 {
+        if self.is_vnc() {
+            self.connection.vnc_port()
+        } else {
+            self.settings.port
+        }
+    }
+
+    /// True when a VNC connection must show the warning before anything is sent: the connection
+    /// does not switch it off and the host is not this computer (an SSH tunnel to localhost).
+    fn vnc_warning_pending(&self) -> bool {
+        self.is_vnc()
+            && !self.vnc_confirmed
+            && !self.connection.vnc_without_warning
+            && !is_loopback(&self.connection.host)
+    }
+
+    fn open_vnc_warning(&mut self) {
+        self.phase = Phase::VncPrompt;
+        self.ports.window(WindowOp::Repaint);
+    }
+
+    /// The "not encrypted" warning was answered (`true` = connect anyway). Cancel starts nothing.
+    pub fn decide_vnc(&mut self, connect_anyway: bool) {
+        if self.phase != Phase::VncPrompt {
+            return;
+        }
+        if !connect_anyway {
+            self.phase = Phase::Disconnected;
+            self.ports.window(WindowOp::Close);
+            return;
+        }
+        self.vnc_confirmed = true;
+        if self.creds.is_some() {
+            self.connect();
+        } else {
+            self.begin();
+        }
+    }
+
     fn build_config(&self, credentials: Credentials, client: Client) -> SessionConfig {
         SessionConfig {
             host: self.connection.host.clone(),
-            port: self.settings.port,
+            port: self.server_port(),
+            protocol: self.protocol(),
             settings: self.settings.clone(),
             credentials,
             cert_pin: self.connection.cert_pin.clone(),
@@ -939,7 +1016,8 @@ impl Controller {
 
     fn send_resize_if_needed(&mut self) {
         let Some(client) = self.client else { return };
-        if self.phase != Phase::Connected || !self.resize_available {
+        // VNC has no resize request: the image is always scaled to the window.
+        if self.phase != Phase::Connected || !self.resize_available || self.is_vnc() {
             return;
         }
         let want = (self.desired_size(client), self.scale_percent);
@@ -1060,6 +1138,10 @@ impl Controller {
         self.session_up = true;
         self.exit = 0;
         self.security = Some(security);
+        if self.is_vnc() && self.clipboard_on {
+            // VNC starts with the clipboard off; the setting of the connection decides.
+            self.ports.send(SessionCommand::SetClipboardEnabled(true));
+        }
         self.last_clip = None;
         self.last_poll = None;
         self.notice = None;
@@ -1147,7 +1229,7 @@ impl Controller {
         let entry = RecentEntry {
             connection_id: known.then_some(self.connection.id),
             host: self.connection.host.clone(),
-            port: self.settings.port,
+            port: self.server_port(),
             at: chrono::Utc::now(),
             result,
         };
@@ -1160,8 +1242,9 @@ impl Controller {
         match error_detail(&reason) {
             Some(detail) => tracing::warn!(
                 reason = reason_name(&reason),
+                protocol = ?self.protocol(),
                 host = %self.connection.host,
-                port = self.settings.port,
+                port = self.server_port(),
                 detail = %detail,
                 "session ended"
             ),
@@ -1224,7 +1307,7 @@ impl Controller {
 
     fn finish_session(&mut self, reason: &DisconnectReason) {
         self.phase = Phase::Disconnected;
-        match describe(reason) {
+        match describe(reason, self.protocol()) {
             Some(text) => {
                 self.notice = Some(Notice {
                     text,
@@ -1289,7 +1372,8 @@ mod tests {
 
     #[test]
     fn legacy_error_names_the_real_switch_label() {
-        let text = describe(&DisconnectReason::LegacySecurityRequired).expect("text");
+        let text =
+            describe(&DisconnectReason::LegacySecurityRequired, Protocol::Rdp).expect("text");
         assert!(
             text.contains(crate::dialogs::connection_form::LEGACY_SWITCH),
             "{text}"
@@ -1323,6 +1407,12 @@ mod tests {
         layout: Option<u32>,
         /// The keychain refuses every write, as a locked keychain does.
         failing_keychain: bool,
+        /// The connection is a VNC connection.
+        vnc: bool,
+        /// The VNC connection switches the "not encrypted" warning off.
+        vnc_flag: bool,
+        /// The connection's host is the loopback name `localhost`.
+        loopback: bool,
     }
 
     /// A keychain whose writes fail. Reads find nothing.
@@ -1355,7 +1445,12 @@ mod tests {
     fn rig(o: Opts) -> Rig {
         let dir = tempfile::tempdir().expect("temp dir");
         let mut store = Store::open(StorePaths::in_dir(dir.path())).expect("store");
-        let mut connection = Connection::new("srv01.lan");
+        let host = if o.loopback { "localhost" } else { "srv01.lan" };
+        let mut connection = Connection::new(host);
+        if o.vnc {
+            connection.protocol = Protocol::Vnc;
+        }
+        connection.vnc_without_warning = o.vnc_flag;
         let id = connection.id;
         let profile_id = uuid::Uuid::new_v4();
         if o.profile {
@@ -2040,18 +2135,42 @@ mod tests {
     #[test]
     fn tls_failures_are_not_reported_as_bad_server_data() {
         let ended = DisconnectReason::Protocol("tls: server ended the handshake: reset".to_owned());
-        let text = describe(&ended).expect("text");
+        let text = describe(&ended, Protocol::Rdp).expect("text");
         assert!(text.contains("only older encryption"), "{text}");
         assert!(text.contains("Details: tls: "), "{text}");
         let other = DisconnectReason::Protocol("tls: bad certificate".to_owned());
-        let text = describe(&other).expect("text");
+        let text = describe(&other, Protocol::Rdp).expect("text");
         assert!(text.starts_with("The secure (TLS) connection"), "{text}");
+    }
+
+    #[test]
+    fn vnc_sign_in_failure_says_what_to_check() {
+        let failed =
+            DisconnectReason::AuthFailed("Authentication or authorization failure".to_owned());
+        let text = describe(&failed, Protocol::Vnc).expect("text");
+        assert!(
+            text.starts_with("Sign-in failed. Check the account name and password of the Mac"),
+            "{text}"
+        );
+        assert!(
+            text.contains("Screen Sharing on the Mac allows this account."),
+            "{text}"
+        );
+        assert!(
+            text.ends_with("Details: Authentication or authorization failure"),
+            "{text}"
+        );
+        let rdp = describe(&failed, Protocol::Rdp).expect("text");
+        assert_eq!(
+            rdp,
+            "Sign-in failed\nDetails: Authentication or authorization failure"
+        );
     }
 
     #[test]
     fn errors_name_their_cause() {
         let dns = DisconnectReason::Network("dns lookup failed for nohost.example".to_owned());
-        let text = describe(&dns).expect("text");
+        let text = describe(&dns, Protocol::Rdp).expect("text");
         assert!(text.starts_with("The host name was not found"), "{text}");
         assert!(
             text.ends_with("Details: dns lookup failed for nohost.example"),
@@ -2062,7 +2181,7 @@ mod tests {
         let detail = error_detail(&long).expect("detail");
         assert!(detail.starts_with("a b"), "{detail}");
         assert_eq!(detail.chars().count(), DETAIL_MAX + 1);
-        assert_eq!(describe(&DisconnectReason::User), None);
+        assert_eq!(describe(&DisconnectReason::User, Protocol::Rdp), None);
     }
 
     #[test]
@@ -2286,5 +2405,129 @@ mod tests {
             "Esc taken while connected"
         );
         assert!(!fake.take_ops().contains(&WindowOp::Close));
+    }
+
+    #[test]
+    fn vnc_warning_comes_before_anything_is_sent() {
+        let r = rig(Opts {
+            vnc: true,
+            stored: true,
+            ..Opts::default()
+        });
+        assert_eq!(r.ctrl.phase(), Phase::VncPrompt);
+        assert_eq!(r.fake.started(), 0);
+        assert!(r.fake.take_commands().is_empty());
+    }
+
+    #[test]
+    fn vnc_warning_is_skipped_for_loopback_and_with_the_switch() {
+        let local = rig(Opts {
+            vnc: true,
+            stored: true,
+            loopback: true,
+            ..Opts::default()
+        });
+        assert_eq!(local.fake.started(), 1);
+        let switched = rig(Opts {
+            vnc: true,
+            stored: true,
+            vnc_flag: true,
+            ..Opts::default()
+        });
+        assert_eq!(switched.fake.started(), 1);
+    }
+
+    #[test]
+    fn cancelling_the_vnc_warning_starts_nothing() {
+        let mut r = rig(Opts {
+            vnc: true,
+            stored: true,
+            ..Opts::default()
+        });
+        r.ctrl.decide_vnc(false);
+        assert_eq!(r.fake.started(), 0);
+        assert_eq!(r.ctrl.phase(), Phase::Disconnected);
+    }
+
+    #[test]
+    fn the_port_of_a_session_follows_its_protocol() {
+        let vnc = rig(Opts {
+            vnc: true,
+            stored: true,
+            ..Opts::default()
+        });
+        assert_eq!(vnc.ctrl.server_port(), 5900);
+        let rdp = rig(Opts {
+            stored: true,
+            ..Opts::default()
+        });
+        assert_eq!(rdp.ctrl.server_port(), 3389);
+    }
+
+    #[test]
+    fn accepting_the_vnc_warning_starts_a_vnc_session_on_port_5900() {
+        let mut r = rig(Opts {
+            vnc: true,
+            stored: true,
+            ..Opts::default()
+        });
+        r.ctrl.decide_vnc(true);
+        assert_eq!(r.fake.started(), 1);
+        assert_eq!(r.fake.with_last_config(|c| c.protocol), Some(Protocol::Vnc));
+        assert_eq!(r.fake.with_last_config(|c| c.port), Some(5900));
+    }
+
+    #[test]
+    fn a_vnc_session_never_sends_a_resize() {
+        let mut r = rig(Opts {
+            vnc: true,
+            vnc_flag: true,
+            stored: true,
+            ..Opts::default()
+        });
+        r.fake.push(SessionEvent::ResizeAvailable);
+        r.event(connected());
+        r.fake.take_commands();
+        r.ctrl.on_resize((1000, 700), 1.0);
+        assert!(r
+            .fake
+            .take_commands()
+            .iter()
+            .all(|c| !matches!(c, Cmd::Resize { .. })));
+    }
+
+    #[test]
+    fn a_vnc_session_turns_the_clipboard_on_once_connected() {
+        let mut r = rig(Opts {
+            vnc: true,
+            vnc_flag: true,
+            stored: true,
+            ..Opts::default()
+        });
+        r.fake.take_commands();
+        r.event(connected());
+        let commands = r.fake.take_commands();
+        assert!(commands
+            .iter()
+            .any(|c| matches!(c, Cmd::SetClipboardEnabled(true))));
+    }
+
+    #[test]
+    fn a_vnc_session_is_never_shown_as_secure() {
+        let r = rig(Opts {
+            vnc: true,
+            vnc_flag: true,
+            stored: true,
+            ..Opts::default()
+        });
+        let security = SecurityInfo {
+            tls: TlsInfo::default(),
+            nla: false,
+            auth: "VNC".to_owned(),
+            legacy: None,
+        };
+        let (text, kind) = r.ctrl.badge_for(&security);
+        assert_eq!(text, "Not encrypted");
+        assert_eq!(kind, crate::widgets::BadgeKind::Warning);
     }
 }

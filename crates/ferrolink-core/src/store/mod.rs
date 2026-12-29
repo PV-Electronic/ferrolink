@@ -520,6 +520,16 @@ impl Store {
     }
 
     /// Effective settings of a connection.
+    /// The TCP port a connection talks to: the VNC port for a VNC connection (its own port or
+    /// 5900), else the resolved RDP port.
+    pub fn server_port(&self, conn: &Connection) -> u16 {
+        match conn.protocol {
+            model::Protocol::Vnc => conn.vnc_port(),
+            model::Protocol::Rdp => self.resolve(conn).port,
+        }
+    }
+
+    /// Resolved settings of a connection (see `model::resolve`).
     pub fn resolve(&self, conn: &Connection) -> ResolvedSettings {
         model::resolve(
             conn,
@@ -1112,6 +1122,38 @@ mod tests {
         assert_eq!(
             defaults.ssh_port,
             ResolvedSettings::microsoft_rdp_direct().ssh_port
+        );
+    }
+
+    #[test]
+    fn vnc_port_ignores_folder_and_default_ports() {
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut store =
+            crate::store::Store::open(crate::store::StorePaths::in_dir(dir.path())).expect("store");
+        let folder = crate::model::Folder {
+            id: uuid::Uuid::new_v4(),
+            name: "Servers".to_owned(),
+            parent: None,
+            settings: crate::model::ConnectionSettings {
+                port: Some(3390),
+                ..Default::default()
+            },
+            profile: None,
+        };
+        let folder_id = folder.id;
+        store.upsert_folder(folder).expect("folder");
+        let mut vnc = conn("mac", "mac.example");
+        vnc.protocol = crate::model::Protocol::Vnc;
+        vnc.folder = Some(folder_id);
+        assert_eq!(store.server_port(&vnc), 5900);
+        vnc.settings.port = Some(5901);
+        assert_eq!(store.server_port(&vnc), 5901);
+        let mut rdp = conn("rdp", "rdp.example");
+        rdp.folder = Some(folder_id);
+        assert_eq!(
+            store.server_port(&rdp),
+            3390,
+            "RDP still follows the folder"
         );
     }
 }

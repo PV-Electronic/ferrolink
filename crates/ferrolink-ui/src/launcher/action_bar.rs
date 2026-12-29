@@ -23,12 +23,15 @@ pub fn show(ui: &mut Ui, credentials: bool, actions: &mut Vec<Action>) {
         .inner_margin(padding());
     Panel::top("action_bar").frame(frame).show(ui, |ui| {
         let hints = ui.available_width() >= HINTS_MIN_WIDTH;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if ui.button("New Connection\u{2026}").clicked() {
                 actions.push(Action::New);
             }
             if hints {
                 kbd_hint(ui, "Ctrl+N");
+            }
+            if ui.button("Search Network\u{2026}").clicked() {
+                actions.push(Action::SearchNetwork);
             }
             if credentials && ui.button("Credentials\u{2026}").clicked() {
                 actions.push(Action::Credentials);
@@ -117,11 +120,17 @@ mod tests {
     }
 
     #[test]
-    fn bar_shows_the_three_labels_in_order() {
+    fn bar_shows_the_labels_in_order_on_one_row() {
         let ctx = accessible_context();
         let mut add = |ui: &mut Ui| show(ui, true, &mut Vec::new());
-        let shown = settle(&ctx, MINIMUM, &mut add);
+        // At the start size the row does not wrap; narrower windows wrap it.
+        let shown = settle(&ctx, START, &mut add);
         let new = bounds(&shown.nodes, "New Connection\u{2026}");
+        let search = bounds(&shown.nodes, "Search Network\u{2026}");
+        assert!(
+            new.x1 <= search.x0,
+            "Search Network is not after New Connection"
+        );
         let cred = bounds(&shown.nodes, "Credentials\u{2026}");
         let settings = bounds(&shown.nodes, "Settings\u{2026}");
         assert!(new.x1 <= cred.x0, "New Connection is not first");
@@ -140,6 +149,14 @@ mod tests {
             vec![Action::Credentials]
         );
         assert_eq!(pressed("Settings\u{2026}", true), vec![Action::Settings]);
+    }
+
+    #[test]
+    fn search_network_button_pushes_its_action() {
+        assert_eq!(
+            pressed("Search Network\u{2026}", true),
+            vec![Action::SearchNetwork]
+        );
     }
 
     #[test]
@@ -204,14 +221,19 @@ mod tests {
 
         let buttons = [
             "New Connection\u{2026}",
+            "Search Network\u{2026}",
             "Credentials\u{2026}",
             "Backup\u{2026}",
             "Settings\u{2026}",
             "Help\u{2026}",
         ];
         let rects: Vec<_> = buttons.iter().map(|b| bounds(&shown.nodes, b)).collect();
+        // Narrow windows wrap the row; buttons on one row must not overlap.
         for pair in rects.windows(2) {
-            assert!(pair[0].x1 <= pair[1].x0, "buttons overlap: {pair:?}");
+            let same_row = (pair[0].y0 - pair[1].y0).abs() < 2.0;
+            if same_row {
+                assert!(pair[0].x1 <= pair[1].x0, "buttons overlap: {pair:?}");
+            }
         }
         for rect in &rects {
             assert!(

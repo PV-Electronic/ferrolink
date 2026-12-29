@@ -19,6 +19,7 @@ use super::quick::{self, QuickState};
 use super::secrets::SecretJobs;
 use super::spawn::SessionProcess;
 use super::spawn::{config_override, LaunchTarget};
+use super::ssh_terminal;
 use super::status_bar::{self, StatusInfo};
 use super::tree;
 use crate::dialogs::about::AboutPage;
@@ -26,6 +27,7 @@ use crate::dialogs::backup::BackupDialog;
 use crate::dialogs::connection_form::{ConnectionForm, FormOutcome};
 use crate::dialogs::credentials::{credentials_available, CredentialsWindow};
 use crate::dialogs::defaults_page::{DefaultsOutcome, DefaultsPage};
+use crate::dialogs::discover::{prefilled_form, Choice, DiscoverDialog};
 use crate::dialogs::folder_form::{FolderForm, FolderOutcome};
 use crate::dialogs::help::HelpPage;
 use crate::dialogs::import_wizard::ImportWizard;
@@ -51,6 +53,8 @@ pub struct Launcher {
     pub(super) form: Option<ConnectionForm>,
     pub(super) defaults: Option<DefaultsPage>,
     pub(super) about: Option<AboutPage>,
+    /// The Search Network dialog, while it is open.
+    pub(super) discover: Option<DiscoverDialog>,
     /// The Help page while it is open.
     pub(super) help: Option<HelpPage>,
     /// The Backup and Restore dialog while it is open.
@@ -87,6 +91,8 @@ pub struct Launcher {
     pub(super) import_secrets: Arc<dyn SecretStore>,
     /// Purges that wait until the import wizard has saved its passwords.
     pub(super) deferred_purge: Vec<ConnectionId>,
+    /// SSH terminals waiting for the saved login read of their connection.
+    pub(super) ssh_lookups: Vec<(ConnectionId, ssh_terminal::OwnLoginLookup)>,
 }
 
 impl Launcher {
@@ -114,6 +120,7 @@ impl Launcher {
             form: None,
             defaults: None,
             about: None,
+            discover: None,
             help: None,
             backup: None,
             folder_form: None,
@@ -131,6 +138,7 @@ impl Launcher {
             import: None,
             import_secrets: Arc::clone(&secrets),
             deferred_purge: Vec::new(),
+            ssh_lookups: Vec::new(),
             credential_window: None,
             credential_jobs: CredentialJobs::new(credential_secrets, ctx.clone()),
             secret_jobs: SecretJobs::new(secrets, ctx.clone()),
@@ -201,6 +209,7 @@ impl Launcher {
         if self.about.as_mut().is_some_and(|page| !page.show(ctx)) {
             self.about = None;
         }
+        self.discover_show(ctx);
         if self.help.as_mut().is_some_and(|page| !page.show(ctx)) {
             self.help = None;
         }
@@ -211,6 +220,23 @@ impl Launcher {
             .is_some_and(|dialog| !dialog.show(ctx, store))
         {
             self.backup = None;
+        }
+    }
+
+    /// Draws the Search Network dialog while it is open. Choosing a computer closes it and opens
+    /// the New Connection form filled in for that computer.
+    fn discover_show(&mut self, ctx: &Context) {
+        let Some(dialog) = self.discover.as_mut() else {
+            return;
+        };
+        match dialog.show(ctx) {
+            Choice::Open => {}
+            Choice::Close => self.discover = None,
+            Choice::Add(host) => {
+                self.discover = None;
+                let defaults = self.store.defaults();
+                self.form = Some(prefilled_form(&defaults, &host));
+            }
         }
     }
 
@@ -375,6 +401,7 @@ impl eframe::App for Launcher {
         self.sweep_undo();
         self.report_secret_jobs();
         self.report_credential_jobs();
+        self.poll_ssh_lookups();
         for process in self.sessions.values() {
             if let Some((id, creds)) = process.take_credentials() {
                 self.credentials.insert(id, creds);

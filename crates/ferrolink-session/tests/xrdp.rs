@@ -64,6 +64,7 @@ fn lab_config(vars: LabVars) -> SessionConfig {
         require_nla: false,
         legacy_security: false,
         older_tls: false,
+        protocol: ferrolink_core::model::Protocol::Rdp,
     }
 }
 

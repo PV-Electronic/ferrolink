@@ -4,7 +4,7 @@ members = ["crates/*", "apps/*"]
 exclude = ["spikes"]
 
 [workspace.package]
-version = "0.9.183"
+version = "0.9.184"
 edition = "2021"
 license = "MIT"
 authors = ["P. Groner", "with support from Claude Code"]
@@ -20,11 +20,13 @@ unused_workspace_dependencies = "allow"
 [workspace.dependencies]
 # Internal crates
 ferrolink-core = { path = "crates/ferrolink-core" }
+ferrolink-discover = { path = "crates/ferrolink-discover" }
 ferrolink-import = { path = "crates/ferrolink-import" }
 ferrolink-cli = { path = "crates/ferrolink-cli" }
 ferrolink-secrets = { path = "crates/ferrolink-secrets" }
 ferrolink-transport = { path = "crates/ferrolink-transport" }
 ferrolink-session = { path = "crates/ferrolink-session" }
+ferrolink-vnc = { path = "crates/ferrolink-vnc" }
 ferrolink-ui = { path = "crates/ferrolink-ui" }
 
 # Core and infrastructure
@@ -121,6 +123,17 @@ objc2-foundation = { version = "0.3", default-features = false, features = [
     "objc2-core-services",
 ] }
 objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSApplication", "NSButton", "NSControl", "NSDockTile", "NSImage", "NSLayoutConstraint", "NSMenu", "NSMenuItem", "NSResponder", "NSRunningApplication", "libc", "NSStackView", "NSTitlebarAccessoryViewController", "NSView", "NSViewController", "NSWindow"] }
+
+# VNC client (macOS Screen Sharing): RFB authentication and the ZRLE zlib stream.
+aes = "0.9"
+des = "0.9"
+md-5 = "0.11"
+num-bigint = "0.4"
+flate2 = "1.1"
+
+# Network search on the local network: Bonjour (mDNS) and the addresses of this computer.
+mdns-sd = "0.23"
+if-addrs = "0.16"
 
 # 1.0 (declared now, used later)
 # Does NOT resolve together with ironrdp-connector 0.12 (picky pins pre-release crypto crates

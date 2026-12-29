@@ -3,7 +3,7 @@
 use std::fmt;
 use std::sync::Arc;
 
-use ferrolink_core::model::{CertPin, ResolvedSettings};
+use ferrolink_core::model::{CertPin, Protocol, ResolvedSettings};
 use ferrolink_secrets::Credentials;
 use ferrolink_transport::{PresentedCert, TlsInfo, TrustDecision};
 
@@ -225,6 +225,8 @@ pub struct SessionConfig {
     /// Use the system's TLS library, which also offers older (CBC) encryption. Set only from
     /// the connection's own switch. Default false.
     pub older_tls: bool,
+    /// Remote protocol. The RDP engine ignores it; a VNC session is started by `ferrolink-vnc`.
+    pub protocol: Protocol,
 }
 
 /// The UI's side of a running session.

@@ -274,6 +274,34 @@ pub struct Connection {
     /// Unknown .rdp keys kept for round-trip export, key = "name:type", value = raw value.
     #[serde(default)]
     pub extra_rdp: std::collections::BTreeMap<String, String>,
+    /// Remote protocol of this connection. Never inherited from folders, profiles or defaults.
+    #[serde(default, skip_serializing_if = "Protocol::is_default")]
+    pub protocol: Protocol,
+    /// VNC only: connect without the "not encrypted" warning. Set by the user for this
+    /// connection alone; imports and backup restores always reset it to false.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub vnc_without_warning: bool,
+}
+
+/// Port of a VNC server when the connection names none.
+pub const VNC_DEFAULT_PORT: u16 = 5900;
+
+/// Remote protocol of one connection.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Protocol {
+    /// Remote Desktop Protocol (default).
+    #[default]
+    Rdp,
+    /// VNC, as offered by macOS Screen Sharing.
+    Vnc,
+}
+
+impl Protocol {
+    /// True for the default protocol, so that it is not written to files.
+    pub fn is_default(&self) -> bool {
+        *self == Self::Rdp
+    }
 }
 
 impl Connection {
@@ -293,7 +321,15 @@ impl Connection {
             settings: ConnectionSettings::default(),
             cert_pin: None,
             extra_rdp: std::collections::BTreeMap::new(),
+            protocol: Protocol::Rdp,
+            vnc_without_warning: false,
         }
+    }
+
+    /// VNC port: the connection's own port, else 5900. Folder, profile and default ports never
+    /// apply to VNC.
+    pub fn vnc_port(&self) -> u16 {
+        self.settings.port.unwrap_or(VNC_DEFAULT_PORT)
     }
 }
 
@@ -943,5 +979,49 @@ mod tests {
         let text = toml::to_string(&conn).expect("serialize connection");
         let back: Connection = toml::from_str(&text).expect("parse connection");
         assert_eq!(back, conn);
+    }
+
+    #[test]
+    fn protocol_defaults_to_rdp_and_is_not_written_when_default() {
+        let conn = Connection::new("srv.example.com");
+        assert_eq!(conn.protocol, Protocol::Rdp);
+        assert!(!conn.vnc_without_warning);
+        let text = toml::to_string(&conn).expect("serialise");
+        assert!(
+            !text.contains("protocol"),
+            "default protocol written: {text}"
+        );
+        assert!(!text.contains("vnc_without_warning"), "{text}");
+    }
+
+    #[test]
+    fn vnc_protocol_and_warning_switch_round_trip() {
+        let mut conn = Connection::new("mac.example.com");
+        conn.protocol = Protocol::Vnc;
+        conn.vnc_without_warning = true;
+        let text = toml::to_string(&conn).expect("serialise");
+        assert!(text.contains("protocol = \"vnc\""), "{text}");
+        assert!(text.contains("vnc_without_warning = true"), "{text}");
+        let back: Connection = toml::from_str(&text).expect("parse");
+        assert_eq!(back, conn);
+    }
+
+    #[test]
+    fn old_connection_file_without_the_new_fields_loads_as_rdp() {
+        let text = "id = \"00000000-0000-0000-0000-000000000001\"\nname = \"old\"\n\
+                    host = \"old.example.com\"\nfavorite = false\n";
+        let conn: Connection = toml::from_str(text).expect("parse old file");
+        assert_eq!(conn.protocol, Protocol::Rdp);
+        assert!(!conn.vnc_without_warning);
+        assert_eq!(conn.host, "old.example.com");
+    }
+
+    #[test]
+    fn vnc_port_is_the_own_port_else_5900() {
+        let mut conn = Connection::new("mac.example.com");
+        conn.protocol = Protocol::Vnc;
+        assert_eq!(conn.vnc_port(), 5900);
+        conn.settings.port = Some(5901);
+        assert_eq!(conn.vnc_port(), 5901);
     }
 }

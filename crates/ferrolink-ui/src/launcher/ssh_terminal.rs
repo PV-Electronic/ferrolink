@@ -7,9 +7,14 @@
 use std::io;
 use std::path::PathBuf;
 use std::process::Command;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::Arc;
+use std::thread;
 
-use ferrolink_core::model::Connection;
+use egui::Context;
+use ferrolink_core::model::{Connection, ConnectionId, Protocol};
 use ferrolink_core::store::Store;
+use ferrolink_secrets::{Credentials, SecretError, SecretKey, SecretStore};
 
 /// Toast text when no terminal could be started.
 pub const NO_TERMINAL: &str = "Could not open a terminal for SSH";
@@ -22,25 +27,107 @@ pub struct Target {
     pub user: Option<String>,
 }
 
-/// The SSH target of a connection: its SSH user, else the user of its login.
-pub fn target(store: &Store, conn: &Connection) -> Target {
+/// A saved login read for SSH: its user name and domain. The password is never kept here.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Login {
+    pub username: String,
+    pub domain: Option<String>,
+}
+
+impl Login {
+    /// The user name and domain of saved credentials; the password is left behind.
+    pub fn from_credentials(creds: &Credentials) -> Self {
+        Self {
+            username: creds.username.clone(),
+            domain: creds.domain.clone(),
+        }
+    }
+}
+
+/// Reads the own saved login of connection `id`, `None` when it has none.
+pub fn read_login(
+    secrets: &dyn SecretStore,
+    id: ConnectionId,
+) -> Result<Option<Login>, SecretError> {
+    Ok(secrets
+        .get(&SecretKey::Connection(id))?
+        .as_ref()
+        .map(Login::from_credentials))
+}
+
+/// A read of the own saved login on a thread, so that the keychain never blocks the UI.
+pub struct OwnLoginLookup {
+    receiver: Receiver<Option<Login>>,
+}
+
+impl OwnLoginLookup {
+    /// Starts the read for connection `id`. `None` when no thread could be started.
+    pub fn start(secrets: Arc<dyn SecretStore>, ctx: Context, id: ConnectionId) -> Option<Self> {
+        let (sender, receiver) = mpsc::channel();
+        thread::Builder::new()
+            .name("ferrolink-ssh-login".to_owned())
+            .spawn(move || {
+                let login = read_login(secrets.as_ref(), id).unwrap_or_else(|err| {
+                    tracing::warn!(error = %err, "could not read the saved login for ssh");
+                    None
+                });
+                // The receiver lives in the launcher; it is gone only after exit.
+                let _ = sender.send(login);
+                ctx.request_repaint();
+            })
+            .ok()?;
+        Some(Self { receiver })
+    }
+
+    /// The answer, once it is there. A read that ended without an answer counts as no login.
+    pub fn poll(&self) -> Option<Option<Login>> {
+        match self.receiver.try_recv() {
+            Ok(login) => Some(login),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => Some(None),
+        }
+    }
+}
+
+/// A user name as ssh gets it: VNC ignores the domain, RDP keeps `DOMAIN\user`.
+fn qualified(protocol: Protocol, username: &str, domain: Option<&str>) -> Option<String> {
+    let user = username.trim();
+    if user.is_empty() {
+        return None;
+    }
+    match domain {
+        Some(domain)
+            if protocol == Protocol::Rdp && !domain.trim().is_empty() && domain.trim() != "." =>
+        {
+            Some(format!("{domain}\\{username}"))
+        }
+        _ => Some(username.to_owned()),
+    }
+}
+
+/// The SSH target of a connection. The user is the connection's SSH user, else the user of its
+/// shared credential or settings, else the user of its own saved login (`own`).
+pub fn target(store: &Store, conn: &Connection, own: Option<&Login>) -> Target {
+    let protocol = conn.protocol;
     let resolved = store.resolve(conn);
-    let login = store
+    let shared = store
         .login_for(conn)
         .and_then(|id| store.profiles().iter().find(|p| p.id == id))
         .map(|p| (p.settings.username.clone(), p.settings.domain.clone()))
         .filter(|(user, _)| user.is_some())
         .unwrap_or((resolved.username, resolved.domain));
-    let user = resolved.ssh_username.or_else(|| match login {
-        (Some(user), Some(domain)) if !domain.is_empty() && domain != "." => {
-            Some(format!("{domain}\\{user}"))
-        }
-        (user, _) => user,
-    });
+    let (shared_user, shared_domain) = shared;
+    let shared = shared_user.and_then(|user| qualified(protocol, &user, shared_domain.as_deref()));
+    let own = own.and_then(|login| qualified(protocol, &login.username, login.domain.as_deref()));
+    let user = resolved
+        .ssh_username
+        .filter(|u| !u.trim().is_empty())
+        .or(shared)
+        .or(own);
     Target {
         host: conn.host.trim().to_owned(),
         port: resolved.ssh_port,
-        user: user.filter(|u| !u.trim().is_empty()),
+        user,
     }
 }
 
@@ -242,11 +329,109 @@ mod tests {
         let mut conn = Connection::new("srv");
         conn.settings.username = Some("admin".to_owned());
         conn.settings.domain = Some("LAB".to_owned());
-        assert_eq!(target(&store, &conn).user.as_deref(), Some(r"LAB\admin"));
-        assert_eq!(target(&store, &conn).port, 22);
+        assert_eq!(
+            target(&store, &conn, None).user.as_deref(),
+            Some(r"LAB\admin")
+        );
+        assert_eq!(target(&store, &conn, None).port, 22);
         conn.settings.ssh_username = Some("root".to_owned());
         conn.settings.ssh_port = Some(2222);
-        assert_eq!(target(&store, &conn).user.as_deref(), Some("root"));
-        assert_eq!(target(&store, &conn).port, 2222);
+        assert_eq!(target(&store, &conn, None).user.as_deref(), Some("root"));
+        assert_eq!(target(&store, &conn, None).port, 2222);
+    }
+
+    fn own(user: &str, domain: Option<&str>) -> Login {
+        Login {
+            username: user.to_owned(),
+            domain: domain.map(str::to_owned),
+        }
+    }
+
+    fn store_in(dir: &std::path::Path) -> Store {
+        Store::open(ferrolink_core::store::StorePaths::in_dir(dir)).unwrap()
+    }
+
+    #[test]
+    fn ssh_user_then_shared_then_own_login() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut store = store_in(dir.path());
+        let profile = ferrolink_core::model::Profile {
+            id: uuid::Uuid::from_u128(7),
+            name: "shared".to_owned(),
+            settings: ferrolink_core::model::ConnectionSettings {
+                username: Some("shared-user".to_owned()),
+                ..Default::default()
+            },
+            notes: String::new(),
+        };
+        store.upsert_profile(profile).unwrap();
+        let mut conn = Connection::new("srv");
+        conn.settings.ssh_username = Some("root".to_owned());
+        let login = own("own-user", None);
+        assert_eq!(
+            target(&store, &conn, Some(&login)).user.as_deref(),
+            Some("root")
+        );
+        conn.settings.ssh_username = None;
+        conn.profile = Some(uuid::Uuid::from_u128(7));
+        assert_eq!(
+            target(&store, &conn, Some(&login)).user.as_deref(),
+            Some("shared-user")
+        );
+        conn.profile = None;
+        assert_eq!(
+            target(&store, &conn, Some(&login)).user.as_deref(),
+            Some("own-user")
+        );
+    }
+
+    #[test]
+    fn vnc_own_login_gives_dash_l_and_no_login_gives_none() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_in(dir.path());
+        let mut conn = Connection::new("mac.local");
+        conn.protocol = Protocol::Vnc;
+        let with_login = target(&store, &conn, Some(&own("Pascal Groner", None)));
+        let args = ssh_args(&with_login).unwrap();
+        assert_eq!(args, ["-p", "22", "-l", "Pascal Groner", "--", "mac.local"]);
+        let without = target(&store, &conn, None);
+        assert_eq!(without.user, None);
+        let args = ssh_args(&without).unwrap();
+        assert!(!args.iter().any(|a| a == "-l"));
+    }
+
+    #[test]
+    fn vnc_ignores_the_domain_and_rdp_keeps_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = store_in(dir.path());
+        let mut conn = Connection::new("srv");
+        let login = own("admin", Some("LAB"));
+        conn.protocol = Protocol::Vnc;
+        assert_eq!(
+            target(&store, &conn, Some(&login)).user.as_deref(),
+            Some("admin")
+        );
+        conn.protocol = Protocol::Rdp;
+        assert_eq!(
+            target(&store, &conn, Some(&login)).user.as_deref(),
+            Some(r"LAB\admin")
+        );
+    }
+
+    #[test]
+    fn read_login_takes_the_name_from_the_own_secret() {
+        use ferrolink_secrets::MemoryStore;
+        use secrecy::SecretString;
+        let memory = MemoryStore::default();
+        let id = uuid::Uuid::from_u128(9);
+        assert_eq!(read_login(&memory, id).unwrap(), None);
+        let creds = Credentials {
+            username: "Pascal Groner".to_owned(),
+            domain: None,
+            password: SecretString::from("not-a-real-password".to_owned()),
+        };
+        memory.set(&SecretKey::Connection(id), &creds).unwrap();
+        let login = read_login(&memory, id).unwrap().unwrap();
+        assert_eq!(login, own("Pascal Groner", None));
     }
 }

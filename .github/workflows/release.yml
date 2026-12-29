@@ -1,13 +1,14 @@
 # Release builds (task T-032). Runs on a version tag such as v0.1.0.
 #
-# Linux and Windows archives come from cargo-dist (dist-workspace.toml).
+# Only Windows x64 and macOS universal are built, until the owner asks for all platforms again
+# (docs/RELEASING.md). The Windows archive comes from cargo-dist (dist-workspace.toml).
 # macOS ships one universal build (Apple silicon and Intel) as a zipped FerroLink.app and as a disk
 # image, made by packaging/macos/build-universal.sh, because cargo-dist would produce a bare binary
 # tarball for the macOS targets. The cargo-dist plan still lists them.
 # Windows x64 ships the standalone exe (cargo-dist zip) and the setup exe in its own zip, because
 # many companies block direct .exe downloads. The setup is built by packaging/windows/ferrolink.nsi.
 # macOS is signed with a Developer ID certificate and notarised: variable MACOS_SIGN_IDENTITY and four
-# secrets (docs/RELEASING.md). A tag fails without them. Windows and Linux files are not signed.
+# secrets (docs/RELEASING.md). A tag fails without them. Windows files are not signed.
 #
 # Dry run: a manual start (Actions > Release > Run workflow) builds and signs, without publishing.
 name: Release
@@ -45,15 +46,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - target: x86_64-unknown-linux-gnu
-            runner: ubuntu-latest
-            package: dist
           - target: x86_64-pc-windows-msvc
             runner: windows-latest
-            package: dist
-          # Native arm64 Windows runner. Not verified yet: see docs/handoff/T-032.md.
-          - target: aarch64-pc-windows-msvc
-            runner: windows-11-arm
             package: dist
           - target: universal-apple-darwin
             rust_targets: aarch64-apple-darwin x86_64-apple-darwin
@@ -75,19 +69,8 @@ jobs:
           if [ "$GITHUB_REF_TYPE" = "tag" ]; then v="${GITHUB_REF_NAME#v}"; else v="$(grep -m1 '^version = ' Cargo.toml | cut -d'"' -f2)"; fi
           echo "VERSION=$v" >> "$GITHUB_ENV"
 
-      # Keep this package list identical to .github/workflows/ci.yml and docs/ONBOARDING.md (Linux).
-      - name: Install Linux packages
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y build-essential pkg-config cmake git \
-            libxkbcommon-dev libwayland-dev libx11-dev libxcursor-dev libxrandr-dev libxi-dev \
-            libdbus-1-dev \
-            libasound2-dev \
-            mesa-vulkan-drivers
-
       - name: Install NASM
-        if: runner.os == 'Windows' && matrix.target == 'x86_64-pc-windows-msvc'
+        if: runner.os == 'Windows'
         uses: ilammy/setup-nasm@v1
 
       # Installs the version and components pinned in rust-toolchain.toml.

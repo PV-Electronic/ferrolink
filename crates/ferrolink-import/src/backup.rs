@@ -400,7 +400,15 @@ pub fn store_change(
     Restore {
         defaults: data.defaults,
         folders: data.folders,
-        connections: data.connections,
+        // The protocol is kept; the warning switch of a VNC connection never comes from a file.
+        connections: data
+            .connections
+            .into_iter()
+            .map(|mut c| {
+                c.vnc_without_warning = false;
+                c
+            })
+            .collect(),
         profiles: credentials.map_or_else(Vec::new, |c| c.profiles.clone()),
         replace,
     }
@@ -655,5 +663,22 @@ mod tests {
             Opened::parse("{\"format\":\"ferrolink-backup\",\"version\":9}"),
             Err(BackupError::Newer)
         ));
+    }
+
+    #[test]
+    fn restore_resets_the_vnc_warning_switch_and_keeps_the_protocol() {
+        let mut vnc = ferrolink_core::model::Connection::new("mac.example");
+        vnc.protocol = ferrolink_core::model::Protocol::Vnc;
+        vnc.vnc_without_warning = true;
+        let data = ConnectionData {
+            connections: vec![vnc],
+            ..ConnectionData::default()
+        };
+        let change = store_change(Some(data), None, false);
+        assert_eq!(
+            change.connections[0].protocol,
+            ferrolink_core::model::Protocol::Vnc
+        );
+        assert!(!change.connections[0].vnc_without_warning);
     }
 }

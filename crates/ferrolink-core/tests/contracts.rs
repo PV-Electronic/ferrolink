@@ -97,6 +97,8 @@ fn contracts_compile() {
         settings: settings(),
         cert_pin: Some(cert_pin),
         extra_rdp: BTreeMap::from([("audiomode:i".into(), "0".into())]),
+        protocol: ferrolink_core::model::Protocol::Rdp,
+        vnc_without_warning: false,
     };
     let recent = RecentEntry {
         connection_id: Some(connection_id),

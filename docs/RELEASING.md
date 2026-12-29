@@ -10,6 +10,12 @@
    GitHub shows the version.
 6. Work through [testing/release-check.md](testing/release-check.md).
 
+## Platforms
+
+The Release workflow builds only Windows x64 and macOS universal. Linux (x64) and Windows on ARM are left out until
+the owner asks for all platforms; then restore their entries in the build matrix of `release.yml`, with the step that
+installs the Linux packages (same list as in `ci.yml`). CI and Integration still test on Linux.
+
 ## macOS signing and notarising
 
 `FerroLink.app` and the disk image are signed with a Developer ID certificate, notarised by Apple and get the

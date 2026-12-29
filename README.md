@@ -32,8 +32,8 @@ All changes: [release notes](docs/RELEASE-NOTES.md).
 | **Also a command line** | One click opens `ssh` in your own terminal. |
 | **Starts like `mstsc`** | `ferrolink /v:server01 /f`, `/admin`, `/public` and `.rdp` files. |
 
-> **Status:** early development, on the way to 1.0. Linux and Windows are little tried by hand. The builds are not
-> notarised or publisher-signed, so macOS and Windows ask for confirmation at first start.
+> **Status:** early development, on the way to 1.0. Linux and Windows are little tried by hand. The macOS builds are
+> signed and notarised. Windows builds are not publisher-signed, so Windows asks for confirmation at first start.
 
 ## Also in the box
 

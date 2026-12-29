@@ -121,6 +121,36 @@ pub fn legacy_warning(ctx: &Context, host: &str) -> Option<LegacyChoice> {
     chosen.or_else(|| modal.should_close().then_some(LegacyChoice::Cancel))
 }
 
+/// Shows the warning before a VNC connection sends anything: VNC is not encrypted and does not
+/// verify the server. Cancel is the default; Escape cancels. `ConnectAnyway` is the only
+/// "go on" answer.
+pub fn vnc_warning(ctx: &Context) -> Option<LegacyChoice> {
+    let mut chosen = None;
+    let modal = dialog(ctx, Id::unique("ferrolink-vnc-warning")).show(ctx, |ui| {
+        ui.set_width(DIALOG_WIDTH);
+        dialog_title(ui, "This connection is not encrypted");
+        ui.label(
+            "VNC sends the screen and everything you type without encryption, and it does not \
+             check that this is your Mac. Someone on the network can read the session and get \
+             your password. Use it only on a network you trust, or through an SSH tunnel to \
+             localhost.",
+        );
+        chosen = choice_row(
+            ui,
+            &[
+                ("Cancel", LegacyChoice::Cancel, Style::Primary),
+                (
+                    "Connect Without Encryption",
+                    LegacyChoice::ConnectAnyway,
+                    Style::Destructive,
+                ),
+            ],
+            LegacyChoice::Cancel,
+        );
+    });
+    chosen.or_else(|| modal.should_close().then_some(LegacyChoice::Cancel))
+}
+
 /// Body of the first-contact dialog.
 fn first_body(ui: &mut Ui, cert: &PresentedCert) -> Option<TrustDecision> {
     dialog_title(ui, "Trust this server's certificate?");
